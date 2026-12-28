@@ -3549,3 +3549,60 @@ automatic create retries. Preserve the form, block repeat POST, expose a manual
 check and ignore stale work/account responses. No operation table or create
 idempotency infrastructure at this stage. Other commerce rules and W6 are outside
 this change. Owner: [COMMERCE](../launch/COMMERCE.md).
+
+
+## DEC-154 — DB-first: упрощённая модель MVP
+
+Date: 2026-12-28
+Status: Confirmed product direction; implementation Partial
+Source: explicit founder request to simplify the database and mechanisms for a launch-ready MVP, preserving bidding, trust and room to extend; approved DB-first baseline.
+Revises: category proposal and parallel public/draft workflows of earlier decisions; second chance, automatic strikes and optional notifications in `DEC-149` / `DEC-150`.
+
+- 18 основных таблиц плюс резерв `notification_outbox`; не проектировать будущие
+  сущности заранее. Схема и порядок перехода — [MVP-BASELINE](../launch/MVP-BASELINE.md).
+- Авторы и работы проходят ручную проверку; категории seed/read-only и «Другое»,
+  обычные поля материалов/техники. Для существенной правки работа снимается с
+  публикации и проверяется вновь, активный лот/заказ запрещает такие правки.
+- Лот, ставка и заказ остаются самостоятельными фактами, один действительный итог,
+  после срыва новый лот вручную; обращения и ручные решения вместо автоматики
+  страйков, второго шанса или публичных отзывов. [COMMERCE](../launch/COMMERCE.md).
+- Нет ленты, настроек и маркетинга; критическая доставка результата — резерв,
+  безопасность входа/письма подтверждения сохраняются. Нужна проверка новых
+  действительных правил сделки до реальных ставок.
+- Создаём чистую baseline только для локального этапа. Старые миграции и данные
+  существующих сред не заменяются автоматически. Прежняя реализация сохранена
+  в истории; переход API/UI/jobs и проверки — последующие этапы.
+
+## DEC-155 — MVP: сохранённая история и серверный черновик
+
+Date: 2026-12-28
+Status: Confirmed product direction; implementation Partial
+Source: утверждённое основателем итоговое ТЗ рефакторинга MVP от 2026-12-28.
+Revises: число таблиц и детали новой схемы DEC-154; сохраняет пользовательский
+сценарий истории из DEC-112/DEC-151 без параллельной редакции.
+
+- 20 физических таблиц (19 основных + резерв торговых писем).
+  Одна новая таблица `work_story_blocks` сохраняет действительную историю Work
+  (заголовки, абзацы, изображения в порядке, до 20 текстовых блоков и 5 фото).
+  Фото истории используют общие assets/objects/jobs с принадлежностью той же
+  работе; готовое фото галереи также можно использовать в истории.
+  Никаких дополнительных таблиц черновиков/редакций/хранилища.
+  Необязательный Work.edition_note сохраняет существующий факт уникальности
+  или тиража без модели инвентаря.
+- Один User, необязательный Author 1:1, серверный черновик и восстановление
+  уже загруженных фото, без параллельной опубликованной и редактируемой версии.
+  Локальный кеш только для несохранённых правок с account+base version; активная
+  продажа запрещает существенную правку. Авторизация и торговые ограничения
+  не ослабляются.
+- Author/Work `content_version` — CAS; media PREPARE SOURCE
+  `input_checksum` — точный replay; MediaObject `publication_generation`
+  — отдельный публичный key. Auth challenge разделяет verified/consumed и
+  подтверждённый результат транспорта, с уникальным ключом выдачи по purpose.
+  Целевые trigram и sort/filter индексы проверяются на синтетических данных.
+- Приватный нормализованный исходник и одобренные CDN-производные, общий media
+  storage. Скрытие исключает публичную выдачу, запускает проверяемый отзыв
+  и purge старого поколения; SLA и реальные CDN проверки обязательны до
+  запуска. Не обещать мгновенную недоступность уже кешированного URL.
+- Владельцы: [MVP-BASELINE](../launch/MVP-BASELINE.md), [DDL](../../packages/database/README.md),
+  [COMMERCE](../launch/COMMERCE.md). Clean baseline только на отдельной БД,
+  существующий runtime и production настройки требуют следующих волн и приёмки.

@@ -1,5 +1,7 @@
 # Bidplace — FinOps / infrastructure economics / scale-to-zero audit
 
+> Исторический аудит предыдущего runtime. После 2026-12-28 целевой контракт — [новая модель MVP](../../launch/MVP-BASELINE.md); вердикт ниже не заменяет проверку новой БД/API/UI/production.
+
 Дата проверки: 2026-10-05. Статус: COMPLETE, только аудит.
 
 Источник кода: remote `origin/feature/portfolio-mvp-release`, обновлённый через

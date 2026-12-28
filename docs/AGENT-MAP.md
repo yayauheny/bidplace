@@ -1,14 +1,14 @@
 # Agent map
 
-**Scope:** public launch = author portfolio + direct sales (fixed price and auction, orders, order reports) per `DEC-149`. Work goes in waves from [docs/launch/](launch/README.md); commerce rules have one owner, [COMMERCE.md](launch/COMMERCE.md). Until wave W3 is merged, runtime is portfolio-only. Root `AGENTS.md` owns workflow/security/verification rules.
+**Scope:** new DB-first MVP: author portfolio + sales, orders and order reports. [MVP baseline](launch/MVP-BASELINE.md) is the target data model; [COMMERCE](launch/COMMERCE.md) owns sales rules. Existing application is not compatible with the new clean schema until migration of API/UI/jobs. Old waves are historical. Root `AGENTS.md` owns workflow/security/verification rules.
 
 Read this map, choose one row, then open only relevant headings in its owner. Do not load the product index, full RFC, architecture, status or decision history for every task. Before product-changing code also read product foundation and the relevant RFC sections.
 
 | Task | Owner / next read |
 | --- | --- |
-| Next work / wave to execute | [Launch plan](launch/README.md) → the wave file in `docs/launch/waves/` + [agent rules](launch/AGENT-RULES.md) |
-| Sales, auctions, orders, reports, strikes | [COMMERCE.md](launch/COMMERCE.md); screens — [DESIGN-BRIEF.md](launch/DESIGN-BRIEF.md) |
-| Release / checks / external blockers | [Release audit](audits/current/12-PORTFOLIO-MVP-RELEASE-AUDIT.md) |
+| Next work / phase | [Launch plan](launch/README.md) and [MVP baseline](launch/MVP-BASELINE.md) |
+| Sales, auctions, orders, reports | [COMMERCE.md](launch/COMMERCE.md); screens — [DESIGN-BRIEF.md](launch/DESIGN-BRIEF.md) |
+| Release / checks / external blockers | [Launch plan](launch/README.md), previous [release audit](audits/current/12-PORTFOLIO-MVP-RELEASE-AUDIT.md) for evidence |
 | Current implementation | [Project status](product/11-PROJECT-STATUS.md) |
 | Product contract / ownership | [RFC](product/05-MVP-RFC.md) / [product index](product/00-PROJECT-INDEX.md) |
 | Architecture / API | `nest` + relevant [architecture](product/10-CODE-ARCHITECTURE.md) sections; who owns a piece of logic — its «Владельцы логики» table |

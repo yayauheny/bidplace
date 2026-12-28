@@ -10,7 +10,8 @@
 | История продукта | [02-PRODUCT-EVOLUTION](02-PRODUCT-EVOLUTION.md) |
 | Первое интервью | [03-CUSTDEV-TAISIA](03-CUSTDEV-TAISIA.md) |
 | Рынок и конкурентные паттерны | [04-MARKET-AND-COMPETITIVE-PLAYBOOK](04-MARKET-AND-COMPETITIVE-PLAYBOOK.md) |
-| Точный MVP (портфолио; продажи — `DEC-149` и COMMERCE) | [05-MVP-RFC](05-MVP-RFC.md) |
+| Точный MVP и допуск авторов/работ | [05-MVP-RFC](05-MVP-RFC.md) |
+| DB-first: физические таблицы и инварианты | [MVP-BASELINE](../launch/MVP-BASELINE.md) |
 | Волны развития | [06-ROADMAP-24-MONTHS](06-ROADMAP-24-MONTHS.md) |
 | Запуск авторов и рост | [07-GROWTH-AND-ADVERTISING-PLAYBOOK](07-GROWTH-AND-ADVERTISING-PLAYBOOK.md) |
 | Допустимые авторы и предметы | [08-SELLER-AND-ITEM-POLICY](08-SELLER-AND-ITEM-POLICY.md) |
@@ -20,12 +21,12 @@
 | Решения, rationale, alternatives и revisions | [12-DECISION-LOG](12-DECISION-LOG.md), поиск по ID/теме |
 | Auth, admin emergency, uploads, rate limits | [13-APPLICATION-SECURITY](13-APPLICATION-SECURITY.md) |
 | Открытые продуктовые решения | [14-OPEN-MVP-DECISIONS](14-OPEN-MVP-DECISIONS.md) |
-| Продажи: механика, данные, гонки (`DEC-149`) | [COMMERCE](../launch/COMMERCE.md) |
-| План запуска по волнам, открытая работа | [Launch](../launch/README.md) |
+| Продажи: механика и гонки | [COMMERCE](../launch/COMMERCE.md) |
+| План запуска DB-first, открытая работа | [Launch](../launch/README.md) |
 | Функции после запуска | [15-POST-MVP-BACKLOG](15-POST-MVP-BACKLOG.md) |
 | Владельцы компонентов и screen hooks | [17-COMPONENT-OWNERS](17-COMPONENT-OWNERS.md) |
-| Контракт событий / метрики | [analytics-contract](analytics-contract.md) / [analytics-metrics](analytics-metrics.md) |
-| Готовность релиза и проверки | [Release audit](../audits/current/12-PORTFOLIO-MVP-RELEASE-AUDIT.md) |
+| История аналитики (не требование пилота) | [analytics-contract](analytics-contract.md) / [analytics-metrics](analytics-metrics.md) |
+| Приёмка нового MVP | [MVP-BASELINE](../launch/MVP-BASELINE.md), старый [release audit](../audits/current/12-PORTFOLIO-MVP-RELEASE-AUDIT.md) — контекст |
 | Дизайн, responsive и состояния | [Design index](../design/00-DESIGN-INDEX.md) |
 | Юридическая публикация | [Final legal audit](../legal/00-FINAL-LEGAL-AUDIT.md) |
 | Release/backup/restore | [Operations](../ops/00-RELEASE-AND-BACKUP.md) |
@@ -36,9 +37,9 @@
 обычного исправления. UI: нужный flow только при изменении маршрута, design-system
 по паттерну; статусы не заменяют live Figma и код.
 
-Продажи: правила — только `../launch/COMMERCE.md`, работа — по файлу волны из
-`../launch/waves/` и `../launch/AGENT-RULES.md`. Архивный commerce-код
-(`archive/commerce-v1`) — справочник чистых функций, не основа модулей.
+Продажи: правила — только `../launch/COMMERCE.md`; данные —
+`../launch/MVP-BASELINE.md` и актуальный DDL; очередность — `../launch/README.md`.
+Старые волны W0–W7 и их реализация — исторический контекст, не новые задания.
 
 Legal: читать итоговый аудит, нужный текст `../legal/site/`, для будущих функций
 `../legal/deferred/05-commerce-and-future-features.md`. Raw — только для

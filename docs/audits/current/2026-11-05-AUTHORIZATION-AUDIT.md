@@ -1,5 +1,7 @@
 # Authorization and data exposure audit — 2026-11-05
 
+> Исторический аудит предыдущего runtime. После 2026-12-28 целевой контракт — [новая модель MVP](../../launch/MVP-BASELINE.md); вердикт ниже не заменяет проверку новой БД/API/UI/production.
+
 Baseline: `origin/main` at `a0f78985681b1e8d1017c66711ace4e5f35b6b68` (PR #99).
 Separate managed worktree, branch `fix/authorization-audit`. W5 / PR #100 code is read-only.
 No production, edge configuration, secrets or real user data accessed.

@@ -1,5 +1,7 @@
 # bidplace — Analytics metric definitions
 
+> 2026-12-28: прежняя персональная аналитика отложена в новом MVP. Метрики пилота — наблюдаемые факты публикаций, лотов, ставок и заказов; старые события/таблицы ниже сохранены как история, не обязательная реализация. [Актуальный baseline](../launch/MVP-BASELINE.md).
+
 Status: Confirmed for the accepted foundation scope, 2026-10-23.
 [Collection/proof/configuration owner](analytics-contract.md).
 Implementation and checks.

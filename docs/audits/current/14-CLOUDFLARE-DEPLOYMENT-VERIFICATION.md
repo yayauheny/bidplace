@@ -1,5 +1,7 @@
 # Cloudflare deployment verification
 
+> Исторический аудит предыдущего runtime. После 2026-12-28 целевой контракт — [новая модель MVP](../../launch/MVP-BASELINE.md); вердикт ниже не заменяет проверку новой БД/API/UI/production.
+
 Дата: 2026-10-05. Статус: LOCAL_CHECKS_COMPLETE / NOT_READY_FOR_STAGING.
 Ветка: `feature/cloudflare-deployment`.
 Исходный remote release: `507bb5b422878a38099b70ce7bfd9a59e9c16189`.

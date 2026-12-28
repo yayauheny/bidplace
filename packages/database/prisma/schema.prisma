@@ -1,7 +1,9 @@
 generator client {
-  provider      = "prisma-client"
-  output        = "../src/generated/prisma"
-  binaryTargets = ["native", "debian-openssl-3.0.x", "linux-arm64-openssl-3.0.x"]
+  provider            = "prisma-client"
+  moduleFormat        = "cjs"
+  importFileExtension = "js"
+  output              = "../src/generated/prisma"
+  binaryTargets       = ["native", "debian-openssl-3.0.x", "linux-arm64-openssl-3.0.x"]
 }
 
 datasource db {
@@ -9,1156 +11,1024 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-enum SellerProfileStatus {
+/// Роль аккаунта: покупатель или администратор; авторство задаёт отдельный профиль.
+enum UserRole {
+  /// Обычный аккаунт.
+  USER  @map("user")
+  /// Администрирование площадки.
+  ADMIN @map("admin")
+}
+
+/// Возможность использовать аккаунт.
+enum UserStatus {
+  /// Вход и действия разрешены при выполнении остальных условий.
+  ACTIVE @map("active")
+  /// Вход и торговые действия запрещены.
+  BANNED @map("banned")
+}
+
+/// Единственное состояние анкеты автора; причина решения хранится в аудите.
+enum AuthorStatus {
+  /// Не опубликованный черновик.
   DRAFT
+  /// Ожидает ручной модерации.
   PENDING_REVIEW
+  /// Профиль одобрен.
   APPROVED
-  CHANGES_REQUESTED
-  REJECTED
+  /// Право автора на публикацию и продажу приостановлено.
   SUSPENDED
 }
 
-enum SellerProfileRevisionStatus {
+/// Публикация работы без параллельных редакций.
+enum WorkStatus {
+  /// Черновик.
   DRAFT
+  /// Ожидает модерации.
   PENDING_REVIEW
+  /// Одобрена для публичного показа.
   APPROVED
-  CHANGES_REQUESTED
-  REJECTED
-}
-
-enum AuthorApplicationStage {
-  CONTACTS
-  ABOUT
-  ACHIEVEMENTS
-}
-
-enum AchievementDatePrecision {
-  MONTH
-  DAY
-}
-
-enum ProductStatus {
-  DRAFT
-  PENDING_REVIEW
-  CHANGES_REQUESTED
-  APPROVED
-  REJECTED
+  /// Скрыта или снята с публикации.
   ARCHIVED
 }
 
+/// Назначение изображения.
+enum MediaKind {
+  /// Фото профиля автора.
+  AVATAR
+  /// Фото галереи работы.
+  WORK_PHOTO
+  /// Изображение истории создания работы; порядок задаёт блок истории.
+  STORY_PHOTO
+}
+
+/// Вид упорядоченного блока истории создания работы.
+enum WorkStoryBlockType {
+  /// Краткий заголовок.
+  HEADING
+  /// Абзац текста.
+  PARAGRAPH
+  /// Фото создания работы.
+  IMAGE
+}
+
+/// Готовность логического изображения.
+enum MediaAssetState {
+  /// Подготавливается.
+  STAGING
+  /// Готово для использования.
+  READY
+  /// Подготовка завершилась ошибкой.
+  FAILED
+  /// Убрано из действующей галереи; ссылки сделки могут сохраняться.
+  RETIRED
+}
+
+/// Назначение физического варианта изображения.
+enum MediaVariant {
+  /// Закрытый оригинал.
+  SOURCE
+  /// Облегчённая производная.
+  PREVIEW
+  /// Полноразмерная производная.
+  FULL
+}
+
+/// Уровень доступа объекта хранилища.
+enum MediaTier {
+  /// Приватное хранилище.
+  PRIVATE
+  /// Публичная производная.
+  PUBLIC
+}
+
+/// Состояние физического объекта.
+enum MediaObjectState {
+  /// Объект только запланирован.
+  PLANNED
+  /// Объект записан и готов.
+  READY
+  /// Требуется удаление.
+  DELETE_PENDING
+  /// Удаление подтверждено.
+  DELETED
+}
+
+/// Конкретная операция над объектом хранилища.
+enum MediaJobAction {
+  /// Подготовить объект.
+  PREPARE
+  /// Опубликовать производную.
+  PUBLISH
+  /// Отозвать публикацию.
+  REVOKE
+  /// Удалить ненужный объект.
+  CLEANUP
+}
+
+/// Жизненный цикл повторяемой операции над медиа.
+enum MediaJobState {
+  /// Ожидает выполнения.
+  PENDING
+  /// Исполняется с ограниченной арендой.
+  RUNNING
+  /// Остановлена после ошибки.
+  FAILED
+  /// Выполнена.
+  DONE
+}
+
+/// Способ продажи работы.
 enum ListingType {
+  /// Продажа по фиксированной цене.
   FIXED
+  /// Продажа через ставки.
   AUCTION
 }
 
+/// Состояние торгового лота.
 enum ListingStatus {
+  /// Запланирован.
   SCHEDULED
+  /// Активен.
   LIVE
+  /// Завершён.
   ENDED
+  /// Отменён.
   CANCELLED
 }
 
+/// Причина досрочного снятия лота.
 enum ListingCancelReason {
+  /// Снят автором.
   AUTHOR_WITHDREW
+  /// Снят администратором.
   ADMIN_REMOVED
 }
 
+/// Валюты прямой сделки; суммы в целых минимальных единицах.
+enum Currency {
+  /// Белорусский рубль.
+  BYN
+  /// Российский рубль.
+  RUB
+}
+
+/// Основание образования сделки.
 enum OrderSource {
+  /// Победившая ставка.
   AUCTION_WIN
-  SECOND_CHANCE
+  /// Покупка по фиксированной цене.
   FIXED_PURCHASE
 }
 
+/// Состояние прямой сделки без платежей площадки.
 enum OrderStatus {
-  OFFERED
+  /// Бронь и передача контактов.
   ACTIVE
+  /// Стороны завершили сделку.
   COMPLETED
+  /// Сделка не состоялась.
   FAILED
 }
 
+/// Причина, по которой сделка не состоялась.
 enum OrderFailReason {
+  /// Покупатель отказался.
   BUYER_REFUSED
+  /// Покупатель не вышел на связь.
   BUYER_NO_CONTACT
+  /// Контакты покупателя некорректны.
   BUYER_INVALID_CONTACTS
+  /// Автор отказался.
   SELLER_REFUSED
-  OFFER_DECLINED
-  OFFER_EXPIRED
+  /// Отмена администратором.
   ADMIN_CANCELLED
 }
 
+/// Результат ручного разбора ответственности.
 enum FaultSide {
+  /// Ответственность покупателя.
   BUYER
+  /// Ответственность автора.
   SELLER
+  /// Ответственность стороны не назначена.
   NONE
 }
 
-enum CompletedBy {
-  SELLER
-  ADMIN
-}
-
-enum ReportTarget {
-  ORDER
-  WORK
-  AUTHOR
-  USER
-}
-
-enum ReportStatus {
+/// Состояние ручного обращения по сделке.
+enum OrderReportStatus {
+  /// Ожидает разбора.
   OPEN
+  /// Обращение признано обоснованным.
   UPHELD
+  /// Обращение отклонено.
   REJECTED
 }
 
+/// Документ или юридически значимое утверждение.
+enum LegalDocumentKind {
+  /// Пользовательское соглашение.
+  AGREEMENT
+  /// Уведомление о конфиденциальности.
+  PRIVACY_NOTICE
+  /// Согласие на обработку данных.
+  DATA_CONSENT
+  /// Подтверждение совершеннолетия.
+  AGE_CONFIRMATION
+  /// Правила сделок.
+  COMMERCE_RULES
+}
+
+/// Действие пользователя в отношении конкретной версии документа.
+enum LegalAction {
+  /// Согласился с условиями.
+  ACCEPTED
+  /// Ознакомился с уведомлением.
+  ACKNOWLEDGED
+  /// Дал согласие.
+  CONSENTED
+  /// Подтвердил утверждение.
+  CONFIRMED
+}
+
+/// Тип предмета административного решения; историческая ссылка не заменяет FK.
+enum AuditTargetType {
+  /// Аккаунт.
+  USER
+  /// Профиль автора.
+  AUTHOR
+  /// Работа.
+  WORK
+  /// Лот.
+  LISTING
+  /// Сделка.
+  ORDER
+  /// Обращение по сделке.
+  ORDER_REPORT
+  /// Категория.
+  CATEGORY
+}
+
+/// Назначение одноразового доказательства при входе или регистрации.
+enum AuthChallengePurpose {
+  /// Подтверждение адреса при регистрации.
+  REGISTER_EMAIL
+  /// Вход по email.
+  LOGIN_EMAIL
+  /// Подтверждение email уже существующего аккаунта.
+  VERIFY_EMAIL
+  /// Восстановление пароля.
+  RESET_PASSWORD
+  /// Вход внешним провайдером.
+  OAUTH_SIGN_IN
+  /// Подтверждение привязки внешнего аккаунта.
+  OAUTH_LINK
+}
+
+/// Подтверждённый результат вызова транспорта при отправке auth-доказательства.
+enum AuthDeliveryStatus {
+  /// Результат ещё не установлен либо неизвестен; не повторять тот же запрос.
+  UNKNOWN
+  /// Транспорт принял письмо.
+  ACCEPTED
+  /// Транспорт определённо не принял письмо.
+  REJECTED
+}
+
+/// Состояние зарезервированной очереди писем.
 enum NotificationOutboxStatus {
+  /// Ожидает доставки.
   PENDING
+  /// Доставлено транспортом.
   SENT
+  /// Доставка не выполнена.
   FAILED
 }
 
-enum AuditTargetType {
-  SELLER_PROFILE
-  PRODUCT
-  ORDER
-  LISTING
-  USER
-  CATALOG
-  REPORT
-}
-
+/// Аккаунт, приватные контакты и действующие ограничения пользователя.
 model User {
-  id                String                @id @default(uuid()) @db.Uuid
-  email             String                @unique @db.VarChar(255)
-  passwordHash      String?               @map("password_hash") @db.VarChar(255)
-  phone             String?               @unique @db.VarChar(32)
-  emailVerifiedAt   DateTime?             @map("email_verified_at")
-  phoneVerifiedAt   DateTime?             @map("phone_verified_at")
-  contactTelegram   String?               @map("contact_telegram") @db.VarChar(255)
-  contactInstagram  String?               @map("contact_instagram") @db.VarChar(255)
-  contactVk         String?               @map("contact_vk") @db.VarChar(255)
-  contactPhone      String?               @map("contact_phone") @db.VarChar(32)
-  displayName       String?               @map("display_name") @db.VarChar(120)
-  slug              String?               @unique @db.VarChar(120)
-  role              String                @default("user")
-  status            String                @default("active")
-  sessionVersion    Int                   @default(0) @map("session_version")
-  createdAt         DateTime              @default(now()) @map("created_at")
-  updatedAt         DateTime              @updatedAt @map("updated_at")
-  mediaAssets       MediaAsset[]
-  registeredAcquisition AcquisitionAttribution? @relation("RegisteredAcquisition")
-  sellerProfile     SellerProfile?
-  bids              Bid[]
-  listings          Listing[]             @relation("ListingSeller")
-  buyerOrders       Order[]               @relation("OrderBuyer")
-  sellerOrders      Order[]               @relation("OrderSeller")
-  reports           Report[]              @relation("ReportReporter")
-  resolvedReports   Report[]              @relation("ReportResolver")
-  notificationSettings UserNotificationSettings?
-  notificationOutbox NotificationOutbox[]
-  favoriteWorks     FavoriteWork[]
+  /// Устойчивый внутренний идентификатор аккаунта.
+  id                 String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// Нормализованный адрес входа; не публичный контакт по умолчанию.
+  email              String               @unique @db.VarChar(255)
+  /// Хеш пароля, если аккаунт поддерживает парольный вход.
+  passwordHash       String?              @map("password_hash") @db.VarChar(255)
+  /// Момент подтверждения адреса.
+  emailVerifiedAt    DateTime?            @map("email_verified_at") @db.Timestamptz(3)
+  /// Канонический публичный ник; уникален при заполнении.
+  slug               String?              @unique @db.VarChar(120)
+  /// Отображаемое имя пользователя.
+  displayName        String?              @map("display_name") @db.VarChar(120)
+  /// Роль учётной записи.
+  role               UserRole             @default(USER)
+  /// Статус учётной записи.
+  status             UserStatus           @default(ACTIVE)
+  /// Версия сессий; увеличивается для отзыва старых сессий.
+  sessionVersion     Int                  @default(0) @map("session_version")
+  /// Приватный телефон для контакта по сделке.
+  contactPhone       String?              @map("contact_phone") @db.VarChar(32)
+  /// Приватный Telegram для контакта по сделке.
+  contactTelegram    String?              @map("contact_telegram") @db.VarChar(255)
+  /// Приватный Instagram для контакта по сделке.
+  contactInstagram   String?              @map("contact_instagram") @db.VarChar(255)
+  /// Приватный VK для контакта по сделке.
+  contactVk          String?              @map("contact_vk") @db.VarChar(255)
+  /// Момент ручной блокировки торгов; null означает отсутствие ограничения.
+  tradeBlockedAt     DateTime?            @map("trade_blocked_at") @db.Timestamptz(3)
+  /// Причина действующей блокировки торгов.
+  tradeBlockReason   String?              @map("trade_block_reason") @db.VarChar(255)
+  /// Момент создания аккаунта.
+  createdAt          DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// Момент последнего изменения через Prisma.
+  updatedAt          DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  /// Публичный профиль автора, если зарегистрирован.
+  author             Author?
+  /// Подтверждённые внешние идентичности.
   externalIdentities ExternalIdentity[]
-  emailCodes        EmailVerificationCode[]
-  passwordResetTokens PasswordResetToken[]
-  termsAcceptances   TermsAcceptance[]
-  registrationLegalEvidence RegistrationLegalEvidence?
-  fraudSignals FraudSignal[]
-  purchaseHolds PurchaseHold[] @relation("HoldUser")
-  releasedPurchaseHolds PurchaseHold[] @relation("HoldReleaser")
-  authAbuseOperations AuthAbuseOperation[]
-  auditEvents       AuditEvent[]          @relation("AuditActor")
-  curatorSelections CuratorSelection[]    @relation("CuratorSelectionActor")
-  catalogProposals  CatalogProposal[]     @relation("CatalogProposalAuthor")
-  reviewedProposals CatalogProposal[]     @relation("CatalogProposalReviewer")
+  /// Временные доказательства входа, связанные с аккаунтом.
+  authChallenges     AuthChallenge[]
+  /// Юридически значимые действия пользователя.
+  legalAcceptances   LegalAcceptance[]
+  /// Аудит решений, где аккаунт указан как исполнитель.
+  auditEvents        AuditEvent[]
+  /// Ставки пользователя.
+  bids               Bid[]
+  /// Сделки в роли продавца.
+  sellerOrders       Order[]              @relation("OrderSeller")
+  /// Сделки в роли покупателя.
+  buyerOrders        Order[]              @relation("OrderBuyer")
+  /// Обращения пользователя.
+  orderReports       OrderReport[]        @relation("ReportReporter")
+  /// Рассмотренные пользователем обращения.
+  resolvedReports    OrderReport[]        @relation("ReportResolver")
+  /// Зарезервированные записи доставки писем.
+  notifications      NotificationOutbox[]
 
   @@map("users")
 }
 
-model SellerProfile {
-  id                  String              @id @default(uuid()) @db.Uuid
-  userId              String              @unique @map("user_id") @db.Uuid
-  slug                String              @unique @db.VarChar(120)
-  sellerType          String              @map("seller_type")
-  discipline          String?             @db.VarChar(160)
-  fullName            String              @map("full_name") @db.VarChar(160)
-  country             String              @db.VarChar(80)
-  city                String?             @db.VarChar(160)
-  practice            String?             @db.Text
-  biography           String?             @db.Text
-  profilePhotoMimeType String              @map("profile_photo_mime_type") @db.VarChar(100)
-  profilePhotoByteLength Int              @map("profile_photo_byte_length")
-  profilePhotoChecksum String              @map("profile_photo_checksum") @db.Char(64)
-  profilePhotoObjectKey String?            @map("profile_photo_object_key") @db.VarChar(255)
-  profilePhotoData    Bytes               @map("profile_photo_data")
-  socialLink          String?             @map("social_link") @db.VarChar(255)
-  telegramUrl         String?             @map("telegram_url") @db.VarChar(255)
-  instagramUrl        String?             @map("instagram_url") @db.VarChar(255)
-  websiteUrl          String?             @map("website_url") @db.VarChar(255)
-  publicEmail         String?             @map("public_email") @db.VarChar(254)
-  shortDescription    String?             @map("short_description") @db.Text
-  showContactsToBuyer Boolean             @default(true) @map("show_contacts_to_buyer")
-  status              SellerProfileStatus @default(DRAFT)
-  applicationStage    AuthorApplicationStage? @map("application_stage")
-  editingRevisionId   String?             @unique @map("editing_revision_id") @db.Uuid
-  firstPublishedAt DateTime? @map("first_published_at")
-  publishedRevisionId String?             @unique @map("published_revision_id") @db.Uuid
-  createdAt           DateTime            @default(now()) @map("created_at")
-  updatedAt           DateTime            @updatedAt @map("updated_at")
-  user                User                @relation(fields: [userId], references: [id], onDelete: Restrict)
-  mediaOperations MediaOperation[]
-  products            Product[]
-  curatorSelections   CuratorSelection[]  @relation("CuratorSelectionCurator")
-  revisions           SellerProfileRevision[] @relation("SellerProfileRevisions")
-  editingRevision     SellerProfileRevision? @relation("SellerProfileEditingRevision", fields: [editingRevisionId], references: [id], onDelete: Restrict)
-  publishedRevision   SellerProfileRevision? @relation("SellerProfilePublishedRevision", fields: [publishedRevisionId], references: [id], onDelete: Restrict)
+/// Публичный профиль одобренного или будущего автора: один на пользователя.
+model Author {
+  /// Идентификатор авторского профиля.
+  id                  String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// Аккаунт, владеющий профилем.
+  userId              String       @unique @map("user_id") @db.Uuid
+  /// Полное имя автора; обязательно для одобрения.
+  fullName            String?      @map("full_name") @db.VarChar(160)
+  /// Страна автора; обязательна для одобрения.
+  country             String?      @db.VarChar(80)
+  /// Город автора.
+  city                String?      @db.VarChar(160)
+  /// Краткое публичное описание автора.
+  bio                 String?      @db.Text
+  /// Направление творчества в свободной форме.
+  discipline          String?      @db.VarChar(160)
+  /// Публичный сайт автора.
+  websiteUrl          String?      @map("website_url") @db.VarChar(255)
+  /// Опубликованная автором ссылка на Telegram.
+  telegramUrl         String?      @map("telegram_url") @db.VarChar(255)
+  /// Опубликованная автором ссылка на Instagram.
+  instagramUrl        String?      @map("instagram_url") @db.VarChar(255)
+  /// Явно опубликованный контактный email.
+  publicEmail         String?      @map("public_email") @db.VarChar(254)
+  /// Показывать ли приватные контакты покупателю после образования сделки.
+  showContactsToBuyer Boolean      @default(true) @map("show_contacts_to_buyer")
+  /// Состояние модерации профиля.
+  status              AuthorStatus @default(DRAFT)
+  /// Монотонная версия содержимого и модерации для optimistic CAS.
+  contentVersion      Int          @default(0) @map("content_version")
+  /// Момент последнего одобрения публикации.
+  publishedAt         DateTime?    @map("published_at") @db.Timestamptz(3)
+  /// Момент создания анкеты.
+  createdAt           DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// Момент последнего изменения через Prisma.
+  updatedAt           DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  /// Учётная запись владельца.
+  user                User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+  /// Работы автора.
+  works               Work[]
+  /// Изображения, принадлежащие автору и его работам.
+  mediaAssets         MediaAsset[]
 
-  @@map("seller_profiles")
-  profilePhotoAssetId String? @map("profile_photo_asset_id") @db.Uuid
-  profilePhotoAsset MediaAsset? @relation(fields: [profilePhotoAssetId], references: [id], onDelete: Restrict)
-  @@index([profilePhotoAssetId])
-
+  @@index([status, publishedAt(sort: Desc), id(sort: Desc)], map: "authors_status_published_idx")
+  @@index([fullName(ops: raw("gin_trgm_ops"))], type: Gin, map: "authors_full_name_trgm_idx")
+  @@map("authors")
 }
 
-model SellerProfileRevision {
-  id              String              @id @default(uuid()) @db.Uuid
-  sellerProfileId String              @map("seller_profile_id") @db.Uuid
-  version         Int
-  status          SellerProfileRevisionStatus @default(DRAFT)
-  slug            String              @db.VarChar(120)
-  discipline      String?             @db.VarChar(160)
-  fullName        String              @map("full_name") @db.VarChar(160)
-  country         String              @db.VarChar(80)
-  city            String?             @db.VarChar(160)
-  practice        String?             @db.Text
-  biography       String?             @db.Text
-  socialLink      String?             @map("social_link") @db.VarChar(255)
-  telegramUrl     String?             @map("telegram_url") @db.VarChar(255)
-  instagramUrl    String?             @map("instagram_url") @db.VarChar(255)
-  websiteUrl      String?             @map("website_url") @db.VarChar(255)
-  publicEmail     String?             @map("public_email") @db.VarChar(254)
-  shortDescription String?             @map("short_description") @db.Text
-  profilePhotoMimeType String?         @map("profile_photo_mime_type") @db.VarChar(100)
-  profilePhotoByteLength Int?          @map("profile_photo_byte_length")
-  profilePhotoChecksum String?         @map("profile_photo_checksum") @db.Char(64)
-  profilePhotoObjectKey String?        @map("profile_photo_object_key") @db.VarChar(255)
-  profilePhotoData Bytes?              @map("profile_photo_data")
-  submittedAt     DateTime?           @map("submitted_at")
-  reviewedAt      DateTime?           @map("reviewed_at")
-  createdAt       DateTime            @default(now()) @map("created_at")
-  updatedAt       DateTime            @updatedAt @map("updated_at")
-  sellerProfile   SellerProfile       @relation("SellerProfileRevisions", fields: [sellerProfileId], references: [id], onDelete: Cascade)
-  editingFor      SellerProfile?      @relation("SellerProfileEditingRevision")
-  publishedFor    SellerProfile?      @relation("SellerProfilePublishedRevision")
-  achievements    SellerProfileRevisionAchievement[]
-  directions      SellerProfileRevisionDirection[]
-
-  @@unique([sellerProfileId, version])
-  @@index([sellerProfileId, status])
-  @@index([profilePhotoObjectKey])
-  @@map("seller_profile_revisions")
-  profilePhotoAssetId String? @map("profile_photo_asset_id") @db.Uuid
-  profilePhotoAsset MediaAsset? @relation(fields: [profilePhotoAssetId], references: [id], onDelete: Restrict)
-  @@index([profilePhotoAssetId])
-
-}
-
-model SellerProfileRevisionAchievement {
-  id          String                @id @default(uuid()) @db.Uuid
-  revisionId  String                @map("revision_id") @db.Uuid
-  position    Int
-  occurredAt  DateTime?             @map("occurred_at")
-  occurredAtPrecision AchievementDatePrecision? @map("occurred_at_precision")
-  body        String                @db.Text
-  mimeType    String?               @map("mime_type") @db.VarChar(100)
-  byteLength  Int?                  @map("byte_length")
-  checksum    String?               @db.Char(64)
-  objectKey   String?               @map("object_key") @db.VarChar(255)
-  data        Bytes?
-  createdAt   DateTime              @default(now()) @map("created_at")
-  revision    SellerProfileRevision @relation(fields: [revisionId], references: [id], onDelete: Cascade)
-
-  @@unique([revisionId, position])
-  @@index([objectKey])
-  @@map("seller_profile_revision_achievements")
-  mediaAssetId String? @map("media_asset_id") @db.Uuid
-  mediaAsset MediaAsset? @relation(fields: [mediaAssetId], references: [id], onDelete: Restrict)
-  @@index([mediaAssetId])
-
-}
-
+/// Плоский каталог фиксированных категорий работ без предложений и терминов.
 model Category {
-  id          String    @id @default(uuid()) @db.Uuid
-  slug        String    @unique @db.VarChar(120)
-  name        String    @db.VarChar(160)
-  normalizedName String @map("normalized_name") @db.VarChar(160)
-  description String?   @db.Text
-  active      Boolean   @default(true)
-  createdAt   DateTime  @default(now()) @map("created_at")
-  updatedAt   DateTime  @updatedAt @map("updated_at")
-  products    Product[]
-  productRevisions ProductRevision[]
-  directions  SellerProfileRevisionDirection[]
-  mappedProposals CatalogProposal[] @relation("MappedProposalCategory")
+  /// Идентификатор категории.
+  id     String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// Стабильный уникальный код категории.
+  slug   String  @unique @db.VarChar(120)
+  /// Название для отображения.
+  name   String  @db.VarChar(160)
+  /// Разрешено ли выбирать категорию для новых работ.
+  active Boolean @default(true)
+  /// Отнесённые к категории работы.
+  works  Work[]
 
-  @@unique([normalizedName])
   @@map("categories")
 }
 
-model Product {
-  id              String        @id @default(uuid()) @db.Uuid
-  publicId        String        @unique @map("public_id") @db.VarChar(16)
-  sellerProfileId String        @map("seller_profile_id") @db.Uuid
-  categoryId      String?       @map("category_id") @db.Uuid
-  title           String?       @db.VarChar(200)
-  story           String?       @db.Text
-  technique       String?       @db.Text
-  materials       String?       @db.Text
-  dimensions      String?       @db.VarChar(240)
-  weight          String?       @db.VarChar(120)
-  year            Int?
-  condition       String?       @db.VarChar(120)
-  uniqueness      String?       @db.VarChar(240)
-  provenance      String?       @db.Text
-  city            String?       @db.VarChar(160)
-  packaging       String?       @db.Text
-  deliveryInfo    String?       @map("delivery_info") @db.Text
-  creationIntro   String?       @map("creation_intro") @db.Text
-  deletedAt       DateTime?     @map("deleted_at")
-  publishedAt     DateTime?     @map("published_at")
-  status          ProductStatus @default(DRAFT)
-  editingRevisionId String?     @unique @map("editing_revision_id") @db.Uuid
-  publishedRevisionId String?   @unique @map("published_revision_id") @db.Uuid
-  createdAt       DateTime      @default(now()) @map("created_at")
-  updatedAt       DateTime      @updatedAt @map("updated_at")
-  sellerProfile   SellerProfile @relation(fields: [sellerProfileId], references: [id], onDelete: Restrict)
-  category        Category?     @relation(fields: [categoryId], references: [id], onDelete: Restrict)
-  mediaOperations MediaOperation[]
-  images          ProductImage[]
-  creationSteps   ProductCreationStep[]
-  listings        Listing[]
-  orders          Order[]
-  favoriteWorks   FavoriteWork[]
-  revisions       ProductRevision[] @relation("ProductRevisions")
-  editingRevision ProductRevision? @relation("ProductEditingRevision", fields: [editingRevisionId], references: [id], onDelete: Restrict)
-  publishedRevision ProductRevision? @relation("ProductPublishedRevision", fields: [publishedRevisionId], references: [id], onDelete: Restrict)
-  curatorSelection  CuratorSelection?
+/// Работа автора с одной текущей версией содержания, независимая от продажи.
+model Work {
+  /// Устойчивый внутренний идентификатор работы.
+  id             String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// Стабильный идентификатор публичной страницы.
+  publicId       String           @unique @map("public_id") @db.VarChar(16)
+  /// Автор, которому принадлежит работа.
+  authorId       String           @map("author_id") @db.Uuid
+  /// Категория; может отсутствовать в черновике.
+  categoryId     String?          @map("category_id") @db.Uuid
+  /// Заголовок работы; обязательно для одобрения.
+  title          String?          @db.VarChar(200)
+  /// Описание работы в свободной форме.
+  description    String?          @db.Text
+  /// Происхождение и авторство работы.
+  provenance     String?          @db.Text
+  /// Состояние предмета.
+  condition      String?          @db.VarChar(120)
+  /// Материалы без отдельного справочника.
+  materials      String?          @db.Text
+  /// Техника без отдельного справочника.
+  technique      String?          @db.Text
+  /// Размеры в форме описания.
+  dimensions     String?          @db.VarChar(240)
+  /// Уникальность или тираж предмета как факт авторской работы, без модели остатков.
+  editionNote    String?          @map("edition_note") @db.VarChar(240)
+  /// Год создания, если известен.
+  year           Int?
+  /// Условия передачи или доставки предмета.
+  transferInfo   String?          @map("transfer_info") @db.Text
+  /// Состояние публикации и модерации.
+  status         WorkStatus       @default(DRAFT)
+  /// Монотонная версия содержимого, истории, галереи и модерации для optimistic CAS.
+  contentVersion Int              @default(0) @map("content_version")
+  /// Момент последнего одобрения публикации.
+  publishedAt    DateTime?        @map("published_at") @db.Timestamptz(3)
+  /// Момент мягкого удаления; исторические связи сохраняются.
+  deletedAt      DateTime?        @map("deleted_at") @db.Timestamptz(3)
+  /// Момент создания.
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// Момент последнего изменения через Prisma.
+  updatedAt      DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  /// Владелец работы.
+  author         Author           @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  /// Категория работы.
+  category       Category?        @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  /// Галерея и фото истории работы; FK также проверяет автора.
+  mediaAssets    MediaAsset[]
+  /// Упорядоченные блоки истории создания работы.
+  storyBlocks    WorkStoryBlock[]
+  /// История выставлений работы.
+  listings       Listing[]
+  /// История прямых сделок по работе.
+  orders         Order[]
 
-  @@index([sellerProfileId, status])
-  @@map("products")
+  @@unique([id, authorId])
+  @@index([authorId, status, publishedAt(sort: Desc), id(sort: Desc)], map: "works_author_status_published_idx")
+  @@index([categoryId, status, publishedAt(sort: Desc), id(sort: Desc)], map: "works_category_status_published_idx")
+  @@index([status, publishedAt(sort: Desc), id(sort: Desc)], map: "works_status_published_idx")
+  @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, map: "works_title_trgm_idx")
+  @@map("works")
 }
 
-model ProductRevision {
-  id            String        @id @default(uuid()) @db.Uuid
-  productId     String        @map("product_id") @db.Uuid
-  version       Int
-  status        ProductStatus @default(DRAFT)
-  categoryId    String?       @map("category_id") @db.Uuid
-  category      Category?     @relation(fields: [categoryId], references: [id], onDelete: Restrict)
-  title         String?       @db.VarChar(200)
-  story         String?       @db.Text
-  technique     String?       @db.Text
-  materials     String?       @db.Text
-  dimensions    String?       @db.VarChar(240)
-  weight        String?       @db.VarChar(120)
-  year          Int?
-  condition     String?       @db.VarChar(120)
-  uniqueness    String?       @db.VarChar(240)
-  provenance    String?       @db.Text
-  city          String?       @db.VarChar(160)
-  packaging     String?       @db.Text
-  deliveryInfo  String?       @map("delivery_info") @db.Text
-  creationIntro String?       @map("creation_intro") @db.Text
-  submittedAt   DateTime?     @map("submitted_at")
-  reviewedAt    DateTime?     @map("reviewed_at")
-  createdAt     DateTime      @default(now()) @map("created_at")
-  updatedAt     DateTime      @updatedAt @map("updated_at")
-  product       Product       @relation("ProductRevisions", fields: [productId], references: [id], onDelete: Cascade)
-  editingFor    Product?      @relation("ProductEditingRevision")
-  publishedFor  Product?      @relation("ProductPublishedRevision")
-  images        ProductRevisionImage[]
-  terms         ProductRevisionTerm[]
-  proposals     CatalogProposal[]
-  storyBlocks   ProductRevisionStoryBlock[]
-  storyAssets   ProductRevisionStoryAsset[]
-  storyToken    Int           @default(0) @map("story_token")
-  storyIdempotencyKey String? @map("story_idempotency_key") @db.VarChar(80)
+/// Логическое изображение автора или его работы; физические файлы отдельно.
+model MediaAsset {
+  /// Устойчивый идентификатор логического изображения.
+  id          String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// Автор-владелец, из которого определяется аккаунт и доступ.
+  authorId    String           @map("author_id") @db.Uuid
+  /// Работа для фото галереи или истории; null для аватара.
+  workId      String?          @map("work_id") @db.Uuid
+  /// Назначение изображения.
+  kind        MediaKind
+  /// Порядок фото галереи; null для аватара и фото истории.
+  position    Int?
+  /// Готовность и принадлежность действующему набору изображений.
+  state       MediaAssetState  @default(STAGING)
+  /// Поколение желаемого состояния публикации; защищает от устаревших задач.
+  generation  Int              @default(0)
+  /// Момент создания логического изображения.
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// Момент последнего изменения через Prisma.
+  updatedAt   DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  /// Автор-владелец изображения.
+  author      Author           @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  /// Работа, принадлежащая этому же автору.
+  work        Work?            @relation(fields: [workId, authorId], references: [id, authorId], onDelete: Restrict, onUpdate: Restrict)
+  /// Физические объекты изображения.
+  objects     MediaObject[]
+  /// Сделки с зафиксированной обложкой работы.
+  orders      Order[]
+  /// Блоки истории этой работы, использующие изображение.
+  storyBlocks WorkStoryBlock[]
 
-  @@unique([productId, version])
-  @@index([productId, status])
-  @@map("product_revisions")
+  @@unique([id, workId])
+  @@index([authorId, kind, state])
+  @@index([workId, state, position])
+  @@map("media_assets")
 }
 
-model ProductImage {
-  uploadIdentity String? @unique @map("upload_identity") @db.Char(64)
-  inputChecksum String? @map("input_checksum") @db.Char(64)
-  id         String   @id @default(uuid()) @db.Uuid
-  productId  String   @map("product_id") @db.Uuid
-  position   Int
-  mimeType   String   @map("mime_type") @db.VarChar(100)
-  byteLength Int      @map("byte_length")
-  objectKey  String?  @map("object_key") @db.VarChar(255)
-  data       Bytes
-  checksum   String   @db.Char(64)
-  width      Int?
-  height     Int?
-  createdAt  DateTime @default(now()) @map("created_at")
-  product    Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
-  revisions  ProductRevisionImage[]
+/// Единственная текущая упорядоченная история создания работы без отдельных ревизий.
+model WorkStoryBlock {
+  /// Стабильный идентификатор блока.
+  id           String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// Работа, которой принадлежит блок истории.
+  workId       String             @map("work_id") @db.Uuid
+  /// Порядок блока в истории.
+  position     Int
+  /// Вид блока: заголовок, абзац или изображение.
+  type         WorkStoryBlockType
+  /// Текст заголовка или абзаца; null у изображения.
+  text         String?            @db.Text
+  /// Фото той же работы; null у текстового блока.
+  mediaAssetId String?            @map("media_asset_id") @db.Uuid
+  /// Альтернативный текст изображения для доступности.
+  altText      String?            @map("alt_text") @db.VarChar(300)
+  /// Работа, которой принадлежит блок.
+  work         Work               @relation(fields: [workId], references: [id], onDelete: Restrict)
+  /// Логическое изображение этой же работы.
+  mediaAsset   MediaAsset?        @relation(fields: [mediaAssetId, workId], references: [id, workId], onDelete: Restrict, onUpdate: Restrict)
 
-  @@index([productId])
-  @@unique([productId, position])
-  @@map("product_images")
-  mediaAssetId String? @map("media_asset_id") @db.Uuid
-  mediaAsset MediaAsset? @relation(fields: [mediaAssetId], references: [id], onDelete: Restrict)
+  @@unique([workId, position])
   @@index([mediaAssetId])
-
+  @@map("work_story_blocks")
 }
 
-model ProductRevisionImage {
-  slotId String @unique @default(dbgenerated("gen_random_uuid()")) @map("slot_id") @db.Uuid
-  version Int @default(0)
-  crop Json? @db.JsonB
-  operationKey String? @map("operation_key") @db.Char(64)
-  operationChecksum String? @map("operation_checksum") @db.Char(64)
-  revisionId String          @map("revision_id") @db.Uuid
-  imageId    String          @map("image_id") @db.Uuid
-  position   Int
-  revision   ProductRevision @relation(fields: [revisionId], references: [id], onDelete: Cascade)
-  image      ProductImage    @relation(fields: [imageId], references: [id], onDelete: Restrict)
+/// Физический вариант логического изображения в приватном или публичном хранилище.
+model MediaObject {
+  /// Идентификатор физического объекта.
+  id                    String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// Логическое изображение, которому принадлежит объект.
+  assetId               String           @map("asset_id") @db.Uuid
+  /// Назначение варианта.
+  variant               MediaVariant
+  /// Уровень доступа хранилища.
+  tier                  MediaTier
+  /// Версия обработки; различает предыдущее и новое представление.
+  pipelineVersion       String           @map("pipeline_version") @db.VarChar(16)
+  /// Поколение публичной копии; для приватного объекта всегда 0.
+  publicationGeneration Int              @default(0) @map("publication_generation")
+  /// Ключ объекта в соответствующем хранилище.
+  objectKey             String           @map("object_key") @db.VarChar(255)
+  /// MIME-тип изображения.
+  mimeType              String           @map("mime_type") @db.VarChar(100)
+  /// Точный размер объекта в байтах.
+  byteLength            Int              @map("byte_length")
+  /// Контрольная сумма SHA-256 в шестнадцатеричном виде.
+  sha256                String           @db.Char(64)
+  /// Ширина изображения в пикселях.
+  width                 Int
+  /// Высота изображения в пикселях.
+  height                Int
+  /// Публичный URL только для публичной производной.
+  publicUrl             String?          @map("public_url") @db.VarChar(1024)
+  /// Состояние физического объекта.
+  state                 MediaObjectState @default(PLANNED)
+  /// Момент создания записи.
+  createdAt             DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// Момент последнего изменения через Prisma.
+  updatedAt             DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  /// Родительское логическое изображение.
+  asset                 MediaAsset       @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  /// Операции над этим физическим объектом.
+  jobs                  MediaJob[]
 
-  @@id([revisionId, imageId])
-  @@unique([revisionId, position])
-  @@index([imageId])
-  @@map("product_revision_images")
+  @@unique([tier, objectKey])
+  @@unique([assetId, variant, tier, pipelineVersion, publicationGeneration], map: "media_objects_asset_variant_generation_key")
+  @@map("media_objects")
 }
 
-model ProductCreationStep {
-  id         String   @id @default(uuid()) @db.Uuid
-  productId  String   @map("product_id") @db.Uuid
-  position   Int
-  title      String   @db.VarChar(200)
-  body       String   @db.Text
-  mimeType   String?  @map("mime_type") @db.VarChar(100)
-  byteLength Int?     @map("byte_length")
-  objectKey  String?  @map("object_key") @db.VarChar(255)
-  data       Bytes?
-  checksum   String?  @db.Char(64)
-  width      Int?
-  height     Int?
-  createdAt  DateTime @default(now()) @map("created_at")
-  updatedAt  DateTime @updatedAt @map("updated_at")
-  product    Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+/// Повторяемая операция над одним объектом хранилища, согласованная с публикацией.
+model MediaJob {
+  /// Идентификатор задания.
+  id            String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// Точный объект, над которым выполняется операция.
+  objectId      String         @map("object_id") @db.Uuid
+  /// Вид операции.
+  action        MediaJobAction
+  /// Ожидаемое поколение логического изображения.
+  generation    Int
+  /// Идемпотентный ключ конкретной операции.
+  dedupeKey     String         @unique @map("dedupe_key") @db.VarChar(255)
+  /// Хеш исходного upload для PREPARE SOURCE; защищает точный повтор запроса.
+  inputChecksum String?        @map("input_checksum") @db.Char(64)
+  /// Состояние выполнения.
+  state         MediaJobState  @default(PENDING)
+  /// Число попыток выполнения.
+  attemptCount  Int            @default(0) @map("attempt_count")
+  /// Момент, не ранее которого задача может быть взята повторно.
+  nextAttemptAt DateTime       @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  /// Идентификатор текущего владельца аренды задания.
+  leaseToken    String?        @map("lease_token") @db.Uuid
+  /// Момент окончания аренды.
+  leaseUntil    DateTime?      @map("lease_until") @db.Timestamptz(3)
+  /// Безопасный код последней ошибки без секретов.
+  errorCode     String?        @map("error_code") @db.VarChar(100)
+  /// Момент постановки задания.
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// Момент последнего изменения через Prisma.
+  updatedAt     DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  /// Объект, над которым выполняется операция.
+  object        MediaObject    @relation(fields: [objectId], references: [id], onDelete: Restrict)
 
-  @@unique([productId, position])
-  @@index([productId])
-  @@map("product_creation_steps")
-  mediaAssetId String? @map("media_asset_id") @db.Uuid
-  mediaAsset MediaAsset? @relation(fields: [mediaAssetId], references: [id], onDelete: Restrict)
-  @@index([mediaAssetId])
-
+  @@unique([objectId, action, generation])
+  @@index([state, nextAttemptAt])
+  @@map("media_jobs")
 }
 
+/// Выставление работы на прямую продажу или аукцион с фиксированными условиями.
 model Listing {
-  id                 String               @id @default(uuid()) @db.Uuid
-  productId          String               @map("product_id") @db.Uuid
-  sellerUserId       String               @map("seller_user_id") @db.Uuid
+  /// Идентификатор лота.
+  id                 String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// Работа, выставленная на продажу.
+  workId             String               @map("work_id") @db.Uuid
+  /// Способ продажи.
   type               ListingType
+  /// Состояние лота.
   status             ListingStatus
-  currency           String               @db.Char(3)
-  priceMinor         Int?                 @map("price_minor")
-  startsAt           DateTime             @map("starts_at")
-  endsAt             DateTime?            @map("ends_at")
-  originalEndsAt     DateTime?            @map("original_ends_at")
-  contactWindowHours Int                  @default(24) @map("contact_window_hours")
-  currentPriceMinor  Int?                 @map("current_price_minor")
-  bidCount           Int                  @default(0) @map("bid_count")
+  /// Валюта лота.
+  currency           Currency
+  /// Фиксированная цена или начальная цена аукциона в минимальных единицах.
+  priceMinor         Int                  @map("price_minor")
+  /// Фактическое начало продажи или аукциона.
+  startsAt           DateTime             @map("starts_at") @db.Timestamptz(3)
+  /// Текущий срок закрытия аукциона; null для фиксированной продажи.
+  endsAt             DateTime?            @map("ends_at") @db.Timestamptz(3)
+  /// Исходный срок закрытия до продлений; null для фиксированной продажи.
+  originalEndsAt     DateTime?            @map("original_ends_at") @db.Timestamptz(3)
+  /// Момент фактического завершения лота.
+  endedAt            DateTime?            @map("ended_at") @db.Timestamptz(3)
+  /// Момент отмены лота.
+  cancelledAt        DateTime?            @map("cancelled_at") @db.Timestamptz(3)
+  /// Причина отмены лота.
   cancelReason       ListingCancelReason? @map("cancel_reason")
-  endedAt            DateTime?            @map("ended_at")
-  cancelledAt        DateTime?            @map("cancelled_at")
-  createdAt          DateTime             @default(now()) @map("created_at")
-  product            Product              @relation(fields: [productId], references: [id], onDelete: Restrict)
-  seller             User                 @relation("ListingSeller", fields: [sellerUserId], references: [id], onDelete: Restrict)
-  auctionRules       AuctionRules?
+  /// Сколько часов даётся сторонам на контакт после образования сделки.
+  contactWindowHours Int                  @default(24) @map("contact_window_hours")
+  /// Код неизменяемой версии правил шага и завершения аукциона.
+  stepRuleVersion    String?              @map("step_rule_version") @db.VarChar(32)
+  /// Проекция текущей цены аукциона; исходная цена до первой действующей ставки.
+  currentPriceMinor  Int?                 @map("current_price_minor")
+  /// Проекция количества действующих ставок; меняется транзакционно со ставками.
+  bidCount           Int                  @default(0) @map("bid_count")
+  /// Момент создания лота.
+  createdAt          DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// Выставленная работа; продавец определяется через автора.
+  work               Work                 @relation(fields: [workId], references: [id], onDelete: Restrict)
+  /// История ставок лота.
   bids               Bid[]
+  /// Сделки по этому лоту.
   orders             Order[]
 
+  @@unique([id, workId])
+  @@index([workId])
   @@index([status, startsAt])
   @@index([status, endsAt])
-  @@index([productId])
   @@map("listings")
 }
 
-model AuctionRules {
-  listingId                 String  @id @map("listing_id") @db.Uuid
-  startPriceMinor           Int     @map("start_price_minor")
-  stepTableCode             String  @map("step_table_code") @db.VarChar(20)
-  softCloseWindowSeconds    Int     @default(60) @map("soft_close_window_seconds")
-  softCloseExtensionSeconds Int     @default(60) @map("soft_close_extension_seconds")
-  softCloseMaxTotalSeconds  Int     @default(600) @map("soft_close_max_total_seconds")
-  listing                   Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
-
-  @@map("auction_rules")
-}
-
+/// Неизменяемый факт ставки, включая последующее аннулирование.
 model Bid {
-  id             String    @id @default(uuid()) @db.Uuid
+  /// Идентификатор ставки.
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// Аукционный лот, к которому относится ставка.
   listingId      String    @map("listing_id") @db.Uuid
+  /// Аккаунт участника аукциона.
   bidderUserId   String    @map("bidder_user_id") @db.Uuid
+  /// Сумма ставки в минимальных единицах валюты лота.
   amountMinor    Int       @map("amount_minor")
+  /// Идемпотентный ключ запроса участника.
   idempotencyKey String    @map("idempotency_key") @db.VarChar(100)
-  createdAt      DateTime  @default(now()) @map("created_at")
-  voidedAt       DateTime? @map("voided_at")
-  voidReason     String?   @map("void_reason") @db.VarChar(40)
-  listing        Listing   @relation(fields: [listingId], references: [id], onDelete: Cascade)
-  bidderUser     User      @relation(fields: [bidderUserId], references: [id], onDelete: Restrict)
-  sourceOrder    Order?
+  /// Момент приёма ставки по времени базы.
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// Момент аннулирования без удаления первоначальной ставки.
+  voidedAt       DateTime? @map("voided_at") @db.Timestamptz(3)
+  /// Причина аннулирования ставки.
+  voidReason     String?   @map("void_reason") @db.VarChar(80)
+  /// Лот, к которому относится ставка.
+  listing        Listing   @relation(fields: [listingId], references: [id], onDelete: Restrict)
+  /// Аккаунт участника.
+  bidder         User      @relation(fields: [bidderUserId], references: [id], onDelete: Restrict)
+  /// Результат торгов, основанный на этой ставке.
+  order          Order?
 
   @@unique([listingId, bidderUserId, idempotencyKey])
-  @@index([listingId, amountMinor])
+  @@unique([id, listingId, bidderUserId])
+  @@index([listingId, amountMinor(sort: Desc), createdAt])
+  @@index([bidderUserId, createdAt])
   @@map("bids")
 }
 
+/// Результат торговли: бронь и неизменяемый снимок условий прямой сделки.
 model Order {
-  id                    String           @id @default(uuid()) @db.Uuid
-  publicId              String           @unique @map("public_id") @db.VarChar(16)
-  dealCode              String           @map("deal_code") @db.Char(6)
-  productId             String           @map("product_id") @db.Uuid
-  listingId             String           @map("listing_id") @db.Uuid
-  sellerUserId          String           @map("seller_user_id") @db.Uuid
-  buyerUserId           String           @map("buyer_user_id") @db.Uuid
-  source                OrderSource
-  sourceBidId           String?          @unique @map("source_bid_id") @db.Uuid
-  amountMinor           Int              @map("amount_minor")
-  currency              String           @db.Char(3)
-  status                OrderStatus
-  failReason            OrderFailReason? @map("fail_reason")
-  faultSide             FaultSide?       @map("fault_side")
-  failedBy              String?          @map("failed_by") @db.VarChar(16)
-  strikeVoidedAt        DateTime?        @map("strike_voided_at")
-  completedBy           CompletedBy?     @map("completed_by")
-  offerExpiresAt        DateTime?        @map("offer_expires_at")
-  activatedAt           DateTime?        @map("activated_at")
-  contactDeadlineAt     DateTime?        @map("contact_deadline_at")
-  sellerRemindersSent   Int              @default(0) @map("seller_reminders_sent")
-  completedAt           DateTime?        @map("completed_at")
-  failedAt              DateTime?        @map("failed_at")
-  buyerComment          String?          @map("buyer_comment") @db.VarChar(500)
-  idempotencyKey        String?          @map("idempotency_key") @db.VarChar(80)
-  sellerNote            String?          @map("seller_note") @db.VarChar(1000)
-  workTitleSnapshot     String           @map("work_title_snapshot") @db.VarChar(200)
-  workPublicIdSnapshot  String           @map("work_public_id_snapshot") @db.VarChar(16)
-  coverImageIdSnapshot  String?          @map("cover_image_id_snapshot") @db.Uuid
-  sellerNameSnapshot    String           @map("seller_name_snapshot") @db.VarChar(160)
-  createdAt             DateTime         @default(now()) @map("created_at")
-  updatedAt             DateTime         @updatedAt @map("updated_at")
-  product               Product          @relation(fields: [productId], references: [id], onDelete: Restrict)
-  listing               Listing          @relation(fields: [listingId], references: [id], onDelete: Restrict)
-  seller                User             @relation("OrderSeller", fields: [sellerUserId], references: [id], onDelete: Restrict)
-  buyer                 User             @relation("OrderBuyer", fields: [buyerUserId], references: [id], onDelete: Restrict)
-  sourceBid             Bid?             @relation(fields: [sourceBidId], references: [id], onDelete: Restrict)
+  /// Идентификатор сделки.
+  id                   String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// Публичный идентификатор карточки сделки; доступ требует авторизации.
+  publicId             String           @unique @map("public_id") @db.VarChar(16)
+  /// Код подтверждения сделки для сторон, не секрет входа.
+  dealCode             String           @map("deal_code") @db.Char(6)
+  /// Лот, из которого возникла сделка.
+  listingId            String           @map("listing_id") @db.Uuid
+  /// Работа лота; используется также для защиты от повторной продажи.
+  workId               String           @map("work_id") @db.Uuid
+  /// Аккаунт автора на момент образования сделки.
+  sellerUserId         String           @map("seller_user_id") @db.Uuid
+  /// Аккаунт победителя или покупателя.
+  buyerUserId          String           @map("buyer_user_id") @db.Uuid
+  /// Основание образования сделки.
+  source               OrderSource
+  /// Победившая ставка; null для фиксированной покупки.
+  sourceBidId          String?          @map("source_bid_id") @db.Uuid
+  /// Валюта сделки на момент образования.
+  currency             Currency
+  /// Зафиксированная сумма сделки в минимальных единицах.
+  amountMinor          Int              @map("amount_minor")
+  /// Состояние прямой сделки.
+  status               OrderStatus      @default(ACTIVE)
+  /// Момент брони и открытия разрешённого контакта.
+  activatedAt          DateTime         @default(now()) @map("activated_at") @db.Timestamptz(3)
+  /// До какого момента стороны должны связаться по правилам лота.
+  contactDeadlineAt    DateTime         @map("contact_deadline_at") @db.Timestamptz(3)
+  /// Момент подтверждения завершения сделки.
+  completedAt          DateTime?        @map("completed_at") @db.Timestamptz(3)
+  /// Момент признания сделки несостоявшейся.
+  failedAt             DateTime?        @map("failed_at") @db.Timestamptz(3)
+  /// Причина несостоявшейся сделки.
+  failReason           OrderFailReason? @map("fail_reason")
+  /// Определённая вручную сторона ответственности.
+  faultSide            FaultSide?       @map("fault_side")
+  /// Комментарий покупателя при образовании сделки.
+  buyerComment         String?          @map("buyer_comment") @db.VarChar(500)
+  /// Приватная заметка автора.
+  sellerNote           String?          @map("seller_note") @db.VarChar(1000)
+  /// Идемпотентный ключ фиксированной покупки; для аукциона достаточно sourceBidId.
+  idempotencyKey       String?          @map("idempotency_key") @db.VarChar(100)
+  /// Заголовок работы на момент образования сделки.
+  workTitleSnapshot    String           @map("work_title_snapshot") @db.VarChar(200)
+  /// Публичный идентификатор работы на момент сделки.
+  workPublicIdSnapshot String           @map("work_public_id_snapshot") @db.VarChar(16)
+  /// Имя автора на момент образования сделки.
+  sellerNameSnapshot   String           @map("seller_name_snapshot") @db.VarChar(160)
+  /// Зафиксированная обложка именно этой работы.
+  coverAssetIdSnapshot String?          @map("cover_asset_id_snapshot") @db.Uuid
+  /// Момент создания сделки.
+  createdAt            DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// Момент последнего изменения через Prisma.
+  updatedAt            DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  /// Лот той же работы.
+  listing              Listing          @relation(fields: [listingId, workId], references: [id, workId], onDelete: Restrict, onUpdate: Restrict)
+  /// Работа, из которой возникла сделка.
+  work                 Work             @relation(fields: [workId], references: [id], onDelete: Restrict)
+  /// Зафиксированный продавец.
+  seller               User             @relation("OrderSeller", fields: [sellerUserId], references: [id], onDelete: Restrict)
+  /// Зафиксированный покупатель.
+  buyer                User             @relation("OrderBuyer", fields: [buyerUserId], references: [id], onDelete: Restrict)
+  /// Ставка покупателя на тот же лот.
+  sourceBid            Bid?             @relation(fields: [sourceBidId, listingId, buyerUserId], references: [id, listingId, bidderUserId], onDelete: Restrict, onUpdate: Restrict)
+  /// Сохранённое логическое изображение той же работы.
+  coverAsset           MediaAsset?      @relation(fields: [coverAssetIdSnapshot, workId], references: [id, workId], onDelete: Restrict, onUpdate: Restrict)
+  /// Приватные обращения сторон по сделке.
+  reports              OrderReport[]
 
+  @@unique([sourceBidId, listingId, buyerUserId])
   @@unique([listingId, buyerUserId, idempotencyKey])
   @@index([buyerUserId, status])
   @@index([sellerUserId, status])
-  @@index([status, activatedAt])
-  @@index([status, offerExpiresAt])
+  @@index([status, contactDeadlineAt])
+  @@index([workId])
   @@map("orders")
 }
 
-model Report {
-  id             String        @id @default(uuid()) @db.Uuid
-  targetType     ReportTarget  @map("target_type")
-  targetId       String        @map("target_id") @db.Uuid
-  reporterUserId String        @map("reporter_user_id") @db.Uuid
-  reason         String        @db.VarChar(40)
-  text           String?       @db.VarChar(1000)
-  status         ReportStatus  @default(OPEN)
-  faultSide      FaultSide?    @map("fault_side")
-  adminNote      String?       @map("admin_note") @db.VarChar(2000)
-  resolvedAt     DateTime?     @map("resolved_at")
-  resolvedById   String?       @map("resolved_by_id") @db.Uuid
-  createdAt      DateTime      @default(now()) @map("created_at")
-  reporter       User          @relation("ReportReporter", fields: [reporterUserId], references: [id], onDelete: Restrict)
-  resolvedBy     User?         @relation("ReportResolver", fields: [resolvedById], references: [id], onDelete: Restrict)
+/// Приватное обращение участника по прямой сделке для ручного разбора.
+model OrderReport {
+  /// Идентификатор обращения.
+  id             String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// Сделка, по которой подано обращение.
+  orderId        String            @map("order_id") @db.Uuid
+  /// Пользователь, подавший обращение.
+  reporterUserId String            @map("reporter_user_id") @db.Uuid
+  /// Код или краткая причина обращения.
+  reason         String            @db.VarChar(80)
+  /// Приватный текст обращения.
+  text           String?           @db.VarChar(1000)
+  /// Состояние ручного рассмотрения обращения.
+  status         OrderReportStatus @default(OPEN)
+  /// Обоснование принятого решения.
+  resolutionNote String?           @map("resolution_note") @db.VarChar(2000)
+  /// Пользователь, принявший решение.
+  resolvedById   String?           @map("resolved_by_id") @db.Uuid
+  /// Момент разрешения обращения.
+  resolvedAt     DateTime?         @map("resolved_at") @db.Timestamptz(3)
+  /// Момент подачи обращения.
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// Сделка, к которой относится обращение.
+  order          Order             @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  /// Подавший обращение участник; принадлежность проверяется сервисом.
+  reporter       User              @relation("ReportReporter", fields: [reporterUserId], references: [id], onDelete: Restrict)
+  /// Администратор, разрешивший обращение.
+  resolvedBy     User?             @relation("ReportResolver", fields: [resolvedById], references: [id], onDelete: Restrict)
 
   @@index([status, createdAt])
-  @@index([targetType, targetId])
-  @@map("reports")
+  @@index([orderId])
+  @@map("order_reports")
 }
 
-model UserNotificationSettings {
-  userId      String   @id @map("user_id") @db.Uuid
-  outbidEmail Boolean  @default(true) @map("outbid_email")
-  updatedAt   DateTime @updatedAt @map("updated_at")
-  user        User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+/// Неизменяемые доказательства действий пользователя по конкретным версиям документов.
+model LegalAcceptance {
+  /// Идентификатор доказательства.
+  id              String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// Аккаунт, совершивший действие.
+  userId          String            @map("user_id") @db.Uuid
+  /// Вид документа или подтверждения.
+  documentKind    LegalDocumentKind @map("document_kind")
+  /// Версия документа или текста подтверждения, действовавшая в момент действия.
+  documentVersion String            @map("document_version") @db.VarChar(120)
+  /// Конкретное юридически значимое действие.
+  action          LegalAction
+  /// Идемпотентный ключ операции; один акт на вид документа в операции.
+  operationKey    String            @map("operation_key") @db.VarChar(100)
+  /// Момент совершения действия пользователем.
+  occurredAt      DateTime          @default(now()) @map("occurred_at") @db.Timestamptz(3)
+  /// Аккаунт, совершивший действие.
+  user            User              @relation(fields: [userId], references: [id], onDelete: Restrict)
 
-  @@map("user_notification_settings")
+  @@unique([userId, operationKey, documentKind])
+  @@index([userId, documentKind, documentVersion, occurredAt])
+  @@map("legal_acceptances")
 }
 
-model NotificationOutbox {
-  id            String                   @id @default(uuid()) @db.Uuid
-  userId        String                   @map("user_id") @db.Uuid
-  kind          String                   @db.VarChar(40)
-  payload       Json
-  status        NotificationOutboxStatus @default(PENDING)
-  attemptCount  Int                      @default(0) @map("attempt_count")
-  nextAttemptAt DateTime                 @map("next_attempt_at")
-  sentAt        DateTime?                @map("sent_at")
-  createdAt     DateTime                 @default(now()) @map("created_at")
-  user          User                     @relation(fields: [userId], references: [id], onDelete: Restrict)
-
-  @@index([status, nextAttemptAt])
-  @@map("notification_outbox")
-}
-
-model FavoriteWork {
-  userId    String   @map("user_id") @db.Uuid
-  productId String   @map("product_id") @db.Uuid
-  createdAt DateTime @default(now()) @map("created_at")
-  user      User     @relation(fields: [userId], references: [id], onDelete: Restrict)
-  product   Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
-
-  @@id([userId, productId])
-  @@index([productId])
-  @@map("favorite_works")
-}
-
-model EmailVerificationCode {
-  id        String   @id @default(uuid()) @db.Uuid
-  userId    String   @map("user_id") @db.Uuid
-  codeHash  String   @map("code_hash") @db.Char(64)
-  purpose   String   @default("email_verification") @db.VarChar(32)
-  flowId    String?  @map("flow_id") @db.Uuid
-  version   Int      @default(0)
-  expiresAt DateTime @map("expires_at")
-  usedAt    DateTime? @map("used_at")
-  attempts  Int      @default(0)
-  createdAt DateTime @default(now()) @map("created_at")
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([userId, createdAt])
-  @@map("email_verification_codes")
-}
-
-model PasswordResetToken {
-  id        String    @id @default(uuid()) @db.Uuid
-  userId    String    @map("user_id") @db.Uuid
-  tokenHash String    @unique @map("token_hash") @db.Char(64)
-  expiresAt DateTime  @map("expires_at")
-  usedAt    DateTime? @map("used_at")
-  createdAt DateTime  @default(now()) @map("created_at")
-  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([userId, createdAt])
-  @@map("password_reset_tokens")
-}
-
-// Immutable registration-time evidence. Legacy users have no record; never backfill consent.
-model RegistrationLegalEvidence {
-  userId                  String   @id @map("user_id") @db.Uuid
-  agreementVersion        String   @map("agreement_version") @db.VarChar(80)
-  agreementAcceptedAt     DateTime @map("agreement_accepted_at")
-  privacyVersion          String   @map("privacy_version") @db.VarChar(80)
-  privacyAcknowledgedAt   DateTime @map("privacy_acknowledged_at")
-  dataConsentVersion      String   @map("data_consent_version") @db.VarChar(80)
-  dataConsentedAt         DateTime @map("data_consented_at")
-  age18ConfirmedAt        DateTime @map("age_18_confirmed_at")
-  // Prevent account deletion from silently erasing evidence retained after the relationship ends.
-  // A future erasure/retention workflow must explicitly reconcile this ledger.
-  user                    User     @relation(fields: [userId], references: [id], onDelete: Restrict)
-
-  @@map("registration_legal_evidence")
-}
-
-model TermsAcceptance {
-  id          String   @id @default(uuid()) @db.Uuid
-  userId      String   @map("user_id") @db.Uuid
-  rulesVersion String  @map("rules_version") @db.VarChar(40)
-  acceptedAt  DateTime @map("accepted_at")
-  createdAt   DateTime @default(now()) @map("created_at")
-  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@unique([userId, rulesVersion])
-  @@index([userId, acceptedAt])
-  @@map("terms_acceptances")
-}
-
+/// Минимальный журнал значимых административных решений, не поток аналитики.
 model AuditEvent {
-  id          String          @id @default(uuid()) @db.Uuid
+  /// Идентификатор записи аудита.
+  id          String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// Аккаунт исполнителя; null для системной операции.
   actorUserId String?         @map("actor_user_id") @db.Uuid
+  /// Тип объекта решения.
   targetType  AuditTargetType @map("target_type")
+  /// Исторический идентификатор объекта решения.
   targetId    String          @map("target_id") @db.Uuid
+  /// Код административного или системного действия.
+  action      String          @db.VarChar(64)
+  /// Предыдущее состояние, если действие меняет состояние.
   oldStatus   String?         @map("old_status") @db.VarChar(64)
+  /// Новое состояние, если действие меняет состояние.
   newStatus   String?         @map("new_status") @db.VarChar(64)
+  /// Обоснование решения, без токенов и чувствительных payload.
   reason      String?         @db.Text
-  action      String?         @db.VarChar(40)
-  revisionId  String?         @map("revision_id") @db.Uuid
-  mediaOperationId String?    @map("media_operation_id") @db.Uuid
-  operationGeneration Int?   @map("operation_generation")
+  /// Ключ защиты от повторной записи решения, если применимо.
   eventKey    String?         @unique @map("event_key") @db.VarChar(255)
-  createdAt   DateTime        @default(now()) @map("created_at")
-
-  actor User? @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+  /// Момент записи аудита.
+  createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// Аккаунт исполнителя.
+  actor       User?           @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
 
   @@index([targetType, targetId, createdAt])
+  @@index([actorUserId, createdAt])
   @@map("audit_events")
 }
 
-model AnalyticsEvent {
-  collectionVersion Int @default(1) @map("collection_version")
-  eventId String? @map("event_id") @db.Uuid
-  sessionId String? @map("session_id") @db.Uuid
-  id               String    @id @default(uuid()) @db.Uuid
-  eventName        String    @map("event_name") @db.VarChar(64)
-  anonymousId      String    @map("anonymous_id") @db.Uuid
-  userId           String?   @map("user_id") @db.Uuid
-  properties       Json      @default("{}")
-  platform         String?   @db.VarChar(32)
-  appVersion       String?   @map("app_version") @db.VarChar(32)
-  environment      String    @db.VarChar(32)
-  clientCapturedAt DateTime? @map("client_captured_at")
-  createdAt        DateTime  @default(now()) @map("created_at")
-
-  @@unique([environment, eventId])
-  @@index([eventName, createdAt])
-  @@index([anonymousId, createdAt])
-  @@index([userId, createdAt])
-  @@index([createdAt])
-  @@map("analytics_events")
-}
-
-model AcquisitionAttribution {
-  collectionVersion Int @default(1) @map("collection_version")
-  environment String? @db.VarChar(32)
-  sessionId String? @map("session_id") @db.Uuid
-  lastEventAt DateTime? @map("last_event_at")
-  registeredUserId String? @unique @map("registered_user_id") @db.Uuid
-  registeredUser User? @relation("RegisteredAcquisition", fields: [registeredUserId], references: [id], onDelete: SetNull)
-  id          String    @id @default(uuid()) @db.Uuid
-  anonymousId String    @unique @map("anonymous_id") @db.Uuid
-  userId      String?   @unique @map("user_id") @db.Uuid
-  source      String?   @db.VarChar(120)
-  medium      String?   @db.VarChar(120)
-  campaign    String?   @db.VarChar(120)
-  content     String?   @db.VarChar(120)
-  referrer    String?   @db.VarChar(512)
-  landingPath String?   @map("landing_path") @db.VarChar(512)
-  capturedAt  DateTime  @map("captured_at")
-  linkedAt    DateTime? @map("linked_at")
-  createdAt   DateTime  @default(now()) @map("created_at")
-  updatedAt   DateTime  @updatedAt @map("updated_at")
-
-  @@index([source, capturedAt])
-  @@index([capturedAt])
-  @@map("acquisition_attributions")
-}
-
-model CuratorSelection {
-  id                     String        @id @default(uuid()) @db.Uuid
-  slot                   String        @unique @db.VarChar(32)
-  productId              String        @unique @map("product_id") @db.Uuid
-  curatorSellerProfileId String        @map("curator_seller_profile_id") @db.Uuid
-  note                   String?       @db.Text
-  selectedAt             DateTime      @map("selected_at")
-  selectedByUserId       String?       @map("selected_by_user_id") @db.Uuid
-  product                Product       @relation(fields: [productId], references: [id], onDelete: Restrict)
-  curator                SellerProfile @relation("CuratorSelectionCurator", fields: [curatorSellerProfileId], references: [id], onDelete: Restrict)
-  selectedBy             User?         @relation("CuratorSelectionActor", fields: [selectedByUserId], references: [id], onDelete: SetNull)
-
-  @@index([curatorSellerProfileId])
-  @@map("curator_selections")
-}
-
-
-enum CatalogTermRole {
-  MATERIAL
-  TECHNIQUE
-}
-
-enum CatalogProposalKind {
-  CATEGORY
-  MATERIAL
-  TECHNIQUE
-}
-
-enum CatalogProposalStatus {
-  PENDING
-  APPROVED
-  REJECTED
-}
-
-enum StoryBlockType {
-  HEADING
-  PARAGRAPH
-  IMAGE
-}
-
-model SellerProfileRevisionDirection {
-  revisionId String @map("revision_id") @db.Uuid
-  categoryId String @map("category_id") @db.Uuid
-  position   Int
-  revision   SellerProfileRevision @relation(fields: [revisionId], references: [id], onDelete: Cascade)
-  category   Category @relation(fields: [categoryId], references: [id], onDelete: Restrict)
-
-  @@id([revisionId, categoryId])
-  @@unique([revisionId, position])
-  @@index([categoryId])
-  @@map("seller_profile_revision_directions")
-}
-
-model CatalogTerm {
-  id        String          @id @default(uuid()) @db.Uuid
-  role      CatalogTermRole
-  slug      String          @db.VarChar(120)
-  name      String          @db.VarChar(160)
-  normalizedName String     @map("normalized_name") @db.VarChar(160)
-  active    Boolean         @default(true)
-  createdAt DateTime        @default(now()) @map("created_at")
-  updatedAt DateTime        @updatedAt @map("updated_at")
-  selections ProductRevisionTerm[]
-  mappedProposals CatalogProposal[] @relation("MappedProposalTerm")
-
-  @@unique([role, slug])
-  @@unique([role, normalizedName])
-  @@map("catalog_terms")
-}
-
-model ProductRevisionTerm {
-  revisionId String @map("revision_id") @db.Uuid
-  termId     String @map("term_id") @db.Uuid
-  revision   ProductRevision @relation(fields: [revisionId], references: [id], onDelete: Cascade)
-  term       CatalogTerm @relation(fields: [termId], references: [id], onDelete: Restrict)
-
-  @@id([revisionId, termId])
-  @@index([termId])
-  @@map("product_revision_terms")
-}
-
-model CatalogProposal {
-  id                String                @id @default(uuid()) @db.Uuid
-  authorUserId      String                @map("author_user_id") @db.Uuid
-  productRevisionId String                @map("product_revision_id") @db.Uuid
-  kind              CatalogProposalKind
-  rawName           String                @map("raw_name") @db.VarChar(160)
-  normalizedName    String                @map("normalized_name") @db.VarChar(160)
-  status            CatalogProposalStatus @default(PENDING)
-  selected          Boolean               @default(true)
-  mappedCategoryId  String?               @map("mapped_category_id") @db.Uuid
-  mappedTermId      String?               @map("mapped_term_id") @db.Uuid
-  rejectionReason   String?               @map("rejection_reason") @db.Text
-  reviewedByUserId  String?               @map("reviewed_by_user_id") @db.Uuid
-  reviewedAt        DateTime?             @map("reviewed_at")
-  createdAt         DateTime              @default(now()) @map("created_at")
-  updatedAt         DateTime              @updatedAt @map("updated_at")
-  author            User                  @relation("CatalogProposalAuthor", fields: [authorUserId], references: [id], onDelete: Restrict)
-  reviewer          User?                 @relation("CatalogProposalReviewer", fields: [reviewedByUserId], references: [id], onDelete: Restrict)
-  revision          ProductRevision       @relation(fields: [productRevisionId], references: [id], onDelete: Cascade)
-  mappedCategory    Category?             @relation("MappedProposalCategory", fields: [mappedCategoryId], references: [id], onDelete: Restrict)
-  mappedTerm        CatalogTerm?          @relation("MappedProposalTerm", fields: [mappedTermId], references: [id], onDelete: Restrict)
-
-  @@unique([productRevisionId, kind, normalizedName])
-  @@index([productRevisionId, status, selected])
-  @@index([kind, normalizedName, status])
-  @@map("catalog_proposals")
-}
-
-model ProductRevisionStoryBlock {
-  id           String         @id @default(uuid()) @db.Uuid
-  revisionId   String         @map("revision_id") @db.Uuid
-  position     Int
-  type         StoryBlockType
-  text         String?        @db.Text
-  altText      String?        @map("alt_text") @db.VarChar(300)
-  mediaAssetId String?        @map("media_asset_id") @db.Uuid
-  revision     ProductRevision @relation(fields: [revisionId], references: [id], onDelete: Cascade)
-  mediaAsset   MediaAsset?    @relation(fields: [mediaAssetId], references: [id], onDelete: Restrict)
-
-  @@unique([revisionId, position])
-  @@index([mediaAssetId])
-  @@map("product_revision_story_blocks")
-}
-
-model ProductRevisionStoryAsset {
-  revisionId   String @map("revision_id") @db.Uuid
-  mediaAssetId String @map("media_asset_id") @db.Uuid
-  revision     ProductRevision @relation(fields: [revisionId], references: [id], onDelete: Cascade)
-  mediaAsset   MediaAsset @relation(fields: [mediaAssetId], references: [id], onDelete: Restrict)
-
-  @@id([revisionId, mediaAssetId])
-  @@index([mediaAssetId])
-  @@map("product_revision_story_assets")
-}
-
-enum MediaPurpose {
-  WORK_IMAGE
-  AUTHOR_PHOTO
-  ACHIEVEMENT
-  LEGACY_CREATION_STEP
-  STORY_IMAGE
-}
-enum MediaProvenance {
-  NORMALIZED
-  ORIGINAL
-  LEGACY_NORMALIZED
-}
-enum MediaTier {
-  PRIVATE
-  PUBLIC
-}
-enum MediaVariant {
-  SOURCE
-  PREVIEW
-  FULL
-}
-enum MediaAssetState {
-  STAGING
-  READY
-  FAILED
-}
-enum MediaObjectState {
-  PLANNED
-  READY
-  DELETE_PENDING
-  DELETED
-}
-enum MediaOperationKind {
-  UPLOAD
-  PUBLISH
-  REVOKE
-  CLEANUP
-}
-enum MediaOperationState {
-  PENDING
-  RUNNING
-  FAILED
-  DONE
-  CANCELLED
-}
-model MediaAsset {
-  id String @id @default(uuid()) @db.Uuid
-  ownerUserId String @map("owner_user_id") @db.Uuid
-  purpose MediaPurpose
-  sourceProvenance MediaProvenance @default(ORIGINAL) @map("source_provenance")
-  state MediaAssetState @default(STAGING)
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
-  owner User @relation(fields: [ownerUserId], references: [id], onDelete: Restrict)
-  objects MediaObject[]
-  profilePhotos SellerProfile[]
-  revisionPhotos SellerProfileRevision[]
-  achievements SellerProfileRevisionAchievement[]
-  images ProductImage[]
-  creationSteps ProductCreationStep[]
-  storyBlocks ProductRevisionStoryBlock[]
-  storyAssets ProductRevisionStoryAsset[]
-  @@map("media_assets")
-}
-model MediaObject {
-  id String @id @default(uuid()) @db.Uuid
-  assetId String @map("asset_id") @db.Uuid
-  variant MediaVariant
-  tier MediaTier
-  pipelineVersion String @map("pipeline_version") @db.VarChar(16)
-  objectKey String @map("object_key") @db.VarChar(255)
-  mimeType String @map("mime_type") @db.VarChar(100)
-  byteLength Int @map("byte_length")
-  sha256 String @db.Char(64)
-  width Int
-  height Int
-  publicUrl String? @map("public_url") @db.VarChar(1024)
-  state MediaObjectState @default(PLANNED)
-  leaseToken String? @map("lease_token") @db.Uuid
-  leaseUntil DateTime? @map("lease_until")
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
-  asset MediaAsset @relation(fields: [assetId], references: [id], onDelete: Restrict)
-  manifests MediaOperationObject[]
-  @@unique([tier, objectKey])
-  @@unique([assetId, variant, tier, pipelineVersion])
-  @@map("media_objects")
-}
-model MediaOperation {
-  photoResult Json? @map("photo_result") @db.JsonB
-  photoRequestChecksum String? @map("photo_request_checksum") @db.Char(64)
-  id String @id @default(uuid()) @db.Uuid
-  kind MediaOperationKind
-  state MediaOperationState @default(PENDING)
-  identity String @unique @db.VarChar(255)
-  inputChecksum String? @map("input_checksum") @db.Char(64)
-  profileId String? @map("profile_id") @db.Uuid
-  productId String? @map("product_id") @db.Uuid
-  revisionId String? @map("revision_id") @db.Uuid
-  expectedRevisionAt DateTime? @map("expected_revision_at")
-  restore Boolean @default(false)
-  generation Int @default(0)
-  previousRevisionId String? @map("previous_revision_id") @db.Uuid
-  actorUserId String? @map("actor_user_id") @db.Uuid
-  attemptCount Int @default(0) @map("attempt_count")
-  nextAttemptAt DateTime @default(now()) @map("next_attempt_at")
-  leaseUntil DateTime? @map("lease_until")
-  leaseToken String? @map("lease_token") @db.Uuid
-  errorCode String? @map("error_code") @db.VarChar(100)
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
-  profile SellerProfile? @relation(fields: [profileId], references: [id], onDelete: SetNull)
-  product Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
-  objects MediaOperationObject[]
-  @@index([state, nextAttemptAt])
-  @@index([profileId, productId, kind, state])
-  @@map("media_operations")
-}
-model AuthAbuseOperation {
-  id             String    @id @default(uuid()) @db.Uuid
-  ownerUserId    String?   @map("owner_user_id") @db.Uuid
-  email          String    @db.VarChar(255)
-  purpose        String    @db.VarChar(40)
-  idempotencyKey String    @map("idempotency_key") @db.VarChar(80)
-  contentHash    String    @map("content_hash") @db.Char(64)
-  status         String    @db.VarChar(20)
-  secretId       String?   @map("secret_id") @db.Uuid
-  resultDeadline DateTime? @map("result_deadline")
-  createdAt      DateTime  @default(now()) @map("created_at")
-  completedAt    DateTime? @map("completed_at")
-  owner          User?     @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
-
-  @@unique([purpose, idempotencyKey])
-  @@index([ownerUserId, purpose, createdAt])
-  @@index([email, purpose, createdAt])
-  @@index([purpose, contentHash, createdAt])
-  @@index([purpose, status, createdAt])
-  @@map("auth_abuse_operations")
-}
-
-model AuthAbuseCounter {
-  id          String    @id @default(uuid()) @db.Uuid
-  scope       String    @db.VarChar(40)
-  subjectHash String    @map("subject_hash") @db.Char(64)
-  failures          Int        @default(0)
-  windowStart       DateTime   @map("window_start")
-  pausedUntil       DateTime?  @map("paused_until")
-  failureTimestamps DateTime[] @default([]) @map("failure_timestamps")
-  updatedAt         DateTime   @updatedAt @map("updated_at")
-
-  @@unique([scope, subjectHash])
-  @@map("auth_abuse_counters")
-}
-
-model MediaOperationObject {
-  operationId String @map("operation_id") @db.Uuid
-  objectId String @map("object_id") @db.Uuid
-  state MediaObjectState @default(PLANNED)
-  operation MediaOperation @relation(fields: [operationId], references: [id], onDelete: Restrict)
-  object MediaObject @relation(fields: [objectId], references: [id], onDelete: Restrict)
-  @@id([operationId, objectId])
-  @@map("media_operation_objects")
-}
-
-// express-session store; table creation belongs to migrations, never runtime DDL.
+/// Серверные сессии библиотеки connect-pg-simple, без runtime DDL.
 model AuthSession {
+  /// Идентификатор серверной сессии.
   sid    String   @id @db.VarChar(255)
+  /// Сериализованное состояние сессии в формате библиотеки, не публичные данные.
   sess   Json     @db.Json
+  /// Срок сессии в штатном формате connect-pg-simple.
   expire DateTime @db.Timestamp(6)
 
   @@index([expire])
   @@map("auth_sessions")
 }
 
+/// Короткоживущие одноразовые доказательства входа и привязки аккаунта.
+model AuthChallenge {
+  /// Идентификатор самостоятельного доказательства.
+  id              String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// Назначение, исключающее использование доказательства в другом сценарии.
+  purpose         AuthChallengePurpose
+  /// Аккаунт, если уже известен; регистрация может начаться до его создания.
+  userId          String?              @map("user_id") @db.Uuid
+  /// Нормализованный адрес для email-доказательства.
+  email           String?              @db.VarChar(255)
+  /// Хеш контекста браузера/потока, когда требуется привязка.
+  flowBindingHash String?              @map("flow_binding_hash") @db.Char(64)
+  /// Хеш кода, токена или OAuth state; исходное доказательство не хранится.
+  proofHash       String               @map("proof_hash") @db.Char(64)
+  /// Код внешнего провайдера для OAuth.
+  provider        String?              @db.VarChar(16)
+  /// Временный nonce для OAuth.
+  nonce           String?              @db.VarChar(255)
+  /// Короткоживущий серверный OAuth verifier; не выдаётся клиенту.
+  pkceVerifier    String?              @map("pkce_verifier") @db.Text
+  /// Момент окончания действия доказательства.
+  expiresAt       DateTime             @map("expires_at") @db.Timestamptz(3)
+  /// Момент подтверждения доказательства до завершения действия.
+  verifiedAt      DateTime?            @map("verified_at") @db.Timestamptz(3)
+  /// Момент однократного использования доказательства.
+  consumedAt      DateTime?            @map("consumed_at") @db.Timestamptz(3)
+  /// Подтверждённый результат передачи письма транспорту; UNKNOWN для неотправленных и неизвестных.
+  deliveryStatus  AuthDeliveryStatus   @default(UNKNOWN) @map("delivery_status")
+  /// Число попыток подтверждения.
+  attempts        Int                  @default(0)
+  /// Число запросов отправки доказательства.
+  sendCount       Int                  @default(0) @map("send_count")
+  /// Момент последней отправки при email-сценарии.
+  lastSentAt      DateTime?            @map("last_sent_at") @db.Timestamptz(3)
+  /// Неизменяемый ключ запроса выдачи доказательства в рамках его назначения.
+  lastRequestKey  String?              @map("last_request_key") @db.VarChar(100)
+  /// Момент создания доказательства.
+  createdAt       DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// Связанный аккаунт, если известен.
+  user            User?                @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([purpose, lastRequestKey])
+  @@index([userId, purpose, createdAt])
+  @@index([email, purpose, lastSentAt])
+  @@index([flowBindingHash, purpose])
+  @@index([purpose, proofHash])
+  @@index([expiresAt])
+  @@map("auth_challenges")
+}
+
+/// Подтверждённая привязка аккаунта к внешнему удостоверяющему провайдеру.
 model ExternalIdentity {
-  id             String    @id @default(uuid()) @db.Uuid
-  userId         String    @map("user_id") @db.Uuid
-  provider       String    @db.VarChar(16)
-  issuer         String    @db.VarChar(255)
-  subject        String    @db.VarChar(255)
-  activatedAt    DateTime?  @map("activated_at")
-  pendingVersion Int       @default(0) @map("pending_version")
-  createdAt      DateTime  @default(now()) @map("created_at")
-  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Идентификатор привязки.
+  id       String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// Аккаунт, к которому относится подтверждённая идентичность.
+  userId   String   @map("user_id") @db.Uuid
+  /// Код внешнего провайдера.
+  provider String   @db.VarChar(16)
+  /// Идентификатор проверенного издателя удостоверения.
+  issuer   String   @db.VarChar(255)
+  /// Устойчивый идентификатор субъекта у издателя.
+  subject  String   @db.VarChar(255)
+  /// Момент подтверждённой привязки.
+  linkedAt DateTime @default(now()) @map("linked_at") @db.Timestamptz(3)
+  /// Аккаунт владельца идентичности.
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([issuer, subject])
   @@unique([userId, provider])
   @@map("external_identities")
 }
 
-model AuthFlow {
-  id          String   @id @default(uuid()) @db.Uuid
-  browserHash String   @map("browser_hash") @db.Char(64)
-  provider    String?  @db.VarChar(16)
-  intent      String   @db.VarChar(24)
-  stage       String   @db.VarChar(24)
-  returnPath  String   @map("return_path") @db.VarChar(2048)
-  stateHash   String?  @map("state_hash") @db.Char(64)
-  nonce       String?  @db.VarChar(255)
-  verifier    String?
-  issuer      String?  @db.VarChar(255)
-  subject     String?  @db.VarChar(255)
-  emailProof  String?  @map("email_proof") @db.VarChar(255)
-  email       String?  @db.VarChar(255)
-  codeHash    String?  @map("code_hash") @db.Char(64)
-  codeExpiresAt DateTime? @map("code_expires_at")
-  codeSentAt  DateTime? @map("code_sent_at")
-  codeAttempts Int @default(0) @map("code_attempts")
-  codeSends Int @default(0) @map("code_sends")
-  emailProvedAt DateTime? @map("email_proved_at")
-  codeRequestKey String? @map("code_request_key") @db.VarChar(80)
-  profileSlug String? @map("profile_slug") @db.VarChar(120)
-  legalVersion String? @map("legal_version") @db.VarChar(120)
-  legalAcceptedAt DateTime? @map("legal_accepted_at")
-  userId      String?  @map("user_id") @db.Uuid
-  version     Int?
-  expiresAt   DateTime @map("expires_at")
-  createdAt   DateTime @default(now()) @map("created_at")
+/// Атомарные счётчики частоты действий, устойчивые к рестарту приложения.
+model RateLimitCounter {
+  /// Именованная политика ограничения.
+  scope        String    @db.VarChar(64)
+  /// Ключ субъекта с минимизацией персональных данных.
+  subjectKey   String    @map("subject_key") @db.VarChar(200)
+  /// Момент начала окна подсчёта.
+  windowStart  DateTime  @map("window_start") @db.Timestamptz(3)
+  /// Момент истечения счётчика.
+  expiresAt    DateTime  @map("expires_at") @db.Timestamptz(3)
+  /// Число учтённых действий в окне.
+  count        Int       @default(0)
+  /// Дополнительный срок паузы, если предусмотрен политикой.
+  blockedUntil DateTime? @map("blocked_until") @db.Timestamptz(3)
 
-  @@index([browserHash, stage])
-  @@index([email, codeSentAt])
+  @@id([scope, subjectKey])
   @@index([expiresAt])
-  @@map("auth_flows")
+  @@map("rate_limit_counters")
 }
 
+/// Отметки успешной работы фоновых задач для readiness и наблюдения.
 model SystemHeartbeat {
-  name String @id
+  /// Стабильное имя контролируемого фонового процесса.
+  name String   @id @db.VarChar(100)
+  /// Момент последнего успешного выполнения.
   at   DateTime @db.Timestamptz(3)
 
   @@map("system_heartbeats")
 }
 
-model RateLimitCounter {
-  key String @id @db.VarChar(200)
-  windowStart DateTime @map("window_start") @db.Timestamptz(3)
-  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
-  count Int
-  @@index([windowStart])
-  @@map("rate_limit_counters")
-}
+/// Резерв для надёжной доставки торговых писем; не запускает рассылку сам по себе.
+model NotificationOutbox {
+  /// Идентификатор сообщения.
+  id            String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// Аккаунт получателя.
+  userId        String                   @map("user_id") @db.Uuid
+  /// Код разрешённого вида сообщения.
+  kind          String                   @db.VarChar(40)
+  /// Стабильный ключ идемпотентности постановки сообщения.
+  dedupeKey     String                   @unique @map("dedupe_key") @db.VarChar(255)
+  /// Минимальные данные конкретного события, валидируемые контрактом доставки.
+  payload       Json                     @db.JsonB
+  /// Состояние доставки.
+  status        NotificationOutboxStatus @default(PENDING)
+  /// Число фактических попыток доставки.
+  attemptCount  Int                      @default(0) @map("attempt_count")
+  /// Момент возможной следующей попытки доставки.
+  nextAttemptAt DateTime                 @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  /// Момент подтверждённой доставки транспортом.
+  sentAt        DateTime?                @map("sent_at") @db.Timestamptz(3)
+  /// Момент постановки сообщения.
+  createdAt     DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// Получатель сообщения.
+  user          User                     @relation(fields: [userId], references: [id], onDelete: Restrict)
 
-model FraudSignal {
-  id String @id @default(uuid()) @db.Uuid
-  userId String @map("user_id") @db.Uuid
-  kind FraudSignalKind
-  subjectId String? @map("subject_id") @db.Uuid
-  createdAt DateTime @default(now()) @map("created_at")
-  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
-
-  @@index([userId, createdAt])
-  @@map("fraud_signals")
-}
-
-enum FraudSignalKind {
-  TURNSTILE_FAILED
-  BID_BURST
-  SHARED_BROWSER_WITH_SELLER
-  NEW_ACCOUNT_BURST
-}
-
-model PurchaseHold {
-  id String @id @default(uuid()) @db.Uuid
-  userId String @map("user_id") @db.Uuid
-  reason String @db.VarChar(64)
-  createdAt DateTime @default(now()) @map("created_at")
-  releasedAt DateTime? @map("released_at")
-  releasedById String? @map("released_by_id") @db.Uuid
-  note String? @db.Text
-  user User @relation("HoldUser", fields: [userId], references: [id], onDelete: Restrict)
-  releasedBy User? @relation("HoldReleaser", fields: [releasedById], references: [id], onDelete: Restrict)
-
-  @@index([userId, createdAt])
-  @@map("purchase_holds")
+  @@index([status, nextAttemptAt])
+  @@map("notification_outbox")
 }

@@ -25,7 +25,6 @@ COPY docs/legal/site docs/legal/site
 
 RUN pnpm db:generate \
   && pnpm --filter @bidplace/api... build \
-  && cp packages/database/src/generated/prisma/*.node packages/database/dist/generated/prisma/ \
   && pnpm --filter @bidplace/api --config.allow-unused-patches=true deploy --prod --legacy /out
 
 FROM node:22-bookworm-slim AS production
