@@ -3,7 +3,8 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 
 import { AUTH_RECOVERY_ACCEPTED_COPY } from '../src/errors/copy';
 import { assignAuthClientIp } from './support/auth-client-ip';
-import { e2eApiBaseURL } from './support/e2e-env';
+import { e2eApiBaseURL, e2eWebBaseURL } from './support/e2e-env';
+import { e2eRequestHeaders } from './support/auth-session';
 import { expectInvisibleTurnstile, installTurnstileFixture } from './support/turnstile-fixture';
 import { localTestMailHas, localTestMailValue } from './support/task-mail';
 
@@ -11,7 +12,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 
 // This auth-only scenario creates its account through the real HTTP flow. It
 // does not depend on portfolio/commerce seed data or intercept business APIs.
-test('verified registration, session, password recovery and email-code login', async ({ page, context }) => {
+test('verified registration, session, password recovery and email-code login', async ({ browser, page, context }) => {
   await assignAuthClientIp(context);
   await installTurnstileFixture(page);
   const nonce = randomUUID().slice(0, 8);
@@ -71,6 +72,77 @@ test('verified registration, session, password recovery and email-code login', a
     await expect(page).toHaveURL(/\/$/);
   });
   const userId = await expectSession(context);
+
+  await test.step('An old tab cannot log out a different account in the shared browser cookie', async () => {
+    const fixture = await browser.newContext({ extraHTTPHeaders: e2eRequestHeaders });
+    const otherEmail = `w1-other-${nonce}@bidplace.test`;
+    await assignAuthClientIp(fixture);
+    try {
+      const docs = await fixture.request.get(`${e2eApiBaseURL}/api/auth/legal`);
+      expect(docs.ok()).toBeTruthy();
+      const { version } = await docs.json();
+      const send = await fixture.request.post(`${e2eApiBaseURL}/api/auth/register/email/request`, {
+        headers: e2eRequestHeaders,
+        data: { email: otherEmail, idempotencyKey: randomUUID(), turnstileToken: `pass:register:localhost:${randomUUID()}` },
+      });
+      expect(send.status()).toBe(201);
+      const proof = await fixture.request.post(`${e2eApiBaseURL}/api/auth/register/email/verify`, {
+        headers: e2eRequestHeaders,
+        data: { code: await localTestMailValue(otherEmail, 'code'), idempotencyKey: randomUUID() },
+      });
+      expect(proof.status()).toBe(201);
+      const register = await fixture.request.post(`${e2eApiBaseURL}/api/auth/register`, {
+        headers: e2eRequestHeaders,
+        data: { email: otherEmail, password, slug: `other-${nonce}`, legal: {
+          agreement: { version, confirmed: true }, privacy: { version, confirmed: true },
+          dataConsent: { version, confirmed: true }, age18Confirmed: true,
+        } },
+      });
+      expect(register.status()).toBe(201);
+    } finally { await fixture.close(); }
+    await page.goto('/account/settings');
+    const old = await context.request.get(`${e2eApiBaseURL}/api/auth/me`);
+    const oldBinding = old.headers()['x-bidplace-session'];
+    expect(oldBinding).toBeTruthy();
+    const oldLogout = page.getByRole('button', { name: 'Выйти', exact: true });
+    await expect(oldLogout).toBeVisible();
+
+    // Delay only rediscovery in the old tab, so it still holds its own rendered client.
+    let release!: () => void;
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/api/auth/me', async route => { await wait; await route.continue(); });
+    const newTab = await context.newPage();
+    try {
+      const installed = await context.request.post(`${e2eApiBaseURL}/api/auth/login`, {
+        headers: { ...e2eRequestHeaders, 'x-bidplace-session': oldBinding! },
+        data: { email: otherEmail, password },
+      });
+      expect(installed.status()).toBe(201);
+      const currentBinding = installed.headers()['x-bidplace-session'];
+      expect(currentBinding).toBeTruthy();
+      expect(currentBinding).not.toBe(oldBinding);
+      await newTab.goto(`${e2eWebBaseURL}/account/settings`);
+      await expect(newTab.getByRole('button', { name: 'Выйти', exact: true })).toBeVisible();
+      const stale = postResponse(page, '/api/auth/logout');
+      await oldLogout.click();
+      const rejected = await stale;
+      expect(rejected.status()).toBe(401);
+      expect(await rejected.request().headerValue('x-bidplace-session')).toBe(oldBinding);
+      expect(await rejected.json()).toMatchObject({ code: 'SESSION_CHANGED' });
+      release();
+      const actual = await context.request.get(`${e2eApiBaseURL}/api/auth/me`);
+      expect(actual.status()).toBe(200);
+      expect(actual.headers()['x-bidplace-session']).toBe(currentBinding);
+      expect((await actual.json()).user.email).toBe(otherEmail);
+      // Restore A through a deliberate, bound login for the rest of the original flow.
+      const restored = await context.request.post(`${e2eApiBaseURL}/api/auth/login`, {
+        headers: { ...e2eRequestHeaders, 'x-bidplace-session': currentBinding! },
+        data: { email, password },
+      });
+      expect(restored.status()).toBe(201);
+      await expectSession(context, userId);
+    } finally { release(); await newTab.close(); await page.unroute('**/api/auth/me'); }
+  });
 
   await test.step('Log out, log in with the password, reload and confirm the same verified session', async () => {
     await logout();

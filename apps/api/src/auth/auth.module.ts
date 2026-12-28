@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 
+import { SessionCleanupService } from './session-cleanup.service';
 import { SessionService } from './session.service';
 import { AuthController } from './auth.controller';
 import { ContactsController } from './contacts.controller';
@@ -19,6 +20,7 @@ import { AuthAbuseModule, RateLimitModule } from '../antifraud';
   providers: [
     AuthService,
     SessionService,
+    SessionCleanupService,
     SessionAuthGuard,
     LogoutAuthGuard,
     OptionalSessionAuthGuard,

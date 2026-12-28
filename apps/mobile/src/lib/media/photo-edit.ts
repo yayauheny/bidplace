@@ -59,7 +59,7 @@ export async function localPhotoBlob(blob: Blob) {
   const { File, Paths } = await import('expo-file-system');
   const file = new File(
     Paths.cache,
-    `photo-${randomUUID()}.${blob.type === 'image/png' ? 'png' : 'jpg'}`,
+    `photo-${randomUUID()}.${blob.type === 'image/png' ? 'png' : blob.type === 'image/webp' ? 'webp' : 'jpg'}`,
   );
   file.write(new Uint8Array(await blob.arrayBuffer()));
   return {
@@ -111,6 +111,8 @@ export async function preparePhotoEdit(
           width: result.width,
           height: result.height,
           mimeType: blob.type,
+          file: blob,
+          fileSize: blob.size,
         },
         blob,
         dispose: local.dispose,

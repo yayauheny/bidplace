@@ -26,6 +26,25 @@ export function exploreSearchHref() {
     searchOpen: true,
   });
 }
+function applyRoute(
+  saved: ExploreSession,
+  route: ExploreRoute,
+): ExploreSession {
+  return {
+    scroll: saved.state.q === route.q ? saved.scroll : {},
+    state: {
+      ...saved.state,
+      section: route.section,
+      searchOpen: route.searchOpen,
+      q: route.q,
+      ...(route.section === 'works'
+        ? { works: route.works }
+        : route.section === 'authors'
+          ? { authors: route.authors }
+          : {}),
+    },
+  };
+}
 export function useExploreState() {
   const params = useLocalSearchParams();
   const navigation = useNavigation();
@@ -35,17 +54,7 @@ export function useExploreState() {
   const urlKey = JSON.stringify(exploreParams(route));
   const [session, setSession] = useState<ExploreSession>(() => {
     const saved = sessions.get(entryKey);
-    return saved
-      ? {
-          ...saved,
-          state: {
-            ...saved.state,
-            section: route.section,
-            searchOpen: route.searchOpen,
-            [route.section]: route[route.section],
-          },
-        }
-      : { state: route, scroll: {} };
+    return saved ? applyRoute(saved, route) : { state: route, scroll: {} };
   });
   const writtenUrl = useRef<string | undefined>(undefined);
   const current = useRef(session);
@@ -56,15 +65,7 @@ export function useExploreState() {
       return;
     }
     const incoming = parseExploreRoute(JSON.parse(urlKey));
-    setSession((previous) => ({
-      ...previous,
-      state: {
-        ...previous.state,
-        section: incoming.section,
-        searchOpen: incoming.searchOpen,
-        [incoming.section]: incoming[incoming.section],
-      },
-    }));
+    setSession((previous) => applyRoute(previous, incoming));
   }, [urlKey]);
   useEffect(() => {
     sessions.set(entryKey, session);
@@ -77,9 +78,12 @@ export function useExploreState() {
   const update = (state: ExploreRoute, resetScroll = false) => {
     const next = {
       state,
-      scroll: resetScroll
-        ? { ...current.current.scroll, [state.section]: 0 }
-        : current.current.scroll,
+      scroll:
+        state.q !== current.current.state.q
+          ? {}
+          : resetScroll
+            ? { ...current.current.scroll, [state.section]: 0 }
+            : current.current.scroll,
     };
     current.current = next;
     sessions.set(entryKey, next);
@@ -93,22 +97,8 @@ export function useExploreState() {
     update,
     selectSection: (section: ExploreSection) =>
       update({ ...session.state, section }),
-    closeSearch: () =>
-      update(
-        closeExploreSearch(session.state),
-        Boolean(session.state[session.state.section].q),
-      ),
-    changeQuery: (q: string) =>
-      update(
-        {
-          ...session.state,
-          [session.state.section]: {
-            ...session.state[session.state.section],
-            q,
-          },
-        },
-        true,
-      ),
+    closeSearch: () => update(closeExploreSearch(session.state)),
+    changeQuery: (q: string) => update({ ...session.state, q }),
     scroll: session.scroll,
     saveScroll: (offset: number) => {
       const value = current.current;

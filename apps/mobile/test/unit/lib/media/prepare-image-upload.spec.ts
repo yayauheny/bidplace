@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   containedDimensions,
   prepareImageUpload,
+  prepareWorkPhotoInput,
   readImageUpload,
 } from '../../../../src/lib/media/prepare-image-upload';
 import {
@@ -81,6 +82,99 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('device media policy', () => {
+  it('preflights the actual story byte cap and normalizes HEIC before opening the editor, keeping only the prepared blob', async () => {
+    const artwork = input(file('jpeg'), 4000, 3000);
+    const work = await prepareWorkPhotoInput(artwork, 'WORK_PHOTO');
+    expect(work.input.file).toBe(artwork.file);
+    expect(renderer.manipulate).not.toHaveBeenCalled();
+    const untyped = new Blob(['jpeg-contents']);
+    const hinted = await prepareWorkPhotoInput(
+      {
+        uri: 'blob:untyped',
+        file: untyped,
+        mimeType: 'image/jpeg',
+        width: 4000,
+        height: 3000,
+      },
+      'WORK_PHOTO',
+    );
+    expect(hinted.input.file?.type).toBe('image/jpeg');
+    expect(await hinted.input.file?.text()).toBe('jpeg-contents');
+    expect(renderer.manipulate).not.toHaveBeenCalled();
+    await hinted.dispose();
+    const oversizedStory = input(
+      new File([new Uint8Array(10 * 1024 * 1024 + 1)], 'story.png', {
+        type: 'image/png',
+      }),
+    );
+    stageEncoder();
+    renderer.save.mockResolvedValueOnce({
+      uri: 'blob:story-ready',
+      width: 3840,
+      height: 2880,
+    });
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(encoded('image/png', 'story-ready'));
+    const story = await prepareWorkPhotoInput(oversizedStory, 'STORY_PHOTO');
+    expect(fetch).toHaveBeenCalledExactlyOnceWith('blob:story-ready');
+    expect(story.input).toMatchObject({
+      uri: 'blob:story-ready',
+      width: 3840,
+      height: 2880,
+      mimeType: 'image/png',
+    });
+    expect(await story.input.file?.text()).toBe('story-ready');
+    expect((await preparePhotoEdit(story.input, originalPhotoEdit)).blob).toBe(
+      story.input.file,
+    );
+    expect(fetch).toHaveBeenCalledTimes(1);
+    renderer.save.mockResolvedValueOnce({
+      uri: 'blob:heic-ready',
+      width: 3840,
+      height: 2880,
+    });
+    fetch.mockResolvedValueOnce(encoded('image/jpeg', 'heic-ready'));
+    const heic = await prepareWorkPhotoInput(input(file('heic')), 'WORK_PHOTO');
+    expect(heic.input.mimeType).toBe('image/jpeg');
+    expect(heic.input.file?.type).toBe('image/jpeg');
+    await story.dispose();
+    await heic.dispose();
+    await work.dispose();
+    expect(renderer.removeTemporary.mock.calls).toEqual([
+      ['blob:story-ready'],
+      ['blob:heic-ready'],
+    ]);
+  });
+
+  it('crops the full private source at high resolution, retaining the encoded blob for the next upload without fetching it again', async () => {
+    stageEncoder();
+    renderer.save.mockResolvedValueOnce({
+      uri: 'blob:cropped',
+      width: 2000,
+      height: 1500,
+    });
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(encoded('image/jpeg', 'cropped'));
+    const edited = await preparePhotoEdit(input(file('jpeg'), 4000, 3000), {
+      ...originalPhotoEdit,
+      crop: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 },
+    });
+    expect(renderer.crop).toHaveBeenCalledExactlyOnceWith({
+      originX: 1000,
+      originY: 750,
+      width: 2000,
+      height: 1500,
+    });
+    expect(edited.input.file).toBe(edited.blob);
+    const upload = await prepareWorkPhotoInput(edited.input, 'WORK_PHOTO');
+    expect(upload.input.file).toBe(edited.blob);
+    expect(fetch).toHaveBeenCalledExactlyOnceWith('blob:cropped');
+    await upload.dispose();
+    edited.dispose();
+  });
+
   it('keeps unedited artwork bytes and supported small uploads unchanged', async () => {
     // The Work source reader accepts the original even before dimensions are known.
     const original = file('heic');
@@ -97,6 +191,8 @@ describe('device media policy', () => {
       expect(await prepareImageUpload(small, options)).toEqual({
         uri: small.uri,
         blob: small.file,
+        width: 800,
+        height: 600,
       });
     }
     expect(renderer.manipulate).not.toHaveBeenCalled();

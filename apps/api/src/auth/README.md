@@ -31,6 +31,28 @@ identity or legal version supplied by the browser without matching server-side e
   avoids starving the store under concurrent requests. Reload and persist through the
   express-session methods under the lease. Once a mail continuation is persisted, an
   existing browser's slow mail response must not reissue its old session cookie.
+- Each installed session has a random non-secret actor binding, never the SID or cookie.
+  `/auth/me` supports unbound discovery for bootstrap; a bound request must match the
+  exact current session. Session installation and successful discovery expose the marker
+  in `X-Bidplace-Session`. Private HTTP requests (including optional private media reads,
+  explicit provider linking and logout) require the expected marker as well as the
+  authenticated cookie and existing authorization/CSRF checks. Unbound optional reads
+  are public-only. Missing/stale bindings fail closed; an old principal without a marker
+  requires a fresh authenticated login. Deploy the new browser client and API together.
+  A valid logout destroys/revokes its original session without clearing a potentially
+  newer cookie through a delayed response (invalid-cookie cleanup remains supported).
+  Browser storage broadcasts only a change signal, never the marker; focus and rejected
+  stale requests re-discover the cookie, retiring old private caches and draft leases.
+  OAuth callback navigation relies on its persisted original flow and exact session
+  binding, not a browser-supplied header. Two authorized responses can still arrive in
+  either order; every subsequent private call is fenced and never auto-replayed.
+- The connect-pg-simple timer is disabled. The existing `session-cleanup` tick deletes
+  at most 1,000 expired rows using database time and `SKIP LOCKED`; no live sessions are
+  removed. Configure bounded ticks for the deployment's retention policy.
+- Password login checks durable pause/Turnstile admission before Argon2; accepted
+  attempts recheck the same counters under the short lock after hashing. Unknown accounts
+  still use a dummy hash for admitted attempts. Email-login state includes the durable
+  OTP pause deadline so a reloaded form does not invite a blocked code submission.
 - If the first durable ready-state save fails after proof consumption, the browser requests
   a fresh code under the normal cooldown. There is deliberately no verification replay
   ledger. If only final session rotation/save fails, the same browser can resume an already

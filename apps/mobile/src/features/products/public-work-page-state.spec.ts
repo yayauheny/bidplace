@@ -110,3 +110,18 @@ describe('resolvePublicWorkPageState', () => {
     ).toBe('not_found');
   });
 });
+
+it('authoritative forbidden hides a previously cached work without a retry action', () => {
+  expect(
+    resolvePublicWorkPageState({
+      isPending: false,
+      isFetching: false,
+      isError: true,
+      error: new ApiClientError('Unavailable', {
+        kind: 'forbidden',
+        status: 403,
+      }),
+      data: { work: { title: 'Old private state' } },
+    }),
+  ).toBe('not_found');
+});

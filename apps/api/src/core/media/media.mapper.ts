@@ -8,7 +8,7 @@ export const mediaAssetSelect = {
   generation: true,
   position: true,
   objects: {
-    where: { state: 'READY', variant: { in: ['PREVIEW', 'FULL'] } },
+    where: { state: 'READY', variant: { in: ['SOURCE', 'PREVIEW', 'FULL'] } },
     select: {
       variant: true,
       tier: true,
@@ -42,6 +42,11 @@ export function toMediaAsset(
     (visibility === 'public' && asset.kind !== 'AVATAR' && !full?.publicUrl)
   )
     return null;
+  // A private editor opens SOURCE bytes; its coordinates must use that object's dimensions.
+  const dimensions =
+    visibility === 'private'
+      ? (objects.find((object) => object.variant === 'SOURCE') ?? preview)
+      : preview;
   return {
     id: asset.id,
     kind: asset.kind,
@@ -49,7 +54,7 @@ export function toMediaAsset(
     position: asset.position,
     previewUrl,
     fullUrl: visibility === 'public' ? (full?.publicUrl ?? null) : null,
-    width: preview.width,
-    height: preview.height,
+    width: dimensions.width,
+    height: dimensions.height,
   };
 }

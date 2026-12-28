@@ -50,6 +50,7 @@ export const ApiErrorCode = {
   OTP_EXPIRED: 'OTP_EXPIRED',
   OTP_PAUSED: 'OTP_PAUSED',
   LOGIN_PAUSED: 'LOGIN_PAUSED',
+  SESSION_CHANGED: 'SESSION_CHANGED',
 } as const;
 
 export const apiErrorCodeSchema = z.enum([
@@ -97,6 +98,7 @@ export const apiErrorCodeSchema = z.enum([
   ApiErrorCode.OTP_EXPIRED,
   ApiErrorCode.OTP_PAUSED,
   ApiErrorCode.LOGIN_PAUSED,
+  ApiErrorCode.SESSION_CHANGED,
 ]);
 
 export const validationErrorDetailsSchema = z

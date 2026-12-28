@@ -7,7 +7,7 @@ import { AppException } from '../../core/errors';
 import { MailTransport, type MailMessage } from '../../core/mail';
 import { safeFailureLocation } from '../../core/request-context/safe-request-log';
 import { buildPasswordResetLink } from '../../password-reset/password-reset-link';
-import { AuthAbuseStore, type ChallengeContext, type ChallengeState, type LoginDecision, type ReserveResult, neutralMail, normalizedChallenge } from './auth-abuse.store';
+import { AuthAbuseStore, type ChallengeContext, type ChallengeState, type LoginDecision, type LoginTurnstile, type ReserveResult, neutralMail, normalizedChallenge } from './auth-abuse.store';
 import { DisposableEmailList } from './disposable-email';
 import { classifyMailFailure } from './mail-outcome';
 import { TurnstileVerifier, turnstileValidationId } from './turnstile-verifier';
@@ -52,12 +52,27 @@ export class AuthAbuseService {
     this.assertRegistrationEmail(input.email);
   }
 
-  async assessLogin(input: { email: string; ip: string; passwordAccepted: boolean; turnstileToken?: string | undefined }): Promise<LoginDecision> {
-    const preliminary = await this.store.evaluateLogin({ ...input, turnstile: 'unchecked' });
-    if (preliminary.outcome !== 'challenge') return preliminary;
-    if (!input.turnstileToken) return { outcome: 'turnstile_required' };
-    const decision = await this.turnstile.verify({ token: input.turnstileToken, action: 'login', remoteIp: input.ip });
-    return this.store.evaluateLogin({ ...input, turnstile: decision.outcome });
+  async assessLogin(input: {
+    email: string;
+    ip: string;
+    passwordAccepted: boolean | (() => Promise<boolean>);
+    turnstileToken?: string | undefined;
+  }): Promise<LoginDecision> {
+    let turnstile: LoginTurnstile = 'unchecked';
+    const evaluate = async (passwordAccepted: boolean | undefined): Promise<LoginDecision> => {
+      const attempt = { email: input.email, ip: input.ip, passwordAccepted };
+      const preliminary = await this.store.evaluateLogin({ ...attempt, turnstile });
+      if (preliminary.outcome !== 'challenge') return preliminary;
+      if (!input.turnstileToken) return { outcome: 'turnstile_required' };
+      const decision = await this.turnstile.verify({ token: input.turnstileToken, action: 'login', remoteIp: input.ip });
+      turnstile = decision.outcome;
+      return this.store.evaluateLogin({ ...attempt, turnstile });
+    };
+    if (typeof input.passwordAccepted === 'boolean') return evaluate(input.passwordAccepted);
+    const admission = await evaluate(undefined);
+    if (admission.outcome !== 'ready') return admission;
+    // Argon2 and Turnstile never run under the DB lock. Recheck counters after hashing.
+    return evaluate(await input.passwordAccepted());
   }
 
   async issueChallenge(input: IssueInput): Promise<ChallengeState> {

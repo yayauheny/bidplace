@@ -41,6 +41,7 @@ describe('TickService', () => {
     const started = Date.now();
     expect(await service.run(now)).toEqual({
       skipped: false,
+      completed: true,
       jobs: [
         { name: 'first', processed: 2, failed: false },
         { name: 'second', processed: 3, failed: false },
@@ -57,7 +58,7 @@ describe('TickService', () => {
     expect(prisma.$executeRaw).toHaveBeenCalledOnce();
   });
 
-  it('logs the failed job name and error, continues, and preserves the heartbeat', async () => {
+  it('logs only the trusted job name, continues, and preserves the heartbeat', async () => {
     const { service, prisma } = setup();
     const error = vi
       .spyOn(Logger.prototype, 'error')
@@ -69,14 +70,63 @@ describe('TickService', () => {
       },
     });
     service.register({ name: 'next', run: async () => 4 });
-    expect((await service.run()).jobs).toEqual([
-      { name: 'broken', processed: 0, failed: true },
-      { name: 'next', processed: 4, failed: false },
-    ]);
-    expect(error).toHaveBeenCalledExactlyOnceWith(
-      'Tick job failed: broken: Error: private payload',
+    expect(await service.run()).toEqual({
+      skipped: false,
+      completed: false,
+      jobs: [
+        { name: 'broken', processed: 0, failed: true },
+        { name: 'next', processed: 4, failed: false },
+      ],
+    });
+    expect(error).toHaveBeenCalledExactlyOnceWith('Tick job failed: broken');
+    expect(prisma.$executeRaw).not.toHaveBeenCalled();
+  });
+
+  it('makes overdue media revocation visible and preserves heartbeat without treating pending retries as failure', async () => {
+    const { service, prisma } = setup();
+    const warn = vi
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+    const run = vi
+      .fn()
+      .mockResolvedValueOnce({
+        processed: 0,
+        revocationHealth: { pending: 2, overdue: 1, oldestAgeMs: 301000 },
+      })
+      .mockResolvedValueOnce({
+        processed: 1,
+        revocationHealth: { pending: 1, overdue: 0, oldestAgeMs: 2000 },
+      });
+    service.register({ name: 'media', run });
+    expect(await service.run()).toEqual({
+      skipped: false,
+      completed: false,
+      jobs: [
+        {
+          name: 'media',
+          processed: 0,
+          failed: true,
+          revocationHealth: { pending: 2, overdue: 1, oldestAgeMs: 301000 },
+        },
+      ],
+    });
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      'Tick job overdue revocations: media pending=2 overdue=1 oldestAgeMs=301000',
     );
     expect(prisma.$executeRaw).not.toHaveBeenCalled();
+    expect(await service.run()).toEqual({
+      skipped: false,
+      completed: true,
+      jobs: [
+        {
+          name: 'media',
+          processed: 1,
+          failed: false,
+          revocationHealth: { pending: 1, overdue: 0, oldestAgeMs: 2000 },
+        },
+      ],
+    });
+    expect(prisma.$executeRaw).toHaveBeenCalledOnce();
   });
 
   it('holds the running flag until an overdue job settles and skips remaining work', async () => {
@@ -97,10 +147,15 @@ describe('TickService', () => {
     service.register({ name: 'remaining', run: remaining });
     const first = service.run();
     await vi.advanceTimersByTimeAsync(20_001);
-    expect(await service.run()).toEqual({ skipped: true, jobs: [] });
+    expect(await service.run()).toEqual({
+      skipped: true,
+      completed: false,
+      jobs: [],
+    });
     finish(1);
     expect(await first).toEqual({
       skipped: false,
+      completed: false,
       jobs: [
         { name: 'slow', processed: 1, failed: false },
         { name: 'remaining', processed: 0, failed: false },
@@ -121,7 +176,7 @@ describe('TickService', () => {
         return 0;
       },
     });
-    await service.run();
+    expect((await service.run()).completed).toBe(false);
     expect(prisma.$executeRaw).not.toHaveBeenCalled();
   });
 
@@ -129,7 +184,11 @@ describe('TickService', () => {
     const { service, prisma } = setup();
     prisma.$executeRaw.mockRejectedValueOnce(new Error('database unavailable'));
     await expect(service.run()).rejects.toThrow('database unavailable');
-    expect(await service.run()).toEqual({ skipped: false, jobs: [] });
+    expect(await service.run()).toEqual({
+      skipped: false,
+      completed: true,
+      jobs: [],
+    });
   });
 
   it('reads the persisted heartbeat and returns null before first success', async () => {

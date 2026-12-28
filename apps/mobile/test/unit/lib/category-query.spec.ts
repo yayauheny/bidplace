@@ -20,6 +20,18 @@ import { CategoriesPane } from '../../../src/features/explore/CategoriesPane';
 vi.mock('../../../src/components/ui/AppDialog', () => ({
   AppDialog: () => null,
 }));
+vi.mock('../../../src/features/sellers/CreatorWorkCard', () => ({
+  CreatorWorkCard: ({
+    item,
+  }: {
+    item: { work: { id: string; title: string } };
+  }) =>
+    createElement(
+      'article',
+      { 'data-work-card': item.work.id },
+      item.work.title,
+    ),
+}));
 vi.mock('../../../src/features/sellers/CreatorHeader', () => ({
   CreatorHeader: ({
     profile,
@@ -388,10 +400,20 @@ vi.mock('../../../src/components/ui', () => ({
   }) => createElement('section', null, title, children),
   PageState: ({ title }: { title?: string }) =>
     createElement('div', null, title),
-  PrimaryButton: ({ label }: { label: string }) =>
-    createElement('button', { type: 'button' }, label),
-  SecondaryButton: ({ label }: { label: string }) =>
-    createElement('button', { type: 'button' }, label),
+  PrimaryButton: ({
+    label,
+    onPress,
+  }: {
+    label: string;
+    onPress?: () => void;
+  }) => createElement('button', { type: 'button', onClick: onPress }, label),
+  SecondaryButton: ({
+    label,
+    onPress,
+  }: {
+    label: string;
+    onPress?: () => void;
+  }) => createElement('button', { type: 'button', onClick: onPress }, label),
   TextButton: ({ label }: { label: string }) =>
     createElement('button', { type: 'button' }, label),
   TextField: ({ label }: { label: string }) =>
@@ -543,15 +565,21 @@ function fixture(pathname: string) {
   return null;
 }
 const cleanups: Array<() => void> = [];
-function mountConsumers(node: ReactNode) {
+function mountConsumers(
+  node: ReactNode,
+  respond?: (url: URL) => Response | undefined,
+) {
   const requests: string[] = [];
   let releaseCategories!: () => void;
   const categoryResponse = new Promise<void>((resolve) => {
     releaseCategories = resolve;
   });
   harness.state.fetchImpl = async (input) => {
-    const path = new URL(String(input)).pathname;
+    const url = new URL(String(input));
+    const path = url.pathname;
     requests.push(path);
+    const custom = respond?.(url);
+    if (custom) return custom;
     if (path === '/api/categories') await categoryResponse;
     const body = fixture(path);
     return new Response(
@@ -648,3 +676,115 @@ it('serves Explore, Work editor and Author category controls from one concurrent
     view.requests.filter((path) => path === '/api/categories'),
   ).toHaveLength(1);
 });
+
+it('public author keeps loaded works on a next-page error, retries that page only, and deduplicates overlapping cards', async () => {
+  const pages: number[] = [];
+  const first = fixture('/api/authors/maker-1');
+  if (!first || !('works' in first) || !first.works)
+    throw new Error('Public author fixture absent');
+  const firstWork = first.works[0]!;
+  const nextId = '22222222-2222-4222-8222-222222222222';
+  const response = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { 'content-type': 'application/json' },
+    });
+  const view = mountConsumers(
+    createElement(PublicSellerScreen, { slug: 'maker-1' }),
+    (url) => {
+      if (url.pathname !== '/api/authors/maker-1') return undefined;
+      const page = Number(url.searchParams.get('page'));
+      pages.push(page);
+      if (page === 1)
+        return response({
+          ...first,
+          pagination: { page: 1, limit: 20, hasMore: true },
+        });
+      if (pages.length === 2)
+        return response(
+          { code: 'bad_request', message: 'Temporary page failure' },
+          400,
+        );
+      return response({
+        ...first,
+        works: [
+          firstWork,
+          {
+            ...firstWork,
+            work: {
+              ...firstWork.work,
+              id: nextId,
+              publicId: 'w0000000002',
+              sharePath: '/works/w0000000002',
+              title: 'Second bowl',
+            },
+          },
+        ],
+        pagination: { page: 2, limit: 20, hasMore: false },
+      });
+    },
+  );
+  await act(async () => view.releaseCategories());
+  const click = (label: string) => {
+    const button = [...view.root.querySelectorAll('button')].find(
+      (item) => item.textContent === label,
+    );
+    expect(button).toBeTruthy();
+    act(() => button?.click());
+  };
+  await waitFor(() => expect(view.root.textContent).toContain('Glass bowl'));
+  click('Смотреть все');
+  await waitFor(() => expect(view.root.textContent).toContain('Повторить'));
+  expect(view.root.textContent).toContain('Glass bowl');
+  click('Повторить');
+  await waitFor(() => expect(view.root.textContent).toContain('Second bowl'));
+  expect(pages).toEqual([1, 2, 2]);
+  expect(
+    [...view.root.querySelectorAll('[data-work-card]')].map((item) =>
+      item.getAttribute('data-work-card'),
+    ),
+  ).toEqual([productId, nextId]);
+});
+
+it.each([403, 404])(
+  'does not render a cached author and works after authoritative %s',
+  async (status) => {
+    const first = fixture('/api/authors/maker-1');
+    if (!first || !('works' in first))
+      throw new Error('Public author fixture absent');
+    const view = mountConsumers(
+      createElement(PublicSellerScreen, { slug: 'maker-1' }),
+      (url) => {
+        if (url.pathname !== '/api/authors/maker-1') return undefined;
+        const page = Number(url.searchParams.get('page'));
+        return page === 1
+          ? new Response(
+              JSON.stringify({
+                ...first,
+                pagination: { page: 1, limit: 20, hasMore: true },
+              }),
+              { status: 200, headers: { 'content-type': 'application/json' } },
+            )
+          : new Response(
+              JSON.stringify({
+                code: status === 403 ? 'forbidden' : 'not_found',
+                message: 'Unavailable',
+              }),
+              { status, headers: { 'content-type': 'application/json' } },
+            );
+      },
+    );
+    await act(async () => view.releaseCategories());
+    await waitFor(() => expect(view.root.textContent).toContain('Glass bowl'));
+    const load = [...view.root.querySelectorAll('button')].find(
+      (item) => item.textContent === 'Смотреть все',
+    );
+    expect(load).toBeTruthy();
+    act(() => load?.click());
+    await waitFor(() =>
+      expect(view.root.textContent).toContain('Автор не найден'),
+    );
+    expect(view.root.textContent).not.toContain('Maker 1');
+    expect(view.root.textContent).not.toContain('Glass bowl');
+  },
+);

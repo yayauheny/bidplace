@@ -1,18 +1,21 @@
 import { ApiErrorCode } from '@bidplace/contracts';
-import { BadRequestException, HttpStatus } from '@nestjs/common';
+import { BadRequestException, HttpException, HttpStatus } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 
 import { AppException } from './app.exception';
 import { ApiExceptionFilter } from './api-exception.filter';
 
-function createHost(response: {
-  statusCode?: number;
-  body?: unknown;
-  headers?: Record<string, string>;
-}, request: { method?: string; url?: string; requestId?: string } = {
-  method: 'POST',
-  url: '/api/listings/x/bids',
-}) {
+function createHost(
+  response: {
+    statusCode?: number;
+    body?: unknown;
+    headers?: Record<string, string>;
+  },
+  request: { method?: string; url?: string; requestId?: string } = {
+    method: 'POST',
+    url: '/api/listings/x/bids',
+  },
+) {
   const httpResponse = {
     status(code: number) {
       response.statusCode = code;
@@ -74,6 +77,25 @@ describe('ApiExceptionFilter', () => {
     },
   );
 
+  it('maps a session change to its canonical safe message when no message is supplied', () => {
+    const captured: { statusCode?: number; body?: unknown } = {};
+    new ApiExceptionFilter().catch(
+      new HttpException(
+        { code: ApiErrorCode.SESSION_CHANGED },
+        HttpStatus.UNAUTHORIZED,
+      ),
+      createHost(captured) as never,
+    );
+    expect(captured).toMatchObject({
+      statusCode: 401,
+      body: {
+        status: 401,
+        code: ApiErrorCode.SESSION_CHANGED,
+        message: 'Session changed; refresh before retrying',
+      },
+    });
+  });
+
   it('maps plain Nest exceptions to category codes', () => {
     const filter = new ApiExceptionFilter();
     const captured: { statusCode?: number; body?: unknown } = {};
@@ -101,7 +123,11 @@ describe('ApiExceptionFilter', () => {
       headers?: Record<string, string>;
     } = {};
     const loggerError = vi
-      .spyOn((filter as unknown as { logger: { error: (message: unknown) => void } }).logger, 'error')
+      .spyOn(
+        (filter as unknown as { logger: { error: (message: unknown) => void } })
+          .logger,
+        'error',
+      )
       .mockImplementation(() => undefined);
     const requestId = '6c456e1f-37b0-4733-a939-b5fa1a1e565d';
 
@@ -143,7 +169,11 @@ describe('ApiExceptionFilter', () => {
       headers?: Record<string, string>;
     } = {};
     const loggerError = vi
-      .spyOn((filter as unknown as { logger: { error: (message: unknown) => void } }).logger, 'error')
+      .spyOn(
+        (filter as unknown as { logger: { error: (message: unknown) => void } })
+          .logger,
+        'error',
+      )
       .mockImplementation(() => undefined);
     const pathMarker = 'path-secret-marker';
     const queryMarker = 'query-secret-marker';
@@ -198,7 +228,11 @@ describe('ApiExceptionFilter', () => {
     const filter = new ApiExceptionFilter();
     const captured: { statusCode?: number; body?: unknown } = {};
     const loggerError = vi
-      .spyOn((filter as unknown as { logger: { error: (message: unknown) => void } }).logger, 'error')
+      .spyOn(
+        (filter as unknown as { logger: { error: (message: unknown) => void } })
+          .logger,
+        'error',
+      )
       .mockImplementation(() => undefined);
     const requestId = '6c456e1f-37b0-4733-a939-b5fa1a1e565d';
     const error = new Error(
@@ -209,10 +243,7 @@ describe('ApiExceptionFilter', () => {
       '    at WorkService.create (/Users/dev/bidplace/apps/api/src/products/products.service.ts:42:5)',
     ].join('\n');
 
-    filter.catch(
-      error,
-      createHost(captured, { requestId }) as never,
-    );
+    filter.catch(error, createHost(captured, { requestId }) as never);
 
     const line = String(loggerError.mock.calls[0]?.[0]);
     expect(line).toContain(`requestId=${requestId}`);
@@ -229,7 +260,11 @@ describe('ApiExceptionFilter', () => {
     const filter = new ApiExceptionFilter();
     const captured: { body?: unknown } = {};
     const loggerError = vi
-      .spyOn((filter as unknown as { logger: { error: (message: unknown) => void } }).logger, 'error')
+      .spyOn(
+        (filter as unknown as { logger: { error: (message: unknown) => void } })
+          .logger,
+        'error',
+      )
       .mockImplementation(() => undefined);
     const requestId = '6c456e1f-37b0-4733-a939-b5fa1a1e565d';
     const error = new Error('relation "bids" does not exist');

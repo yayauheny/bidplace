@@ -7,13 +7,29 @@ import {
 import { PrismaService } from '../database';
 import { Clock } from '../time';
 
+export type RevocationHealth = {
+  pending: number;
+  overdue: number;
+  oldestAgeMs: number | null;
+};
+
+type TickJobOutcome = { processed: number; revocationHealth: RevocationHealth };
 export type TickJob = {
   name: string;
-  run(now: Date, budget: { deadline: number }): Promise<number>;
+  run(
+    now: Date,
+    budget: { deadline: number },
+  ): Promise<number | TickJobOutcome>;
 };
 export type TickResult = {
   skipped: boolean;
-  jobs: { name: string; processed: number; failed: boolean }[];
+  completed: boolean;
+  jobs: {
+    name: string;
+    processed: number;
+    failed: boolean;
+    revocationHealth?: RevocationHealth;
+  }[];
 };
 
 @Injectable()
@@ -46,7 +62,7 @@ export class TickService implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   async run(now = this.clock.now()): Promise<TickResult> {
-    if (this.running) return { skipped: true, jobs: [] };
+    if (this.running) return { skipped: true, completed: false, jobs: [] };
     this.running = true;
     const deadline = this.clock.now().getTime() + 20_000;
     const jobs: TickResult['jobs'] = [];
@@ -57,26 +73,34 @@ export class TickService implements OnApplicationBootstrap, OnModuleDestroy {
           continue;
         }
         try {
-          const processed = await job.run(now, { deadline });
-          jobs.push({ name: job.name, processed, failed: false });
-        } catch (error) {
-          const name = error instanceof Error ? error.name : 'Error';
-          const message =
-            error instanceof Error ? error.message : 'Unknown failure';
-          this.logger.error(`Tick job failed: ${job.name}: ${name}: ${message}`);
+          const outcome = await job.run(now, { deadline });
+          if (typeof outcome === 'number') {
+            jobs.push({ name: job.name, processed: outcome, failed: false });
+          } else {
+            const { processed, revocationHealth } = outcome;
+            const failed = revocationHealth.overdue > 0;
+            jobs.push({ name: job.name, processed, failed, revocationHealth });
+            if (failed)
+              this.logger.warn(
+                `Tick job overdue revocations: ${job.name} pending=${revocationHealth.pending} overdue=${revocationHealth.overdue} oldestAgeMs=${revocationHealth.oldestAgeMs}`,
+              );
+          }
+        } catch {
+          // Provider and database errors may contain private payloads or credentials.
+          this.logger.error(`Tick job failed: ${job.name}`);
           jobs.push({ name: job.name, processed: 0, failed: true });
         }
       }
-      if (
-        !jobs.some((job) => job.failed) &&
-        this.clock.now().getTime() < deadline
-      ) {
+      const deadlineExhausted = this.clock.now().getTime() >= deadline;
+      const completed = !jobs.some((job) => job.failed) && !deadlineExhausted;
+      if (deadlineExhausted) this.logger.warn('Tick deadline exhausted');
+      if (completed) {
         await this.prisma.$executeRaw`
           INSERT INTO system_heartbeats (name, at) VALUES ('tick', now())
           ON CONFLICT (name) DO UPDATE SET at = now()
         `;
       }
-      return { skipped: false, jobs };
+      return { skipped: false, completed, jobs };
     } finally {
       this.running = false;
     }

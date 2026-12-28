@@ -16,6 +16,7 @@ import { assertActiveAdmin } from '../admin/admin-authorization';
 import {
   assertReadyMedia,
   assertStoryMedia,
+  retireStagingAssets,
   schedulePublication,
   scheduleRevocation,
   retireAsset,
@@ -269,8 +270,6 @@ export class ProductsService {
     )
       stateConflict();
     await this.assertCategory(tx, work.categoryId);
-    if (await tx.mediaAsset.count({ where: { workId: id, state: 'STAGING' } }))
-      stateConflict();
     await assertReadyMedia(tx, { kind: 'work', workId: id });
   }
   async submit(actor: MutationActor, id: string, expectedVersion: number) {
@@ -283,6 +282,7 @@ export class ProductsService {
         actor.sessionVersion,
       );
       await this.assertRequirements(tx, id);
+      await retireStagingAssets(tx, { kind: 'work', workId: id });
       await tx.work.update({
         where: { id },
         data: { status: 'PENDING_REVIEW', contentVersion: { increment: 1 } },

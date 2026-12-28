@@ -23,6 +23,9 @@ import {
   claimSlugResponseSchema,
   slugAvailabilityResponseSchema,
   authResponseSchema,
+  SESSION_BINDING_HEADER,
+  uuidSchema,
+  type AuthResponse,
   changeUnverifiedEmailRequestSchema,
   emailOtpRequestResponseSchema,
   emailOtpRequestSchema,
@@ -43,9 +46,12 @@ import {
 } from '@bidplace/contracts';
 import { z } from 'zod';
 
+import { createUnexpectedResponseError } from './errors';
 import { parseRequest } from './errors/parse-request';
 import {
   requestJson,
+  requestJsonWithHeaders,
+  type RequestOptions,
   signalRequestOptions,
   type ReadCallOptions,
   type RequestContext,
@@ -55,6 +61,39 @@ const logoutResponseSchema = z.object({
   ok: z.literal(true),
 });
 const okResponseSchema = z.object({ ok: z.literal(true) });
+
+export type AuthSessionResponse = AuthResponse & { sessionBinding: string };
+export type SessionCallOptions = ReadCallOptions & { sessionBinding?: string };
+
+function sessionOptions(options?: SessionCallOptions): RequestOptions {
+  return {
+    ...signalRequestOptions(options),
+    ...(options?.sessionBinding ? { headers: { [SESSION_BINDING_HEADER]: options.sessionBinding } } : {}),
+  };
+}
+
+async function requestSession(
+  context: RequestContext,
+  path: string,
+  schema: typeof authResponseSchema,
+  options?: RequestOptions,
+): Promise<AuthSessionResponse> {
+  const { data, headers, status } = await requestJsonWithHeaders(context, path, schema, options);
+  return { ...data, sessionBinding: responseBinding(headers, status) };
+}
+
+function responseBinding(headers: Headers, status: number): string {
+  const binding = uuidSchema.safeParse(headers.get(SESSION_BINDING_HEADER));
+  if (!binding.success) throw createUnexpectedResponseError(status);
+  return binding.data;
+}
+
+async function requestOnboardingSession(context: RequestContext, path: string, options?: RequestOptions) {
+  const { data, headers, status } = await requestJsonWithHeaders(context, path, onboardingResultSchema, options);
+  return data.next === 'authenticated'
+    ? { ...data, sessionBinding: responseBinding(headers, status) }
+    : data;
+}
 
 export function createAuthClient(context: RequestContext) {
   return {
@@ -99,18 +138,16 @@ export function createAuthClient(context: RequestContext) {
       );
     },
     resumeOnboarding(options?: ReadCallOptions) {
-      return requestJson(
+      return requestOnboardingSession(
         context,
         '/api/auth/onboarding/resume',
-        onboardingResultSchema,
         { method: 'POST', ...signalRequestOptions(options) },
       );
     },
     completeOnboarding(input: OnboardingRequest, options?: ReadCallOptions) {
-      return requestJson(
+      return requestOnboardingSession(
         context,
         '/api/auth/onboarding',
-        onboardingResultSchema,
         {
           method: 'POST',
           body: parseRequest(onboardingRequestSchema, input),
@@ -150,10 +187,9 @@ export function createAuthClient(context: RequestContext) {
       input: EmailOtpVerifyRequest,
       options?: ReadCallOptions,
     ) {
-      return requestJson(
+      return requestOnboardingSession(
         context,
         '/api/auth/onboarding/email/verify',
-        onboardingResultSchema,
         {
           method: 'POST',
           body: parseRequest(emailOtpVerifyRequestSchema, input),
@@ -182,7 +218,7 @@ export function createAuthClient(context: RequestContext) {
       );
     },
     verifyLoginCode(input: EmailOtpVerifyRequest, options?: ReadCallOptions) {
-      return requestJson(
+      return requestSession(
         context,
         '/api/auth/email-login/verify',
         authResponseSchema,
@@ -194,7 +230,7 @@ export function createAuthClient(context: RequestContext) {
       );
     },
     register(input: RegisterRequest, options?: ReadCallOptions) {
-      return requestJson(context, '/api/auth/register', authResponseSchema, {
+      return requestSession(context, '/api/auth/register', authResponseSchema, {
         method: 'POST',
         body: parseRequest(registerRequestSchema, input),
         ...signalRequestOptions(options),
@@ -214,19 +250,19 @@ export function createAuthClient(context: RequestContext) {
         ...signalRequestOptions(options),
       });
     },
-    login(input: LoginRequest, options?: ReadCallOptions) {
-      return requestJson(context, '/api/auth/login', authResponseSchema, {
+    login(input: LoginRequest, options?: SessionCallOptions) {
+      return requestSession(context, '/api/auth/login', authResponseSchema, {
         method: 'POST',
         body: parseRequest(loginRequestSchema, input),
-        ...signalRequestOptions(options),
+        ...sessionOptions(options),
       });
     },
-    me(options?: ReadCallOptions) {
-      return requestJson(
+    me(options?: SessionCallOptions) {
+      return requestSession(
         context,
         '/api/auth/me',
         meResponseSchema,
-        signalRequestOptions(options),
+        sessionOptions(options),
       );
     },
     async slugAvailability(slug: string) {
@@ -269,10 +305,10 @@ export function createAuthClient(context: RequestContext) {
         },
       );
     },
-    logout(options?: ReadCallOptions) {
+    logout(options?: SessionCallOptions) {
       return requestJson(context, '/api/auth/logout', logoutResponseSchema, {
         method: 'POST',
-        ...signalRequestOptions(options),
+        ...sessionOptions(options),
       });
     },
     requestEmailVerification(

@@ -1,3 +1,4 @@
+import { SESSION_BINDING_HEADER } from '@bidplace/contracts';
 import { type ZodType, type z } from 'zod';
 
 import { rethrowIfAbort } from './errors/abort';
@@ -13,6 +14,7 @@ export type ApiClientOptions = {
   baseUrl: string;
   fetchImpl?: FetchLike;
   credentials?: RequestCredentials;
+  sessionBinding?: string;
 };
 
 export type RequestOptions = {
@@ -46,6 +48,7 @@ export type RequestContext = {
   baseUrl: string;
   fetchImpl: FetchLike;
   credentials?: RequestCredentials;
+  sessionBinding?: string;
 };
 
 function normalizeBaseUrl(baseUrl: string): string {
@@ -67,9 +70,9 @@ function requestUrl(
   return url.toString();
 }
 
-function requestHeaders(headersInit?: HeadersInit): Headers {
+function requestHeaders(context: RequestContext, headersInit?: HeadersInit): Headers {
   const headers = new Headers(headersInit);
-
+  if (context.sessionBinding) headers.set(SESSION_BINDING_HEADER, context.sessionBinding);
   return headers;
 }
 
@@ -114,17 +117,18 @@ export function createRequestContext(
     baseUrl: normalizeBaseUrl(options.baseUrl),
     fetchImpl: (input, init) => fetchImpl(input, init),
     credentials: options.credentials ?? 'include',
+    ...(options.sessionBinding ? { sessionBinding: options.sessionBinding } : {}),
   };
 }
 
-export async function requestJson<TSchema extends ZodType>(
+export async function requestJsonWithHeaders<TSchema extends ZodType>(
   context: RequestContext,
   path: string,
   schema: TSchema,
   options: RequestOptions = {},
-): Promise<z.output<TSchema>> {
+): Promise<{ data: z.output<TSchema>; headers: Headers; status: number }> {
   const url = requestUrl(context, path, options.query);
-  const headers = requestHeaders(options.headers);
+  const headers = requestHeaders(context, options.headers);
 
   let body: BodyInit | undefined;
 
@@ -190,7 +194,7 @@ export async function requestJson<TSchema extends ZodType>(
   const response = await fetchApi(context, url, init);
 
   if (!response.ok) {
-    await throwApiClientResponseError(response);
+    await throwApiClientResponseError(response, headers.get(SESSION_BINDING_HEADER));
   }
 
   const contentType = response.headers.get('content-type') ?? '';
@@ -201,11 +205,20 @@ export async function requestJson<TSchema extends ZodType>(
 
   try {
     const payload = (await response.json()) as unknown;
-    return schema.parse(payload) as z.output<TSchema>;
+    return { data: schema.parse(payload) as z.output<TSchema>, headers: response.headers, status: response.status };
   } catch (cause) {
     rethrowIfAbort(cause);
     throw createUnexpectedResponseError(response.status, cause);
   }
+}
+
+export async function requestJson<TSchema extends ZodType>(
+  context: RequestContext,
+  path: string,
+  schema: TSchema,
+  options?: RequestOptions,
+): Promise<z.output<TSchema>> {
+  return (await requestJsonWithHeaders(context, path, schema, options)).data;
 }
 
 export async function requestEmpty(
@@ -214,7 +227,7 @@ export async function requestEmpty(
   options: RequestOptions = {},
 ): Promise<void> {
   const url = requestUrl(context, path, options.query);
-  const headers = requestHeaders(options.headers);
+  const headers = requestHeaders(context, options.headers);
   let body: BodyInit | undefined;
 
   if (options.body !== undefined) {
@@ -246,7 +259,7 @@ export async function requestEmpty(
   const response = await fetchApi(context, url, init);
 
   if (!response.ok) {
-    await throwApiClientResponseError(response);
+    await throwApiClientResponseError(response, headers.get(SESSION_BINDING_HEADER));
   }
 
   if (response.status !== 204) {
@@ -260,7 +273,7 @@ export async function requestBlob(
   options: RequestOptions = {},
 ): Promise<Blob> {
   const url = requestUrl(context, path, options.query);
-  const headers = requestHeaders(options.headers);
+  const headers = requestHeaders(context, options.headers);
   if (!['GET', 'HEAD', 'OPTIONS'].includes(options.method ?? 'GET'))
     headers.set('X-Bidplace-Request', '1');
 
@@ -280,7 +293,7 @@ export async function requestBlob(
   const response = await fetchApi(context, url, init);
 
   if (!response.ok) {
-    await throwApiClientResponseError(response);
+    await throwApiClientResponseError(response, headers.get(SESSION_BINDING_HEADER));
   }
 
   const contentType = response.headers.get('content-type') ?? '';

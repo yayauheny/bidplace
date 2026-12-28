@@ -23,6 +23,7 @@ const defaultErrorMessages: Record<ApiErrorCodeValue, string> = {
   [ApiErrorCode.BAD_REQUEST]: 'Bad request',
   [ApiErrorCode.VALIDATION_ERROR]: 'Request validation failed',
   [ApiErrorCode.UNAUTHORIZED]: 'Unauthorized',
+  [ApiErrorCode.SESSION_CHANGED]: 'Session changed; refresh before retrying',
   [ApiErrorCode.FORBIDDEN]: 'Forbidden',
   [ApiErrorCode.NOT_FOUND]: 'Not found',
   [ApiErrorCode.CONFLICT]: 'Conflict',

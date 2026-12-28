@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   portfolioWorkDetailResponseSchema,
@@ -76,6 +76,80 @@ async function readyPhoto(
       },
     });
   return asset;
+}
+// The first storage write was interrupted after a durable reservation. No raw bytes survive the client's reload.
+async function abandonedPhoto(
+  user: Awaited<ReturnType<typeof actor>>,
+  authorId: string,
+  version: number,
+  workId?: string,
+) {
+  const asset = await prisma.mediaAsset.create({
+    data: {
+      authorId,
+      workId: workId ?? null,
+      kind: workId ? 'WORK_PHOTO' : 'AVATAR',
+      position: workId ? 1 : null,
+      state: 'STAGING',
+    },
+  });
+  for (const variant of ['SOURCE', 'PREVIEW'] as const) {
+    const source = variant === 'SOURCE';
+    await prisma.mediaObject.create({
+      data: {
+        assetId: asset.id,
+        variant,
+        tier: 'PRIVATE',
+        pipelineVersion: 'p2',
+        objectKey: `abandoned/${asset.id}/${variant}`,
+        mimeType: 'image/webp',
+        byteLength: 100,
+        sha256: 'a'.repeat(64),
+        width: 100,
+        height: 100,
+        state: 'PLANNED',
+        jobs: {
+          create: {
+            action: 'PREPARE',
+            generation: 0,
+            dedupeKey: source
+              ? `upload:${createHash('sha256').update(randomUUID()).digest('hex')}:${version}:${user.sessionVersion}:-`
+              : `preview:${asset.id}`,
+            inputChecksum: source ? 'b'.repeat(64) : null,
+            state: source ? 'RUNNING' : 'PENDING',
+            ...(source
+              ? {
+                  leaseToken: randomUUID(),
+                  leaseUntil: new Date(Date.now() + 120_000),
+                  attemptCount: 1,
+                }
+              : {}),
+          },
+        },
+      },
+    });
+  }
+  return asset;
+}
+async function expectDiscarded(assetId: string) {
+  expect(
+    await prisma.mediaAsset.findUniqueOrThrow({ where: { id: assetId } }),
+  ).toMatchObject({ state: 'RETIRED', generation: 1 });
+  const objects = await prisma.mediaObject.findMany({
+    where: { assetId },
+    include: { jobs: true },
+  });
+  expect(objects).toHaveLength(2);
+  for (const object of objects) {
+    expect(object).toMatchObject({ tier: 'PRIVATE', state: 'DELETE_PENDING' });
+    expect(object.jobs.filter((job) => job.action === 'CLEANUP')).toHaveLength(
+      1,
+    );
+    if (object.variant === 'SOURCE')
+      expect(object.jobs.find((job) => job.action === 'PREPARE')).toMatchObject(
+        { state: 'RUNNING', leaseToken: expect.any(String) },
+      );
+  }
 }
 async function finishPublic(assetId: string, variant?: 'PREVIEW' | 'FULL') {
   const objects = await prisma.mediaObject.findMany({
@@ -259,9 +333,25 @@ describe('direct catalog state and projections', () => {
       }),
     ).toBe(0);
 
+    const abandoned = await abandonedPhoto(
+      user,
+      initial.id,
+      complete.contentVersion,
+    );
+    // An unfinished reservation is not a ready avatar, and a failed submit must leave it retryable.
+    await expect(
+      sellers.submit(user, complete.contentVersion),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(
+      await prisma.mediaAsset.findUniqueOrThrow({
+        where: { id: abandoned.id },
+      }),
+    ).toMatchObject({ state: 'STAGING' });
     const avatar = await readyPhoto(initial.id, 'AVATAR');
     const pending = (await sellers.submit(user, complete.contentVersion))
       .sellerProfile;
+    await expectDiscarded(abandoned.id);
+    expect(pending.avatar?.id).toBe(avatar.id);
     const approved = await sellers.moderate(admin, initial.id, {
       status: 'APPROVED',
       expectedVersion: pending.contentVersion,
@@ -437,11 +527,21 @@ describe('direct catalog state and projections', () => {
     await expect(
       portfolio.getWork(first.product.publicId),
     ).rejects.toMatchObject(missing);
+    const abandoned = await abandonedPhoto(
+      user,
+      author.id,
+      story.contentVersion,
+      first.product.id,
+    );
     const { product: pending } = await products.submit(
       user,
       first.product.id,
       story.contentVersion,
     );
+    expect(pending.contentVersion).toBe(story.contentVersion + 1);
+    expect(pending.images.map((image) => image.id)).toEqual([first.cover.id]);
+    expect(pending.storyBlocks).toEqual(story.blocks);
+    await expectDiscarded(abandoned.id);
     await expect(
       products.moderate(admin, first.product.id, {
         status: 'APPROVED',

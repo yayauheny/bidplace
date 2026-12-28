@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { BackHandler, Platform, ScrollView, View } from 'react-native';
 import { designTokens, searchChromeTokens } from '@bidplace/design-tokens';
@@ -24,18 +24,13 @@ export function ExploreScreen() {
   const scroller = useRef<ScrollView>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [chromeHeight, setChromeHeight] = useState(0);
-  const active = state[state.section];
-  const searchInput = useMemo(
-    () => ({ section: state.section, q: active.q }),
-    [state.section, active.q],
-  );
-  const debounced = useDebouncedValue(searchInput, SEARCH_DEBOUNCE_MS);
-  const q = !active.q
-    ? undefined
-    : debounced.section === state.section
-      ? debounced.q?.trim() || undefined
-      : active.q.trim() || undefined;
-  const scrollIdentity = JSON.stringify({ section: state.section, ...active });
+  const q = useDebouncedValue(state.q, SEARCH_DEBOUNCE_MS)?.trim() || undefined;
+  const filters = state.section === 'categories' ? {} : state[state.section];
+  const scrollIdentity = JSON.stringify({
+    section: state.section,
+    q: state.q,
+    ...filters,
+  });
   useEffect(() => {
     scroller.current?.scrollTo({
       y: explore.scroll[state.section] ?? 0,
@@ -85,7 +80,7 @@ export function ExploreScreen() {
       >
         <ExploreHeader
           open={state.searchOpen}
-          query={active.q ?? ''}
+          query={state.q ?? ''}
           onChangeQuery={explore.changeQuery}
           onOpen={() => explore.update({ ...state, searchOpen: true })}
           onClose={explore.closeSearch}
@@ -139,7 +134,7 @@ export function ExploreScreen() {
           ) : state.section === 'authors' ? (
             <AuthorsPane state={{ ...state.authors, q }} controls={controls} />
           ) : (
-            <CategoriesPane query={active.q ?? ''} />
+            <CategoriesPane query={state.q ?? ''} />
           )}
         </View>
       </PageScrollView>

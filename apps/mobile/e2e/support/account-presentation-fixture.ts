@@ -5,6 +5,7 @@ import {
   portfolioAuthorDetailResponseSchema,
   portfolioCabinetWorksResponseSchema,
 } from '@bidplace/contracts';
+import { mockSessionHeaders } from './mock-session';
 
 const stamp = '2026-10-20T00:00:00.000Z';
 const userId = '11111111-1111-4111-8111-111111111111';
@@ -41,6 +42,8 @@ export async function installAccountPresentation(
       updatedAt: stamp,
     },
   });
+  const avatarId = '44444444-4444-4444-8444-444444444444';
+  const previewPath = `/api/images/${avatarId}`;
   const publicAuthor = {
     id: authorId,
     slug: presentationSlug,
@@ -48,36 +51,53 @@ export async function installAccountPresentation(
     country: 'Беларусь',
     city: null,
     discipline: null,
-    directionCategoryIds: [],
-    directions: [],
-    practice: null,
-    biography: null,
-    profilePhotoUrl: '/api/sellers/vex/photo',
+    biography: 'Тестовая публичная биография',
+    profilePhotoUrl: `${previewPath}?variant=PREVIEW&generation=1`,
     telegramUrl: null,
     instagramUrl: null,
     websiteUrl: null,
     publicEmail: null,
-    shortDescription: 'Тестовая публичная биография',
+    sharePath: '/authors/vex',
   };
   const profile = sellerProfileResponseSchema.parse({
     sellerProfile: {
-      ...publicAuthor,
+      id: authorId,
       userId,
-      sellerType: 'creator',
-      socialLink: null,
+      slug: presentationSlug,
+      // Deliberately different private projection: published identity takes precedence.
       fullName: 'Неопубликованная редакция',
-      shortDescription: null,
+      country: 'BY',
+      city: null,
+      discipline: null,
+      biography: null,
+      telegramUrl: null,
+      instagramUrl: null,
+      websiteUrl: null,
+      publicEmail: null,
+      showContactsToBuyer: true,
       status: 'APPROVED',
-      applicationStage: null,
+      contentVersion: 1,
+      avatar: {
+        id: avatarId,
+        kind: 'AVATAR',
+        state: 'READY',
+        position: null,
+        previewUrl: previewPath,
+        fullUrl: null,
+        width: 100,
+        height: 100,
+      },
+      profilePhotoUrl: previewPath,
+      publicationReady: true,
+      lastModerationReason: null,
       createdAt: stamp,
       updatedAt: stamp,
     },
-    editingRevision: null,
   });
   const authorDetail = portfolioAuthorDetailResponseSchema.parse({
-    author: { ...publicAuthor, achievements: [], sharePath: '/authors/vex' },
+    author: publicAuthor,
     works: [],
-    pagination: { page: 1, limit: 20, total: 0 },
+    pagination: { page: 1, limit: 20, hasMore: false },
   });
   const works = portfolioCabinetWorksResponseSchema.parse({
     works: Array.from({ length: options.works ?? 4 }, (_, i) => ({
@@ -88,18 +108,20 @@ export async function installAccountPresentation(
           ? 'Название работы с переносом на следующую строку'
           : `Работа ${i + 1}`,
       status: 'APPROVED',
-      editingRevisionStatus: null,
+      contentVersion: 1,
+      publicationReady: true,
       updatedAt: stamp,
       moderationMessage: null,
       coverImage: null,
     })),
-    pagination: { page: 1, limit: 20, total: options.works ?? 4 },
+    pagination: { page: 1, limit: 20, hasMore: false },
   });
   const requests: Record<string, number> = {};
   await page.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
     requests[path] = (requests[path] ?? 0) + 1;
-    if (path === '/api/auth/me') return route.fulfill({ json: session });
+    if (path === '/api/auth/me')
+      return route.fulfill({ headers: mockSessionHeaders, json: session });
     if (path === '/api/seller/profile')
       return author
         ? route.fulfill({ json: profile })
@@ -113,7 +135,7 @@ export async function installAccountPresentation(
         : route.fulfill({ status: 404, json: { message: 'Author not found' } });
     if (path === '/api/author/cabinet/works')
       return route.fulfill({ json: works });
-    if (path === '/api/sellers/vex/photo')
+    if (path === previewPath)
       return route.fulfill({
         contentType: 'image/svg+xml',
         body: '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="#E0E0E0"/></svg>',
@@ -122,7 +144,7 @@ export async function installAccountPresentation(
       return route.fulfill({ json: { categories: [] } });
     if (path === '/api/portfolio/home')
       return route.fulfill({
-        json: { curatorSelection: null, newWorks: [], newAuthors: [] },
+        json: { newWorks: [], newAuthors: [] },
       });
     if (path === '/api/auth/logout')
       return route.fulfill({ json: { ok: true } });

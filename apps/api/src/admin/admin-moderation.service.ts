@@ -94,6 +94,14 @@ function timestamps(row: { updatedAt: Date; publishedAt: Date | null }) {
   };
 }
 
+function authorSummary(author: {
+  id: string;
+  fullName: string | null;
+  user: { slug: string | null };
+}) {
+  return { id: author.id, fullName: author.fullName, slug: author.user.slug };
+}
+
 @Injectable()
 export class AdminModerationService {
   constructor(
@@ -192,11 +200,7 @@ export class AdminModerationService {
       status: row.status,
       contentVersion: row.contentVersion,
       ...timestamps(row),
-      author: {
-        id: row.author.id,
-        fullName: row.author.fullName,
-        slug: row.author.user.slug,
-      },
+      author: authorSummary(row.author),
       thumbnail: row.mediaAssets[0] ?? null,
     }));
   }
@@ -225,7 +229,10 @@ export class AdminModerationService {
     await assertActiveAdmin(this.prisma, actorOf(auth));
     const row = await this.prisma.work.findFirst({
       where: { id, deletedAt: null },
-      select: workOwnerSelect,
+      select: {
+        ...workOwnerSelect,
+        category: { select: { id: true, name: true } },
+      },
     });
     if (!row) throw new NotFoundException('Work not found');
     const [reason, blocking] = await Promise.all([
@@ -238,6 +245,8 @@ export class AdminModerationService {
     return {
       entity: mapOwnerWork(row, reason),
       hasBlockingSale: Boolean(blocking),
+      author: authorSummary(row.author),
+      category: row.category,
     };
   }
 
@@ -286,6 +295,7 @@ export class AdminModerationService {
         id: true,
         createdAt: true,
         actorUserId: true,
+        actor: { select: { slug: true } },
         action: true,
         oldStatus: true,
         newStatus: true,

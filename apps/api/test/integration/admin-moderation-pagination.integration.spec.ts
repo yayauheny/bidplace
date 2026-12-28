@@ -5,6 +5,7 @@ import {
   adminModerationSummariesSchema,
   adminHistoryResponseSchema,
   adminSellerDetailSchema,
+  adminProductDetailSchema,
 } from '@bidplace/contracts';
 import { lockTradeMutationGate } from '../../src/core/database';
 import {
@@ -21,6 +22,7 @@ let database: IntegrationDatabaseContext;
 let http: HttpTestApp;
 let admin: HttpTestClient;
 let regular: HttpTestClient;
+let adminActor: { id: string; slug: string | null; email: string };
 let passwordHash: string;
 const password = 'Synthetic-admin-password-123!';
 const time = new Date('2026-12-20T12:00:00Z');
@@ -66,7 +68,8 @@ beforeAll(async () => {
   database = await createIntegrationDatabaseContext();
   passwordHash = await hash(password);
   http = await createHttpTestApp(database.databaseUrl);
-  admin = await signIn(await account('ADMIN'));
+  adminActor = await account('ADMIN');
+  admin = await signIn(adminActor);
   regular = await signIn(await account());
 }, 60_000);
 afterAll(async () => {
@@ -180,11 +183,15 @@ describe('admin current-row moderation queue', () => {
     expect(history.events).toEqual([
       expect.objectContaining({
         action: 'AUTHOR_REVIEW',
+        actorUserId: adminActor.id,
+        actor: { slug: adminActor.slug },
         reason: 'Please revise',
         oldStatus: 'PENDING_REVIEW',
         newStatus: 'DRAFT',
       }),
     ]);
+    expect(history.events[0]!.actor).toEqual({ slug: adminActor.slug });
+    expect(JSON.stringify(history)).not.toContain(adminActor.email);
   });
   it.each([
     ['AUTHOR', 'demoted'],
@@ -404,6 +411,40 @@ describe('admin current-row moderation queue', () => {
         status: 'PENDING_REVIEW',
       },
     });
+    const owner = await database.prisma.user.findUniqueOrThrow({
+      where: { id: a.userId },
+    });
+    const detailResponse = await admin.get(`/admin/products/${work.id}`);
+    expect(detailResponse.status).toBe(200);
+    expect(detailResponse.headers.get('cache-control')).toBe(
+      'private, no-store',
+    );
+    const detail = await detailResponse.json();
+    expect(detail).toMatchObject({
+      author: { id: a.id, fullName: a.fullName, slug: owner.slug },
+      category: { id: category.id, name: category.name },
+    });
+    const parsedDetail = adminProductDetailSchema.parse(detail);
+    expect(parsedDetail.entity.id).toBe(work.id);
+    expect(Object.keys(parsedDetail.author).sort()).toEqual([
+      'fullName',
+      'id',
+      'slug',
+    ]);
+    expect(JSON.stringify(detail)).not.toContain(owner.email);
+    expect((await regular.get(`/admin/products/${work.id}`)).status).toBe(403);
+    const partial = await database.prisma.work.create({
+      data: {
+        authorId: a.id,
+        publicId: randomUUID().replaceAll('-', '').slice(0, 11),
+      },
+    });
+    const partialResponse = await admin.get(`/admin/products/${partial.id}`);
+    expect(partialResponse.status).toBe(200);
+    expect(await partialResponse.json()).toMatchObject({
+      category: null,
+      author: { id: a.id },
+    });
     const r = await admin.get('/admin/products/summary?search=Work%20inquiry');
     expect(r.status).toBe(200);
     expect(adminModerationSummariesSchema.parse(await r.json()).items).toEqual([
@@ -421,6 +462,20 @@ describe('admin current-row moderation queue', () => {
         })
       ).status,
     ).toBe(200);
+    await database.prisma.auditEvent.create({
+      data: {
+        targetType: 'WORK',
+        targetId: work.id,
+        action: 'SYSTEM_CHECK',
+        actorUserId: null,
+      },
+    });
+    const workHistory = adminHistoryResponseSchema.parse(
+      await (await admin.get(`/admin/products/${work.id}/history`)).json(),
+    );
+    expect(
+      workHistory.events.find((event) => event.action === 'SYSTEM_CHECK'),
+    ).toMatchObject({ actorUserId: null, actor: null });
     expect((await admin.get('/admin/analytics/overview')).status).toBe(404);
     expect(
       (await admin.post('/admin/categories', { name: 'Not allowed' })).status,

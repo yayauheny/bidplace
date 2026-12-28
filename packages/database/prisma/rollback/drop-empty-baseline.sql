@@ -20,6 +20,9 @@ DECLARE
   table_name text;
   has_rows boolean;
 BEGIN
+  IF current_database() !~ '^[a-z0-9_]+$' OR current_database() !~ '(^|_)(test|integration|e2e|restore)(_|$)' THEN
+    RAISE EXCEPTION 'Refusing rollback: disposable test database required';
+  END IF;
   SELECT array_agg(t.table_name::text ORDER BY t.table_name) INTO found
     FROM information_schema.tables t
    WHERE t.table_schema = current_schema() AND t.table_type = 'BASE TABLE'

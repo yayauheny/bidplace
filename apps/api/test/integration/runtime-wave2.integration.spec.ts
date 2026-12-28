@@ -76,3 +76,41 @@ it('the real release gate refuses an incomplete migration ledger or an approved 
     await tx.$executeRawUnsafe(baselineGateSql);
   })).rejects.toThrow(/approved_author_slug_missing/);
 });
+
+it('rejects a stale tab creating a brand-new work under another author cookie', async () => {
+  const password = 'synthetic-actor-password';
+  const hash = await new PasswordHasherService().hash(password);
+  async function author(label: string) {
+    const user = await database.prisma.user.create({ data: {
+      email: `${label}@bidplace.test`, slug: label, emailVerifiedAt: new Date(), passwordHash: hash,
+    } });
+    const profile = await database.prisma.author.create({ data: {
+      userId: user.id, status: 'APPROVED', fullName: label, country: 'BY',
+      discipline: 'Ceramics', bio: 'Synthetic author profile', publishedAt: new Date(),
+    } });
+    return { user, profile };
+  }
+  const a = await author('actor-author-a');
+  const b = await author('actor-author-b');
+  const client = new HttpTestClient(http.baseUrl);
+  const login = (email: string) => client.post('/auth/login', { email, password });
+  const old = await login(a.user.email);
+  expect(old.status).toBe(201);
+  const oldBinding = old.headers.get('x-bidplace-session')!;
+  const current = await login(b.user.email);
+  expect(current.status).toBe(201);
+  expect(current.headers.get('x-bidplace-session')).not.toBe(oldBinding);
+  const category = await database.prisma.category.findUniqueOrThrow({ where: { slug: 'other' } });
+  const input = { title: 'New work', categoryId: category.id, materials: 'Clay' };
+  const staleHeaders = { 'x-bidplace-session': oldBinding };
+  const stale = await client.request('/products', { method: 'POST', headers: staleHeaders, body: input });
+  expect(stale.status).toBe(401);
+  expect(await stale.json()).toMatchObject({ code: 'SESSION_CHANGED' });
+  expect((await client.get('/seller/profile', { headers: staleHeaders })).status).toBe(401);
+  expect((await client.request('/auth/logout', { method: 'POST', headers: staleHeaders })).status).toBe(401);
+  expect(await database.prisma.work.count({ where: { authorId: { in: [a.profile.id, b.profile.id] } } })).toBe(0);
+  const correct = await client.post('/products', input);
+  expect(correct.status).toBe(201);
+  expect(await database.prisma.work.count({ where: { authorId: a.profile.id } })).toBe(0);
+  expect(await database.prisma.work.findMany({ where: { authorId: b.profile.id }, select: { title: true } })).toEqual([{ title: 'New work' }]);
+});

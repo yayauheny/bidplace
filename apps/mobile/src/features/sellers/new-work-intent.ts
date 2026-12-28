@@ -23,12 +23,15 @@ export function readOrCreateWorkIntent(
     return generate();
   }
 }
-export function clearWorkIntent(accountId: string | null) {
+export function clearWorkIntent(
+  accountId: string | null,
+  confirmedId?: string,
+) {
   if (!accountId || typeof window === 'undefined') return;
   try {
-    window.sessionStorage.removeItem(
-      formDraftKey(accountId, 'product-create-id'),
-    );
+    const key = formDraftKey(accountId, 'product-create-id');
+    if (!confirmedId || window.sessionStorage.getItem(key) === confirmedId)
+      window.sessionStorage.removeItem(key);
   } catch {
     /* Storage is best-effort; the server still rejects modified replay. */
   }

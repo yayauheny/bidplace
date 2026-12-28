@@ -22,9 +22,9 @@ export type ExploreParams = Record<string, SearchParam>;
 export type ExploreRoute = {
   section: ExploreSection;
   searchOpen: boolean;
-  works: PortfolioWorksRouteState;
-  authors: PortfolioAuthorsRouteState;
-  categories: { q?: string };
+  q?: string;
+  works: Omit<PortfolioWorksRouteState, 'q'>;
+  authors: Omit<PortfolioAuthorsRouteState, 'q'>;
 };
 export function isExploreSection(value?: string): value is ExploreSection {
   return exploreSections.some((item) => item.value === value);
@@ -35,20 +35,20 @@ export function parseExploreRoute(params: ExploreParams): ExploreRoute {
   return {
     section,
     searchOpen: firstSearchParam(params.search) === '1',
-    works: toPortfolioWorksRouteState(section === 'works' ? params : {}),
-    authors: toPortfolioAuthorsRouteState(section === 'authors' ? params : {}),
-    categories:
-      section === 'categories'
-        ? optionalRouteText('q', firstSearchParam(params.q), 120)
-        : {},
+    ...optionalRouteText('q', firstSearchParam(params.q), 120),
+    works: toPortfolioWorksRouteState(
+      section === 'works' ? { ...params, q: undefined } : {},
+    ),
+    authors: toPortfolioAuthorsRouteState(
+      section === 'authors' ? { ...params, q: undefined } : {},
+    ),
   };
 }
 export function exploreParams(state: ExploreRoute) {
-  const active = state[state.section];
   return {
     section: state.section,
     search: state.searchOpen ? '1' : undefined,
-    q: active.q?.trim() || undefined,
+    q: state.q?.trim() || undefined,
     category: state.section === 'works' ? state.works.category : undefined,
     material: state.section === 'works' ? state.works.material : undefined,
     tag: state.section === 'authors' ? state.authors.tag : undefined,
@@ -91,6 +91,6 @@ export function closeExploreSearch(state: ExploreRoute): ExploreRoute {
   return {
     ...state,
     searchOpen: false,
-    [state.section]: { ...state[state.section], q: undefined },
+    q: undefined,
   };
 }

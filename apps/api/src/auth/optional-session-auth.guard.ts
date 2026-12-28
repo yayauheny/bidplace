@@ -9,7 +9,7 @@ export class OptionalSessionAuthGuard implements CanActivate {
   ): Promise<boolean> {
     return this.sessions.authenticate(
       context.switchToHttp().getRequest<SessionRequest>(),
-      true,
+      'optional',
     );
   }
 }

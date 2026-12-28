@@ -202,6 +202,13 @@ export const adminPrivateThumbnailSchema = z
     position: z.number().int().nonnegative().nullable(),
   })
   .strict();
+const adminAuthorSummarySchema = z
+  .object({
+    id: uuidSchema,
+    fullName: z.string().nullable(),
+    slug: z.string().nullable(),
+  })
+  .strict();
 export const adminModerationSummarySchema = z
   .object({
     id: uuidSchema,
@@ -210,14 +217,7 @@ export const adminModerationSummarySchema = z
     contentVersion: z.number().int().nonnegative(),
     updatedAt: isoDateTimeSchema,
     publishedAt: isoDateTimeSchema.nullable(),
-    author: z
-      .object({
-        id: uuidSchema,
-        fullName: z.string().nullable(),
-        slug: z.string().nullable(),
-      })
-      .strict()
-      .nullable(),
+    author: adminAuthorSummarySchema.nullable(),
     thumbnail: adminPrivateThumbnailSchema.nullable(),
   })
   .strict();
@@ -231,7 +231,15 @@ export const adminSellerDetailSchema = z
   .object({ entity: sellerProfileSchema, hasBlockingSale: z.boolean() })
   .strict();
 export const adminProductDetailSchema = z
-  .object({ entity: productSchema, hasBlockingSale: z.boolean() })
+  .object({
+    entity: productSchema,
+    hasBlockingSale: z.boolean(),
+    author: adminAuthorSummarySchema,
+    category: z
+      .object({ id: uuidSchema, name: z.string().min(1) })
+      .strict()
+      .nullable(),
+  })
   .strict();
 export const adminSellerStatusResponseSchema = sellerProfileSchema;
 export const adminProductStatusResponseSchema = productSchema;
@@ -254,6 +262,7 @@ export const adminHistoryResponseSchema = z
           id: uuidSchema,
           createdAt: isoDateTimeSchema,
           actorUserId: uuidSchema.nullable(),
+          actor: z.object({ slug: z.string().nullable() }).strict().nullable(),
           action: z.string(),
           oldStatus: z.string().nullable(),
           newStatus: z.string().nullable(),

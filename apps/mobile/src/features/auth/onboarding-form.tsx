@@ -16,7 +16,7 @@ import {
   TextButton,
   TextField,
 } from '../../components/ui';
-import { authKeys } from '../../lib/query-cache';
+import { authKeys, installedSessionBinding } from '../../lib/query-cache';
 import { useApiClient } from '../../providers/api-provider';
 import { useAuth } from '../../providers/auth-provider';
 import { AuthCodeField } from './auth-code-field';
@@ -111,9 +111,9 @@ export function OnboardingForm() {
       return;
     }
     const current = queryClient.getQueryData<User | null>(authKeys.session);
-    const installed = current?.id === result.user.id ? current :
-      await auth.refreshSession({ signal, expectedEmail: result.user.email });
-    if (!isCurrent() || installed?.id !== result.user.id) return;
+    const installed = current?.id === result.user.id && installedSessionBinding(queryClient) === result.sessionBinding ? current :
+      await auth.refreshSession({ signal, expectedEmail: result.user.email, expectedBinding: result.sessionBinding });
+    if (!isCurrent() || installed?.id !== result.user.id || installedSessionBinding(queryClient) !== result.sessionBinding) return;
     const destination = getSafeRedirect(result.returnPath);
     queueCompletion(result.user.id, destination);
   };
@@ -216,8 +216,9 @@ export function OnboardingForm() {
           verifyKey.current = null;
           if (uncertainAuthOutcome(failure)) {
             const recovered = await auth.refreshSession({ signal, expectedEmail: email }).catch(() => null);
-            if (recovered && !signal.aborted) {
-              return { next: 'authenticated' as const, user: recovered, returnPath: state.data?.returnPath ?? '/' };
+            const sessionBinding = installedSessionBinding(queryClient);
+            if (recovered && sessionBinding && !signal.aborted) {
+              return { next: 'authenticated' as const, user: recovered, sessionBinding, returnPath: state.data?.returnPath ?? '/' };
             }
             if (isCurrent()) void state.refetch();
           }

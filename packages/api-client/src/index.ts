@@ -3,6 +3,7 @@ import { type ZodType } from 'zod';
 import { createAdminClient } from './admin';
 import { createAnalyticsClient } from './analytics';
 import { createAuthClient } from './auth';
+export type { AuthSessionResponse, SessionCallOptions } from './auth';
 import { createCategoriesClient } from './categories';
 import { createCountriesClient } from './countries';
 export {

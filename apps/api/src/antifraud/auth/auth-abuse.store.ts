@@ -31,7 +31,7 @@ export type ReserveResult =
 export type VerifyDecision = { outcome: 'verified'; proof: ChallengeProof } | { outcome: 'invalid'; retryAt?: Date | undefined } | { outcome: 'expired' } | { outcome: 'paused'; pausedUntil: Date };
 export type LoginTurnstile = 'unchecked' | 'accepted' | 'rejected' | 'unavailable';
 export type LoginDecision =
-  | { outcome: 'accepted' | 'invalid' | 'challenge' | 'turnstile_required' | 'turnstile_rejected' | 'turnstile_unavailable' }
+  | { outcome: 'ready' | 'accepted' | 'invalid' | 'challenge' | 'turnstile_required' | 'turnstile_rejected' | 'turnstile_unavailable' }
   | { outcome: 'paused'; pausedUntil: Date };
 
 type Tx = Prisma.TransactionClient;
@@ -316,7 +316,7 @@ export class AuthAbuseStore implements OnModuleInit {
     });
   }
 
-  async evaluateLogin(input: { email: string; ip: string; passwordAccepted: boolean; turnstile: LoginTurnstile }): Promise<LoginDecision> {
+  async evaluateLogin(input: { email: string; ip: string; passwordAccepted: boolean | undefined; turnstile: LoginTurnstile }): Promise<LoginDecision> {
     const email = normalizeEmail(input.email);
     return this.prisma.$transaction(async tx => {
       await lockAuthAbuse(tx);
@@ -332,6 +332,8 @@ export class AuthAbuseStore implements OnModuleInit {
         if (input.turnstile === 'unavailable') return { outcome: 'turnstile_unavailable' };
         if (input.turnstile === 'rejected') return { outcome: 'turnstile_rejected' };
       }
+      // Preflight makes no admission-counter mutation; the post-hash check is authoritative.
+      if (input.passwordAccepted === undefined) return { outcome: 'ready' };
       if (input.passwordAccepted) {
         pair.window.count = 0; pair.window.blockedUntil = null;
         await this.save(tx, pair);

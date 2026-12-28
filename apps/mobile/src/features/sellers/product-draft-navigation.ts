@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigation } from 'expo-router';
-import { usePreventRemove } from 'expo-router/build/react-navigation/core';
+import {
+  StackActions,
+  type NavigationAction,
+  usePreventRemove,
+} from 'expo-router/build/react-navigation/core';
 
 /** Retain the existing Expo navigation guard: failed saves stay on the editor. */
 export function useProductDraftNavigationGuard({
@@ -13,25 +17,30 @@ export function useProductDraftNavigationGuard({
   saveBeforeLeave: () => Promise<boolean>;
 }) {
   const navigation = useNavigation();
-  const pending = useRef<(() => void) | null>(null);
+  const pending = useRef<NavigationAction | null>(null);
   const [leaving, setLeaving] = useState(false);
-  const leave = (action: () => void) => {
+  const leave = (action: NavigationAction) => {
     pending.current = action;
     setLeaving(true);
   };
-  usePreventRemove(!leaving && (dirty || busy), ({ data }) => {
+  const replace = (screen: 'cabinet' | 'products/[id]', params?: object) =>
+    leave(StackActions.replace(screen, params));
+  usePreventRemove(busy || (!leaving && dirty), ({ data }) => {
     if (busy) return;
     void saveBeforeLeave().then((saved) => {
-      if (saved) leave(() => navigation.dispatch(data.action));
+      if (saved) leave(data.action);
     });
   });
   useEffect(() => {
-    if (!leaving || !pending.current) return;
+    // Wait for the write lock; then dispatch the exact stack action while
+    // the guard is disarmed. Do not enqueue an imperative router call that
+    // could run later, after the dirty guard has been restored.
+    if (!leaving || busy || !pending.current) return;
     const action = pending.current;
     pending.current = null;
-    action();
+    navigation.dispatch(action);
     setLeaving(false);
-  }, [leaving]);
+  }, [leaving, busy, navigation]);
   useEffect(() => {
     if (typeof window === 'undefined' || (!dirty && !busy)) return;
     const beforeUnload = (event: BeforeUnloadEvent) => {
@@ -41,5 +50,5 @@ export function useProductDraftNavigationGuard({
     window.addEventListener('beforeunload', beforeUnload);
     return () => window.removeEventListener('beforeunload', beforeUnload);
   }, [dirty, busy]);
-  return { leave };
+  return { replace };
 }

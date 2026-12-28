@@ -103,19 +103,13 @@ export function shouldRewriteProductWizardStepParam(
 export const productWizardStepOneIncompleteMessage =
   'Проверьте обязательные поля';
 
-export function createProductWizardHref(
+export function createProductWizardParams(
   productId: string,
   step: number,
-): {
-  pathname: '/(seller)/products/[id]';
-  params: { id: string; flow: 'creation'; step: string };
-} {
+): { id: string; flow: 'creation'; step: string } {
   return {
-    pathname: '/(seller)/products/[id]',
-    params: {
-      id: productId,
-      flow: 'creation',
-      step: String(step),
-    },
+    id: productId,
+    flow: 'creation',
+    step: String(step),
   };
 }

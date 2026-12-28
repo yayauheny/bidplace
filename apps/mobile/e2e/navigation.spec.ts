@@ -9,6 +9,7 @@ import {
 } from '@bidplace/contracts';
 
 import { authenticatedPage } from './support/auth-session';
+import { mockSessionHeaders } from './support/mock-session';
 import {
   createAdminModerationFixture,
   createSellerFixture,
@@ -438,12 +439,12 @@ async function mockOnboarding(
     if (path === '/api/auth/me') {
       await route.fulfill(
         authenticated
-          ? { json: { user: onboardingUser } }
+          ? { headers: mockSessionHeaders, json: { user: onboardingUser } }
           : { status: 401, json: { message: 'Unauthorized' } },
       );
     } else if (path === '/api/auth/login') {
       authenticated = true;
-      await route.fulfill({ status: 201, json: { user: onboardingUser } });
+      await route.fulfill({ status: 201, headers: mockSessionHeaders, json: { user: onboardingUser } });
     } else if (path === '/api/seller/profile') {
       if (state === 'loading') await gate.promise;
       if (state === 'error')

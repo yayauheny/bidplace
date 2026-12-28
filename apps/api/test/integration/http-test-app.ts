@@ -1,3 +1,4 @@
+import { SESSION_BINDING_HEADER } from '@bidplace/contracts';
 import { NestFactory } from '@nestjs/core';
 import type { INestApplication } from '@nestjs/common';
 
@@ -77,6 +78,7 @@ export type HttpRequestInit = Omit<RequestInit, 'body'> & {
 
 export class HttpTestClient {
   private readonly cookies = new Map<string, string>();
+  private sessionBinding: string | null = null;
 
   constructor(
     private readonly baseUrl: string,
@@ -89,6 +91,8 @@ export class HttpTestClient {
     const cookie = this.cookieHeader();
 
     if (cookie) headers.set('cookie', cookie);
+    if (this.sessionBinding && !headers.has(SESSION_BINDING_HEADER))
+      headers.set(SESSION_BINDING_HEADER, this.sessionBinding);
     headers.set('origin', this.origin ?? 'http://localhost:8081');
     if (!['GET', 'HEAD', 'OPTIONS'].includes(init.method ?? 'GET'))
       headers.set('X-Bidplace-Request', '1');
@@ -113,6 +117,9 @@ export class HttpTestClient {
       body: (body ?? null) as NonNullable<RequestInit['body']> | null,
     });
 
+    if (response.ok && response.headers.has(SESSION_BINDING_HEADER))
+      this.sessionBinding = response.headers.get(SESSION_BINDING_HEADER);
+    if (response.ok && path === '/auth/logout') this.sessionBinding = null;
     this.storeCookies(response);
     return response;
   }
@@ -165,6 +172,7 @@ export class HttpTestClient {
 
       if (maxAge?.trim().toLowerCase() === 'max-age=0' || value === '') {
         this.cookies.delete(name);
+        if (name === 'bidplace_session') this.sessionBinding = null;
       } else {
         this.cookies.set(name, value);
       }

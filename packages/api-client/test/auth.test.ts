@@ -20,6 +20,38 @@ const user = {
 };
 
 describe('auth client', () => {
+  it('captures only the expected session in private transport and discovery responses', async () => {
+    const binding = '11111111-1111-4111-8111-111111111111';
+    const seen: Array<string | null> = [];
+    const fetchImpl: typeof fetch = async (_url, init) => {
+      seen.push(new Headers(init?.headers).get('x-bidplace-session'));
+      return new Response(JSON.stringify({ user }), {
+        headers: { 'content-type': 'application/json', 'x-bidplace-session': binding },
+      });
+    };
+    const base = { baseUrl: 'https://api.example.test', fetchImpl };
+    const discovery = createApiClient(base);
+    const bound = createApiClient({ ...base, sessionBinding: binding });
+    await expect(discovery.auth.me()).resolves.toMatchObject({ sessionBinding: binding });
+    await expect(bound.auth.me()).resolves.toMatchObject({ sessionBinding: binding });
+    await bound.auth.acceptRules({ rulesVersion: 'MVP_RULES_V1' });
+    expect(seen).toEqual([null, binding, binding]);
+    const missing = createApiClient({ ...base, fetchImpl: async () => new Response(JSON.stringify({ user }), { headers: { 'content-type': 'application/json' } }) });
+    await expect(missing.auth.me()).rejects.toMatchObject({ kind: 'unexpected_response' });
+  });
+  it('requires the session marker only when onboarding installs an authenticated session', async () => {
+    const binding = '11111111-1111-4111-8111-111111111111';
+    const make = (data: unknown, marker?: string) => createApiClient({
+      baseUrl: 'https://api.example.test',
+      fetchImpl: async () => new Response(JSON.stringify(data), {
+        headers: { 'content-type': 'application/json', ...(marker ? { 'x-bidplace-session': marker } : {}) },
+      }),
+    });
+    const authenticated = { next: 'authenticated', user, returnPath: '/' };
+    await expect(make(authenticated, binding).auth.resumeOnboarding()).resolves.toMatchObject({ sessionBinding: binding });
+    await expect(make(authenticated).auth.resumeOnboarding()).rejects.toMatchObject({ kind: 'unexpected_response' });
+    await expect(make({ next: 'email' }).auth.resumeOnboarding()).resolves.toEqual({ next: 'email' });
+  });
   it('parses rules acceptance as the canonical authenticated user response', async () => {
     const client = createApiClient({
       baseUrl: 'https://api.example.test',
@@ -148,7 +180,7 @@ describe('auth client', () => {
       fetchImpl: async (_input, init) => {
         bodies.push(JSON.parse(String(init?.body)));
         return new Response(JSON.stringify({ user }), {
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', 'x-bidplace-session': '11111111-1111-4111-8111-111111111111' },
         });
       },
     });

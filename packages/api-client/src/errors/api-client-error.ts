@@ -18,6 +18,8 @@ export class ApiClientError extends Error {
   readonly code: ApiErrorCodeValue | null;
   readonly details: unknown;
   readonly requestId: string | null;
+  /** Non-secret request actor marker, used only for local error recovery. */
+  readonly requestSessionBinding?: string | null;
 
   constructor(
     message: string,
@@ -27,6 +29,7 @@ export class ApiClientError extends Error {
       code?: ApiErrorCodeValue | null;
       details?: unknown;
       requestId?: string | null;
+      requestSessionBinding?: string | null;
       cause?: unknown;
     },
   ) {
@@ -41,5 +44,7 @@ export class ApiClientError extends Error {
     this.code = options.code ?? null;
     this.details = options.details;
     this.requestId = options.requestId ?? null;
+    if (options.requestSessionBinding !== undefined)
+      this.requestSessionBinding = options.requestSessionBinding;
   }
 }

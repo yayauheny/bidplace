@@ -5,6 +5,20 @@
 Полный прежний журнал, включая ограничения ранних экранов:
 история.
 
+## 2026-12-28 — Corrective pass, current MVP flows
+
+**Partial visual acceptance.** The current author and work editors preserve
+server-backed drafts and local unsaved edits; autosave uses the same content
+version as explicit save. It does not silently overwrite a conflict. Reopened
+photo edits use source dimensions. Public profile hide uses the cabinet's
+confirmation intent, and a failed page load preserves earlier cards unless
+access is denied. Search text stays common across sections; filters/sort remain
+section-specific. Moderation details display meaningful category, author and
+actor labels. Existing screens and design tokens are reused; no Figma edits or
+change to approved visual principles. Browser functional verification is tracked
+in [project status](../product/11-PROJECT-STATUS.md); exact design parity,
+physical-native authentication and device accessibility remain separate checks.
+
 ## 2026-11-05 — W5 logo and link detail
 
 **Partial; NEEDS-FIGMA.** The original Figma logo SVG contains an irregular

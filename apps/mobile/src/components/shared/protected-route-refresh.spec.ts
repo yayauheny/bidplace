@@ -117,7 +117,7 @@ function mount(outcomes: MeOutcome[], onRefreshFailure: (error: unknown) => void
       if (outcome === 'user') {
         return new Response(JSON.stringify({ user }), {
           status: 200,
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', 'x-bidplace-session': '11111111-1111-4111-8111-111111111111' },
         });
       }
       throw new Error('unexpected /api/auth/me');

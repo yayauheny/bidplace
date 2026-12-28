@@ -1,4 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { mockSessionHeaders } from './support/mock-session';
+import { e2eApiBaseURL } from './support/e2e-env';
 
 const focusBorder = 'rgb(18, 18, 18)';
 const errorBorder = 'rgb(255, 0, 0)';
@@ -75,7 +77,7 @@ async function mockApi(
 ) {
   await page.route('**/*', async (route) => {
     const url = new URL(route.request().url());
-    if (url.port !== '3001') {
+    if (url.port !== new URL(e2eApiBaseURL).port) {
       await route.continue();
       return;
     }
@@ -90,6 +92,7 @@ async function mockApi(
     }
     await route.fulfill({
       status: match.status,
+      ...(url.pathname === '/api/auth/me' && match.status === 200 ? { headers: mockSessionHeaders } : {}),
       contentType: 'application/json',
       body: JSON.stringify(match.body),
     });

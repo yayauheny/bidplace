@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { BadRequestException } from '@nestjs/common';
 import type { MediaAsset, MediaObject, Prisma } from '@bidplace/database';
 
@@ -40,7 +41,7 @@ async function currentAssets(tx: Prisma.TransactionClient, scope: MediaScope) {
           : []),
       ],
     },
-    include: { objects: true },
+    include: { objects: { where: { state: { not: 'DELETED' } } } },
   });
 }
 
@@ -107,67 +108,94 @@ export async function assertReadyMedia(
   }
 }
 
-export async function enqueueMediaRemoval(
+type RemovalTarget = Pick<MediaObject, 'id' | 'publicationGeneration'>;
+const BULK_ROWS = 500;
+
+/**
+ * Existing object identities are immutable. Re-arm only their exact removal jobs;
+ * ordinary hide/delete never steals an active removal lease, but a stale writer
+ * must compensate even after the earlier removal was claimed or completed.
+ */
+async function enqueueRemovals(
+  tx: Prisma.TransactionClient,
+  objects: RemovalTarget[],
+  action: 'REVOKE' | 'CLEANUP',
+  compensate = false,
+): Promise<void> {
+  if (!objects.length) return;
+  const [clock] = await tx.$queryRaw<{ now: Date }[]>`SELECT now() AS now`;
+  for (let offset = 0; offset < objects.length; offset += BULK_ROWS) {
+    const batch = objects.slice(offset, offset + BULK_ROWS);
+    await tx.mediaObject.updateMany({
+      where: { id: { in: batch.map((object) => object.id) } },
+      data: { state: 'DELETE_PENDING' },
+    });
+    await tx.mediaJob.createMany({
+      data: batch.map((object) => ({
+        objectId: object.id,
+        action,
+        generation: object.publicationGeneration,
+        dedupeKey: action + ':' + object.id,
+      })),
+      skipDuplicates: true,
+    });
+    // Group exact object/generation pairs rather than broadening the job identity.
+    const byGeneration = new Map<number, string[]>();
+    for (const object of batch) {
+      const ids = byGeneration.get(object.publicationGeneration) ?? [];
+      ids.push(object.id);
+      byGeneration.set(object.publicationGeneration, ids);
+    }
+    await tx.mediaJob.updateMany({
+      where: {
+        action,
+        OR: [...byGeneration].map(([generation, ids]) => ({
+          generation,
+          objectId: { in: ids },
+        })),
+        ...(compensate ? {} : { state: { not: 'RUNNING' } }),
+      },
+      data: {
+        state: 'PENDING',
+        nextAttemptAt: clock!.now,
+        errorCode: null,
+        leaseToken: null,
+        leaseUntil: null,
+      },
+    });
+  }
+}
+
+export function enqueueMediaRemoval(
   tx: Prisma.TransactionClient,
   object: MediaObject,
   action: 'REVOKE' | 'CLEANUP',
   compensate = false,
 ): Promise<void> {
-  await tx.mediaObject.update({
-    where: { id: object.id },
-    data: { state: 'DELETE_PENDING' },
-  });
-  const where = {
-    objectId_action_generation: {
-      objectId: object.id,
-      action,
-      generation: object.publicationGeneration,
-    },
-  };
-  const existing = await tx.mediaJob.findUnique({ where });
-  if (existing?.state === 'RUNNING' && !compensate) return;
-  await tx.mediaJob.upsert({
-    where,
-    create: {
-      objectId: object.id,
-      action,
-      generation: object.publicationGeneration,
-      dedupeKey: action + ':' + object.id,
-    },
-    update: {
-      state: 'PENDING',
-      nextAttemptAt: new Date(),
-      errorCode: null,
-      leaseToken: null,
-      leaseUntil: null,
-    },
-  });
+  return enqueueRemovals(tx, [object], action, compensate);
 }
 
-async function revokeAsset(tx: Prisma.TransactionClient, asset: MediaAsset) {
-  await tx.mediaAsset.update({
-    where: { id: asset.id },
+async function revokeAssets(
+  tx: Prisma.TransactionClient,
+  where: Prisma.MediaAssetWhereInput,
+) {
+  await tx.mediaAsset.updateMany({
+    where,
     data: { generation: { increment: 1 } },
   });
   const objects = await tx.mediaObject.findMany({
-    where: {
-      assetId: asset.id,
-      tier: 'PUBLIC',
-      state: { not: 'DELETED' },
-    },
+    where: { asset: where, tier: 'PUBLIC', state: { not: 'DELETED' } },
+    select: { id: true, publicationGeneration: true },
   });
-  for (const object of objects) await enqueueMediaRemoval(tx, object, 'REVOKE');
+  await enqueueRemovals(tx, objects, 'REVOKE');
 }
 
 /** Called only inside the common trade mutation gate, together with the authority/status change. */
-export async function scheduleRevocation(
+export function scheduleRevocation(
   tx: Prisma.TransactionClient,
   scope: MediaScope,
 ): Promise<void> {
-  const assets = await tx.mediaAsset.findMany({
-    where: { ...scopeWhere(scope), state: { not: 'RETIRED' } },
-  });
-  for (const asset of assets) await revokeAsset(tx, asset);
+  return revokeAssets(tx, { ...scopeWhere(scope), state: { not: 'RETIRED' } });
 }
 
 /** Record immutable public generation and planned variants; jobs produce bytes outside the gate. */
@@ -175,6 +203,9 @@ export async function schedulePublication(
   tx: Prisma.TransactionClient,
   scope: MediaScope,
 ): Promise<void> {
+  const assetIds: string[] = [];
+  const objects: Prisma.MediaObjectCreateManyInput[] = [];
+  const jobs: Prisma.MediaJobCreateManyInput[] = [];
   for (const asset of await currentAssets(tx, scope)) {
     const source = privateReady(asset.objects, 'SOURCE');
     const preview = privateReady(asset.objects, 'PREVIEW');
@@ -196,53 +227,85 @@ export async function schedulePublication(
       )
     )
       continue;
-    await revokeAsset(tx, asset);
+    assetIds.push(asset.id);
     const generation = asset.generation + 1;
     for (const variant of variants) {
       // PLANNED FULL stores verified input metadata until encoding completes; it is never served.
       const input = variant === 'PREVIEW' ? preview : source;
-      await tx.mediaObject.create({
-        data: {
-          assetId: asset.id,
-          tier: 'PUBLIC',
-          variant,
-          pipelineVersion: MEDIA_PIPELINE_VERSION,
-          publicationGeneration: generation,
-          objectKey: `assets/${asset.id}/g${generation}/p2/${variant.toLowerCase()}.webp`,
-          mimeType: 'image/webp',
-          byteLength: input.byteLength,
-          width: input.width,
-          height: input.height,
-          sha256: input.sha256,
-          jobs: {
-            create: {
-              action: 'PUBLISH',
-              generation,
-              dedupeKey: `publish:${asset.id}:${generation}:${variant}`,
-            },
-          },
-        },
+      const objectId = randomUUID();
+      objects.push({
+        id: objectId,
+        assetId: asset.id,
+        tier: 'PUBLIC',
+        variant,
+        pipelineVersion: MEDIA_PIPELINE_VERSION,
+        publicationGeneration: generation,
+        objectKey: `assets/${asset.id}/g${generation}/p2/${variant.toLowerCase()}.webp`,
+        mimeType: 'image/webp',
+        byteLength: input.byteLength,
+        width: input.width,
+        height: input.height,
+        sha256: input.sha256,
+      });
+      jobs.push({
+        objectId,
+        action: 'PUBLISH',
+        generation,
+        dedupeKey: `publish:${asset.id}:${generation}:${variant}`,
       });
     }
   }
+  for (let offset = 0; offset < assetIds.length; offset += BULK_ROWS)
+    await revokeAssets(tx, {
+      id: { in: assetIds.slice(offset, offset + BULK_ROWS) },
+    });
+  for (let offset = 0; offset < objects.length; offset += BULK_ROWS) {
+    await tx.mediaObject.createMany({
+      data: objects.slice(offset, offset + BULK_ROWS),
+    });
+    await tx.mediaJob.createMany({
+      data: jobs.slice(offset, offset + BULK_ROWS),
+    });
+  }
 }
 
-export async function retireAsset(
+async function retireAssets(
+  tx: Prisma.TransactionClient,
+  where: Prisma.MediaAssetWhereInput,
+) {
+  // Select before changing state. Keep the exact retained receipt preview, if any.
+  const objects = await tx.mediaObject.findMany({
+    where: {
+      asset: where,
+      tier: 'PRIVATE',
+      state: { not: 'DELETED' },
+      OR: [
+        { variant: { not: 'PREVIEW' } },
+        { asset: { orders: { none: {} } } },
+      ],
+    },
+    select: { id: true, publicationGeneration: true },
+  });
+  await revokeAssets(tx, where);
+  await tx.mediaAsset.updateMany({ where, data: { state: 'RETIRED' } });
+  await enqueueRemovals(tx, objects, 'CLEANUP');
+}
+
+export function retireAsset(
   tx: Prisma.TransactionClient,
   asset: MediaAsset,
 ): Promise<void> {
-  await revokeAsset(tx, asset);
-  await tx.mediaAsset.update({
-    where: { id: asset.id },
-    data: { state: 'RETIRED' },
+  return retireAssets(tx, { id: asset.id });
+}
+
+/** Explicit draft submission abandons unattached uploads, never another work's draft or a ready image. */
+export function retireStagingAssets(
+  tx: Prisma.TransactionClient,
+  scope: MediaScope,
+): Promise<void> {
+  return retireAssets(tx, {
+    ...scopeWhere(scope),
+    state: 'STAGING',
+    ...(scope.kind === 'author' ? { kind: 'AVATAR' } : {}),
   });
-  const retained = await tx.order.count({
-    where: { coverAssetIdSnapshot: asset.id },
-  });
-  const objects = await tx.mediaObject.findMany({
-    where: { assetId: asset.id, tier: 'PRIVATE', state: { not: 'DELETED' } },
-  });
-  for (const object of objects)
-    if (!retained || object.variant !== 'PREVIEW')
-      await enqueueMediaRemoval(tx, object, 'CLEANUP');
 }

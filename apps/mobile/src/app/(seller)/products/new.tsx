@@ -1,4 +1,7 @@
 import { Redirect, useLocalSearchParams } from 'expo-router';
+import { uuidSchema } from '@bidplace/contracts';
+import { PageState, PrimaryButton } from '../../../components/ui';
+import { firstRouteParam } from '../../../features/sellers/product-draft-wizard';
 
 import { AppShell } from '../../../components/layout';
 import { InfrastructurePageStatus } from '../../../components/shared/InfrastructurePageStatus';
@@ -34,6 +37,24 @@ function CreateWorkEntry() {
 }
 
 export default function NewProductRoute() {
-  const { entry } = useLocalSearchParams<{ entry?: string }>();
-  return entry === 'create' ? <CreateWorkEntry /> : <ProductDraftScreen />;
+  const { entry, draftId, step } = useLocalSearchParams<{
+    entry?: string;
+    draftId?: string | string[];
+    step?: string | string[];
+  }>();
+  if (entry === 'create') return <CreateWorkEntry />;
+  const saved = uuidSchema.safeParse(firstRouteParam(draftId));
+  if (draftId !== undefined && !saved.success)
+    return (
+      <AppShell>
+        <PageState title="Черновик не найден" />
+        <PrimaryButton label="Открыть кабинет" href="/cabinet" />
+      </AppShell>
+    );
+  return (
+    <ProductDraftScreen
+      draftId={saved.success ? saved.data : undefined}
+      stepParam={step}
+    />
+  );
 }

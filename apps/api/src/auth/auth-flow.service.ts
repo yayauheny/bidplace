@@ -101,7 +101,7 @@ export class AuthFlowService {
     request: SessionRequest,
     expected?: ProviderFlow['linkUser'],
   ) {
-    await this.sessions.authenticate(request);
+    await this.sessions.authenticate(request, expected ? 'discover' : 'required');
     const principal = request.auth!;
     if (
       !request.session.principal ||
@@ -109,7 +109,8 @@ export class AuthFlowService {
         LINK_FRESHNESS_MS ||
       (expected &&
         (expected.userId !== principal.sub ||
-          expected.version !== principal.sessionVersion))
+          expected.version !== principal.sessionVersion ||
+          expected.binding !== request.session.principal.binding))
     )
       throw new UnauthorizedException('Войдите снова для привязки аккаунта');
     const user = await this.prisma.user.findUnique({
@@ -118,7 +119,7 @@ export class AuthFlowService {
     });
     if (!user?.emailVerifiedAt)
       throw new ConflictException('Сначала подтвердите почту аккаунта');
-    return { userId: principal.sub, version: principal.sessionVersion };
+    return { userId: principal.sub, version: principal.sessionVersion, binding: request.session.principal.binding };
   }
 
   async start(
@@ -592,6 +593,7 @@ export class AuthFlowService {
       serverNow: state.serverNow.toISOString(),
       resendAvailableAt: state.resendAvailableAt?.toISOString() ?? null,
       codeExpiresAt: state.codeExpiresAt?.toISOString() ?? null,
+      pausedUntil: state.pausedUntil?.toISOString() ?? null,
     };
   }
 
@@ -696,6 +698,7 @@ export class AuthFlowService {
 
   async cancel(request: SessionRequest): Promise<void> {
     await this.sessions.withLease(request, async () => {
+      if (request.session.principal) await this.sessions.authenticate(request);
       const flow = request.session.authFlow;
       if (flow?.kind === 'provider')
         await this.prisma.authChallenge.deleteMany({

@@ -1,4 +1,11 @@
+import type { User } from '@bidplace/contracts';
 import { QueryClient, type QueryKey } from '@tanstack/react-query';
+
+// The marker is client-only session metadata, not part of the public User DTO.
+export type SessionUser = User & { sessionBinding?: string };
+export function installedSessionBinding(queryClient: QueryClient): string | null {
+  return queryClient.getQueryData<SessionUser | null>(authKeys.session)?.sessionBinding ?? null;
+}
 
 export const categoryKeys = {
   all: ['categories'] as const,
@@ -247,6 +254,7 @@ export async function refreshPrivateQuery(
 export async function clearAuthenticatedSession(
   queryClient: QueryClient,
 ): Promise<void> {
+  retireDraftWriteLease(queryClient);
   const retirement = beginSessionRetirement(queryClient);
   await queryClient.cancelQueries({
     queryKey: authKeys.session,
@@ -263,6 +271,7 @@ export async function replaceAuthenticatedSession(
   queryClient: QueryClient,
   user: unknown,
 ): Promise<void> {
+  retireDraftWriteLease(queryClient);
   const retirement = beginSessionRetirement(queryClient);
   await queryClient.cancelQueries({
     queryKey: authKeys.session,

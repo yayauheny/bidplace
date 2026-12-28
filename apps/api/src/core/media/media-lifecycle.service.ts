@@ -9,7 +9,7 @@ import {
 import type { MediaObject, Prisma } from '@bidplace/database';
 import { SERVER_ENV, type ServerEnv } from '../config';
 import { PrismaService, runTradeMutation } from '../database';
-import { TickService } from '../tick/tick.service';
+import { TickService, type RevocationHealth } from '../tick/tick.service';
 import {
   ImageProcessor,
   type ProcessedMedia,
@@ -27,6 +27,9 @@ import { finalizeUpload } from './media-upload';
 const LEASE_MS = 120_000;
 const REVOKE_VERIFY_DELAY_MS = 60_000;
 const STAGING_RETENTION_MS = 24 * 60 * 60 * 1000;
+const TICK_BATCH_SIZE = 12;
+const MAX_TICK_BATCHES = 20;
+const REVOKE_CONCURRENCY = 4;
 const jobRelations = {
   object: {
     include: {
@@ -119,7 +122,10 @@ export class MediaLifecycleService implements OnModuleInit {
   onModuleInit() {
     this.ticks.register({
       name: 'media',
-      run: async (_now, { deadline }) => this.deliverPending(12, deadline),
+      run: async (_now, { deadline }) => ({
+        processed: await this.drainPending(deadline),
+        revocationHealth: await this.getRevocationHealth(),
+      }),
     });
   }
   async prepareAsset(assetId: string, media: ProcessedMedia[]) {
@@ -139,12 +145,37 @@ export class MediaLifecycleService implements OnModuleInit {
     }
     await runTradeMutation(this.prisma, (tx) => finalizeUpload(tx, assetId));
   }
+  /** One controlled batch; normal ticks drain multiple batches within the same deadline. */
   async deliverPending(
     limit = 8,
     deadline = Date.now() + 20_000,
   ): Promise<number> {
-    const now = new Date();
-    // Revokes take precedence over preparation/publication. No independent busy retry timer.
+    const { processed } = await this.deliverBatch(limit, deadline);
+    await this.maintain(deadline);
+    return processed;
+  }
+
+  async drainPending(deadline = Date.now() + 20_000): Promise<number> {
+    let processed = 0;
+    for (
+      let batch = 0;
+      batch < MAX_TICK_BATCHES && Date.now() < deadline;
+      batch++
+    ) {
+      const result = await this.deliverBatch(TICK_BATCH_SIZE, deadline);
+      processed += result.processed;
+      if (!result.selected) break;
+    }
+    await this.maintain(deadline);
+    return processed;
+  }
+
+  private async deliverBatch(limit: number, deadline: number) {
+    if (limit <= 0 || Date.now() >= deadline)
+      return { selected: 0, processed: 0 };
+    const now = await databaseNow(this.prisma);
+    // Always reserve some capacity for other media work. Independent revokes can
+    // use bounded I/O concurrency; preparation/publication remains ordered.
     const revokes = await this.prisma.mediaJob.findMany({
       where: { ...due(now), action: 'REVOKE' },
       orderBy: { nextAttemptAt: 'asc' },
@@ -157,15 +188,60 @@ export class MediaLifecycleService implements OnModuleInit {
       take: Math.max(0, limit - revokes.length),
       select: { id: true },
     });
-    const jobs = [...revokes, ...remaining];
     let processed = 0;
-    for (const job of jobs) {
+    for (
+      let offset = 0;
+      offset < revokes.length && Date.now() < deadline;
+      offset += REVOKE_CONCURRENCY
+    ) {
+      const outcomes = await Promise.allSettled(
+        revokes
+          .slice(offset, offset + REVOKE_CONCURRENCY)
+          .map((job) => this.runJob(job.id, undefined, deadline)),
+      );
+      // Do not finish the tick while another started revoke still owns an external effect.
+      for (const outcome of outcomes) {
+        if (outcome.status === 'rejected') throw outcome.reason;
+        if (outcome.value) processed++;
+      }
+    }
+    for (const job of remaining) {
       if (Date.now() >= deadline) break;
       if (await this.runJob(job.id, undefined, deadline)) processed++;
     }
+    return { selected: revokes.length + remaining.length, processed };
+  }
+
+  private async maintain(deadline: number) {
+    if (Date.now() >= deadline) return;
+    const now = await databaseNow(this.prisma);
     if (Date.now() < deadline) await this.expireStaging(now);
-    if (Date.now() < deadline) await this.pruneDeletedPublicObjects(now);
-    return processed;
+    if (Date.now() < deadline) await this.pruneDeletedObjects(now);
+  }
+
+  /** Age starts at the initial durable revoke; retries and delayed confirmation do not refresh it. */
+  async getRevocationHealth(): Promise<RevocationHealth> {
+    const [health] = await this.prisma.$queryRaw<
+      {
+        pending: bigint;
+        overdue: bigint;
+        oldestAgeMs: bigint | null;
+      }[]
+    >`
+      SELECT count(*) AS pending,
+        count(*) FILTER (WHERE created_at <= now() - interval '5 minutes') AS overdue,
+        CASE WHEN count(*) = 0 THEN NULL
+          ELSE greatest(0, floor(extract(epoch FROM (now() - min(created_at))) * 1000))::bigint
+        END AS "oldestAgeMs"
+      FROM media_jobs
+      WHERE action = 'REVOKE' AND state <> 'DONE'
+    `;
+    return {
+      pending: Number(health!.pending),
+      overdue: Number(health!.overdue),
+      oldestAgeMs:
+        health!.oldestAgeMs === null ? null : Number(health!.oldestAgeMs),
+    };
   }
   private claim(id: string, provided: boolean): Promise<Job | null> {
     return runTradeMutation(this.prisma, async (tx) => {
@@ -232,8 +308,25 @@ export class MediaLifecycleService implements OnModuleInit {
     provided?: ProcessedMedia,
     deadline = Date.now() + 90_000,
   ): Promise<boolean> {
+    if (Date.now() >= deadline) return false;
     const job = await this.claim(id, Boolean(provided));
     if (!job) return false;
+    if (Date.now() >= deadline) {
+      // A claim waited on the database; no external effect was started.
+      await runTradeMutation(this.prisma, async (tx) => {
+        const now = await databaseNow(tx);
+        await tx.mediaJob.updateMany({
+          where: { id: job.id, state: 'RUNNING', leaseToken: job.leaseToken },
+          data: {
+            state: 'PENDING',
+            ...clearLease,
+            nextAttemptAt: now,
+            attemptCount: { decrement: 1 },
+          },
+        });
+      });
+      return false;
+    }
     const signal = AbortSignal.timeout(Math.max(1, deadline - Date.now()));
     try {
       if (job.action === 'REVOKE' || job.action === 'CLEANUP') {
@@ -499,16 +592,24 @@ export class MediaLifecycleService implements OnModuleInit {
       throw new Error('Stored media verification failed');
     return result;
   }
-  private async pruneDeletedPublicObjects(now: Date) {
+  private async pruneDeletedObjects(now: Date) {
     // Retain a confirmed deletion long after all bounded writer leases have expired.
     const cutoff = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
     await runTradeMutation(this.prisma, async (tx) => {
       const objects = await tx.mediaObject.findMany({
         where: {
-          tier: 'PUBLIC',
           state: 'DELETED',
           updatedAt: { lt: cutoff },
           jobs: { every: { state: 'DONE' } },
+          OR: [
+            { tier: 'PUBLIC' },
+            // SOURCE metadata retains the actor-scoped replay identity. Never remove a retained cover.
+            {
+              tier: 'PRIVATE',
+              variant: 'PREVIEW',
+              asset: { state: 'RETIRED', orders: { none: {} } },
+            },
+          ],
         },
         take: 20,
         select: { id: true },

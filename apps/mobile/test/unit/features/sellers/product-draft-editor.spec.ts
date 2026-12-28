@@ -11,6 +11,7 @@ import {
   clearAuthenticatedSession,
 } from '../../../../src/lib/query-cache';
 import { useProductDraftEditor } from '../../../../src/features/sellers/use-product-draft-editor';
+import { useProductDraftNavigationGuard } from '../../../../src/features/sellers/product-draft-navigation';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const api = vi.hoisted(() => ({
@@ -33,7 +34,10 @@ vi.mock('expo-router', () => ({
   useRouter: () => ({ replace: api.replace, setParams: api.setParams }),
   useNavigation: () => ({ dispatch: api.dispatch }),
 }));
-vi.mock('expo-router/build/react-navigation/core', () => ({
+vi.mock('expo-router/build/react-navigation/core', async () => ({
+  StackActions: (
+    await import('expo-router/build/react-navigation/routers/StackRouter')
+  ).StackActions,
   usePreventRemove: (blocked: boolean, onRemove: typeof api.onRemove) => {
     api.blocked = blocked;
     api.onRemove = onRemove;
@@ -111,7 +115,7 @@ function work(overrides: Partial<Product> = {}): Product {
   };
 }
 const cleanups: Array<() => void> = [];
-function mount(productId?: string, stepParam = '1') {
+function mount(productId?: string, stepParam = '1', draftId?: string) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: Infinity } },
   });
@@ -119,7 +123,7 @@ function mount(productId?: string, stepParam = '1') {
   let editor!: ReturnType<typeof useProductDraftEditor>;
   const root = createRoot(document.createElement('div'));
   function Harness() {
-    editor = useProductDraftEditor({ productId, stepParam });
+    editor = useProductDraftEditor({ productId, stepParam, draftId });
     return null;
   }
   act(() =>
@@ -325,7 +329,32 @@ describe('current version Work editor', () => {
     );
     expect(api.update).not.toHaveBeenCalled();
     expect(api.replace).not.toHaveBeenCalled();
+    expect(api.dispatch).not.toHaveBeenCalled();
     expect(view.editor.form.getValues('title')).toBe('My new title');
+
+    // The conflict action deliberately leaves dirty local text. Dispatch the
+    // precise replacement synchronously while that guard is disarmed; a
+    // deferred router.replace would re-arm the guard before removal.
+    const applied = vi.fn();
+    api.dispatch.mockImplementationOnce((action) => {
+      if (!api.blocked) applied(action);
+    });
+    act(() => view.editor.openExistingDraft());
+    await waitFor(() =>
+      expect(applied).toHaveBeenCalledExactlyOnceWith({
+        type: 'REPLACE',
+        payload: {
+          name: 'products/[id]',
+          params: { id, flow: 'creation', step: '1' },
+        },
+      }),
+    );
+    expect(api.replace).not.toHaveBeenCalled();
+    expect(api.update).not.toHaveBeenCalled();
+    expect(view.editor.form.getValues('title')).toBe('My new title');
+    // No dispatch in this harness actually unmounts the screen. The dirty
+    // guard must be re-armed rather than staying disabled indefinitely.
+    expect(api.blocked).toBe(true);
   });
   it('drops a save response after its session was retired', async () => {
     const view = mount(id);
@@ -358,4 +387,154 @@ describe('current version Work editor', () => {
     expect(view.editor.editable).toBe(false);
     expect(view.editor.step).toBe(4);
   });
+});
+
+it('debounces meaningful work edits to one server CAS and keeps navigation single-flight', async () => {
+  const view = mount(id);
+  await loaded(view);
+  vi.useFakeTimers();
+  try {
+    const response = deferred<{ product: Product }>();
+    api.update.mockReturnValueOnce(response.promise);
+    act(() =>
+      view.editor.form.setValue('title', 'First', { shouldDirty: true }),
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(600));
+    act(() =>
+      view.editor.form.setValue('title', 'Most recent', { shouldDirty: true }),
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(600));
+    expect(api.update).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(api.update).toHaveBeenCalledExactlyOnceWith(
+      id,
+      expect.objectContaining({ title: 'Most recent', expectedVersion: 0 }),
+    );
+    act(() => view.editor.go(2));
+    expect(api.update).toHaveBeenCalledTimes(1);
+    expect(api.setParams).not.toHaveBeenCalled();
+    await act(async () =>
+      response.resolve({
+        product: work({ title: 'Most recent', contentVersion: 1 }),
+      }),
+    );
+    expect(view.editor.form.getValues('title')).toBe('Most recent');
+    expect(view.editor.dirty).toBe(false);
+    expect(view.editor.base?.contentVersion).toBe(1);
+    await act(async () => vi.advanceTimersByTimeAsync(1500));
+    expect(api.update).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('does not silently rebase a background save onto a remote edit or retry an unchanged failed draft', async () => {
+  const view = mount(id);
+  await loaded(view);
+  vi.useFakeTimers();
+  try {
+    act(() =>
+      view.editor.form.setValue('title', 'Unsaved', { shouldDirty: true }),
+    );
+    act(() =>
+      view.client.setQueryData(ownerWorkKeys.detail(id), {
+        product: work({ title: 'Remote', contentVersion: 1 }),
+      }),
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(1100));
+    expect(api.update).not.toHaveBeenCalled();
+    expect(view.editor.refreshOpen).toBe(true);
+    expect(view.editor.form.getValues('title')).toBe('Unsaved');
+    expect(view.editor.dirty).toBe(true);
+    act(() => view.editor.setRefreshOpen(false));
+    await act(async () => vi.advanceTimersByTimeAsync(2500));
+    expect(api.update).not.toHaveBeenCalled();
+    expect(view.editor.refreshOpen).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('reserves one new work on the same editor route after idle editing and only navigates on Continue', async () => {
+  const view = mount();
+  vi.useFakeTimers();
+  try {
+    await act(async () => vi.advanceTimersByTimeAsync(1500));
+    expect(api.create).not.toHaveBeenCalled();
+    api.create.mockImplementationOnce(async (input) => ({
+      product: work({
+        id: input.draftId,
+        title: input.title,
+        categoryId: null,
+        images: [],
+      }),
+    }));
+    act(() =>
+      view.editor.form.setValue('title', 'New draft', { shouldDirty: true }),
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(1100));
+    const createdId = api.create.mock.calls[0]?.[0].draftId;
+    expect(createdId).toBeTruthy();
+    expect(api.create).toHaveBeenCalledTimes(1);
+    expect(api.setParams).toHaveBeenCalledWith({
+      draftId: createdId,
+      step: '1',
+    });
+    expect(api.replace).not.toHaveBeenCalled();
+    expect(api.dispatch).not.toHaveBeenCalled();
+    expect(view.editor.form.getValues('title')).toBe('New draft');
+    expect(api.update).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('resumes the saved draftId on the new-work route without a new POST', async () => {
+  api.getProduct.mockResolvedValue({
+    product: work({ images: [], uniqueness: 'Единственный экземпляр' }),
+  });
+  const view = mount(undefined, '1', id);
+  await loaded(view);
+  expect(api.getProduct).toHaveBeenCalledWith(id);
+  expect(view.editor.form.getValues('title')).toBe('Saved title');
+  expect(api.create).not.toHaveBeenCalled();
+  act(() => view.editor.go(2, true));
+  await waitFor(() =>
+    expect(api.dispatch).toHaveBeenCalledExactlyOnceWith({
+      type: 'REPLACE',
+      payload: {
+        name: 'products/[id]',
+        params: { id, flow: 'creation', step: '2' },
+      },
+    }),
+  );
+  expect(api.create).not.toHaveBeenCalled();
+});
+
+it('dispatches a completed save navigation only after its write lock is released', () => {
+  const root = createRoot(document.createElement('div'));
+  cleanups.push(() => act(() => root.unmount()));
+  let navigation!: ReturnType<typeof useProductDraftNavigationGuard>;
+  const saveBeforeLeave = vi.fn(async () => true);
+  function Harness({ busy }: { busy: boolean }) {
+    navigation = useProductDraftNavigationGuard({
+      dirty: false,
+      busy,
+      saveBeforeLeave,
+    });
+    return null;
+  }
+  act(() => root.render(createElement(Harness, { busy: true })));
+  act(() => navigation.replace('cabinet'));
+  // Dispatching before the write transition unlocks can be denied as busy.
+  expect(api.dispatch).not.toHaveBeenCalled();
+  expect(api.blocked).toBe(true);
+  removal();
+  expect(saveBeforeLeave).not.toHaveBeenCalled();
+  act(() => root.render(createElement(Harness, { busy: false })));
+  expect(api.dispatch).toHaveBeenCalledExactlyOnceWith({
+    type: 'REPLACE',
+    payload: { name: 'cabinet', params: undefined },
+  });
+  expect(api.blocked).toBe(false);
 });

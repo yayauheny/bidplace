@@ -1,4 +1,9 @@
-import { Inject, Injectable, BadRequestException } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  BadRequestException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import type { AuthPrincipal, MediaMutationDto } from '@bidplace/contracts';
 import type { Prisma } from '@bidplace/database';
 import { SERVER_ENV, type ServerEnv } from '../core/config';
@@ -73,8 +78,26 @@ export class ImagesService {
     const asset = await runTradeMutation(this.prisma, (tx) =>
       reserveUpload(tx, actor, input, checksum, media, quota),
     );
-    if (asset.state !== 'READY')
-      await this.lifecycle.prepareAsset(asset.id, media);
+    if (asset.state !== 'READY') {
+      try {
+        await this.lifecycle.prepareAsset(asset.id, media);
+      } catch (error) {
+        if (!(error instanceof ServiceUnavailableException)) throw error;
+        // A paused writer may have been retired by submit or already completed
+        // by another identical request. Recheck the same owned replay identity;
+        // only a genuinely writable unfinished reservation remains retryable.
+        const completed = await runTradeMutation(this.prisma, async (tx) => {
+          const latest = await findUpload(tx, actor, input, checksum);
+          if (latest?.state === 'READY')
+            return uploadResult(tx, actor, input, latest.id);
+          if (latest?.state === 'STAGING')
+            await assertUploadWritable(tx, actor, input);
+          return null;
+        });
+        if (completed) return completed;
+        throw error;
+      }
+    }
     return runTradeMutation(this.prisma, (tx) =>
       uploadResult(tx, actor, input, asset.id),
     );

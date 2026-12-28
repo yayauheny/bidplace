@@ -14,7 +14,7 @@
     "typecheck": "tsc -p tsconfig.typecheck.json --noEmit",
     "test": "vitest run",
     "clean": "rm -rf dist",
-    "db:rollback": "node -e \"if (!process.env.PGHOST || !process.env.PGDATABASE || process.env.BIDPLACE_CONFIRM_EMPTY_BASELINE_ROLLBACK !== '1') throw new Error('Set PGHOST, PGDATABASE and BIDPLACE_CONFIRM_EMPTY_BASELINE_ROLLBACK=1 for the disposable baseline')\" && psql -v confirm_empty_baseline=1 -f prisma/rollback/drop-empty-baseline.sql"
+    "db:rollback": "node scripts/rollback-empty-baseline.mjs"
   },
   "dependencies": {
     "@prisma/client": "6.19.3",

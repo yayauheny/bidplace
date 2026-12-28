@@ -65,6 +65,7 @@ export type CabinetVisibilityIntent = {
   workId: string;
   action: CabinetVisibilityAction;
   expectedVersion: number;
+  title?: string;
 };
 
 function sameIntent(
@@ -88,6 +89,8 @@ export function useAuthorCabinetVisibility() {
   } | null>(null);
   const intent = selection?.epoch === epoch ? selection.intent : null;
   const pending = useRef<number | null>(null);
+  const [isPreparing, setPreparing] = useState(false);
+  const [prepareError, setPrepareError] = useState<unknown>(null);
   const mutation = useMutation({
     mutationFn: ({
       intent: { workId, action, expectedVersion },
@@ -120,6 +123,8 @@ export function useAuthorCabinetVisibility() {
     // Session replacement owns the new confirmation state. Late completions cannot repopulate it.
     pending.current = null;
     setSelection(null);
+    setPreparing(false);
+    setPrepareError(null);
     reset();
   }, [epoch, reset]);
 
@@ -127,12 +132,51 @@ export function useAuthorCabinetVisibility() {
     if (!canWritePrivateCache(queryClient, epoch) || pending.current !== null)
       return false;
     if (!sameIntent(intent, next)) reset();
+    setPrepareError(null);
     setSelection({ intent: next, epoch });
     return true;
+  }
+  // Public cards carry no private CAS version. Resolve it once, while owning
+  // the same intent lock as confirmation; never open a dialog for a later click.
+  async function prepareHide(workId: string) {
+    if (
+      !canWritePrivateCache(queryClient, epoch) ||
+      pending.current !== null ||
+      intent
+    )
+      return false;
+    pending.current = epoch;
+    setPreparing(true);
+    setPrepareError(null);
+    reset();
+    try {
+      const { product } = await api.sellers.getProduct(workId);
+      if (!canWritePrivateCache(queryClient, epoch)) return false;
+      if (product.id !== workId) throw new Error('Unexpected work');
+      setSelection({
+        epoch,
+        intent: {
+          workId,
+          action: 'hide',
+          expectedVersion: product.contentVersion,
+          title: product.title ?? undefined,
+        },
+      });
+      return true;
+    } catch (error) {
+      if (canWritePrivateCache(queryClient, epoch)) setPrepareError(error);
+      return false;
+    } finally {
+      if (pending.current === epoch) {
+        pending.current = null;
+        setPreparing(false);
+      }
+    }
   }
   function cancel() {
     if (pending.current !== null) return;
     reset();
+    setPrepareError(null);
     setSelection(null);
   }
   function execute(next: CabinetVisibilityIntent) {
@@ -152,5 +196,16 @@ export function useAuthorCabinetVisibility() {
   const confirm = () => {
     if (intent) execute(intent);
   };
-  return { intent, begin, cancel, restore, confirm, retry: confirm, mutation };
+  return {
+    intent,
+    begin,
+    prepareHide,
+    isPreparing,
+    prepareError,
+    cancel,
+    restore,
+    confirm,
+    retry: confirm,
+    mutation,
+  };
 }

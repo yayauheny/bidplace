@@ -2,7 +2,10 @@
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { exploreSearchHref, useExploreState } from './use-explore-state';
+import {
+  exploreSearchHref,
+  useExploreState,
+} from '../../../../src/features/explore/use-explore-state';
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const harness = vi.hoisted(() => ({
   params: {} as Record<string, string | undefined>,
@@ -42,7 +45,13 @@ afterEach(() => {
 });
 describe('Explore navigation session', () => {
   it('starts independent Search and direct URL entries without previous queries, hidden drafts or scroll', () => {
-    harness.params = { section: 'authors', search: '1', q: 'old-author', city: 'Minsk', sort: 'name' };
+    harness.params = {
+      section: 'authors',
+      search: '1',
+      q: 'old-author',
+      city: 'Minsk',
+      sort: 'name',
+    };
     mount();
     act(() => latest.saveScroll(160));
     act(() => latest.selectSection('works'));
@@ -53,9 +62,11 @@ describe('Explore navigation session', () => {
     expect(fresh).not.toMatch(/old-|Minsk|sort=name/);
     unmount();
     harness.key += '-independent';
-    harness.params = Object.fromEntries(new URL(fresh, 'https://test.local').searchParams);
+    harness.params = Object.fromEntries(
+      new URL(fresh, 'https://test.local').searchParams,
+    );
     mount();
-    expect(latest.state.works.q).toBeUndefined();
+    expect(latest.state.q).toBeUndefined();
     expect(latest.state.authors).toEqual({ sort: 'added' });
     expect(latest.scroll).toEqual({});
     unmount();
@@ -63,12 +74,11 @@ describe('Explore navigation session', () => {
     harness.params = {};
     mount();
     expect(latest.state.searchOpen).toBe(false);
-    expect(latest.state.works.q).toBeUndefined();
-    expect(latest.state.authors.q).toBeUndefined();
+    expect(latest.state.q).toBeUndefined();
     expect(latest.scroll).toEqual({});
   });
 
-  it('keeps independent drafts, filters and scroll through section changes and unmount/Back', () => {
+  it('keeps one query and independent filters and scroll through section changes and unmount/Back', () => {
     harness.params = {
       section: 'works',
       search: '1',
@@ -79,7 +89,10 @@ describe('Explore navigation session', () => {
     mount();
     act(() => latest.saveScroll(640));
     act(() => latest.selectSection('authors'));
-    act(() => latest.changeQuery('maker'));
+    expect(latest.state.q).toBe('glass');
+    expect(harness.setParams).toHaveBeenLastCalledWith(
+      expect.objectContaining({ section: 'authors', q: 'glass' }),
+    );
     act(() =>
       latest.update({
         ...latest.state,
@@ -92,8 +105,8 @@ describe('Explore navigation session', () => {
     harness.params = last;
     mount();
     expect(latest.state.section).toBe('authors');
+    expect(latest.state.q).toBe('glass');
     expect(latest.state.authors).toEqual({
-      q: 'maker',
       city: 'Minsk',
       sort: 'name',
     });
@@ -101,12 +114,21 @@ describe('Explore navigation session', () => {
     expect(exploreSearchHref()).not.toMatch(/city=|q=|sort=name/);
     expect(exploreSearchHref()).toContain('search=1');
     act(() => latest.selectSection('works'));
+    expect(latest.state.q).toBe('glass');
     expect(latest.state.works).toEqual({
-      q: 'glass',
       material: 'Glass',
       sort: 'oldest',
     });
     expect(latest.scroll.works).toBe(640);
+    act(() => latest.changeQuery('maker'));
+    expect(latest.state.q).toBe('maker');
+    expect(latest.scroll).toEqual({});
+    act(() => latest.selectSection('categories'));
+    expect(harness.setParams).toHaveBeenLastCalledWith(
+      expect.objectContaining({ section: 'categories', q: 'maker' }),
+    );
+    act(() => latest.selectSection('authors'));
+    expect(latest.state.authors).toEqual({ city: 'Minsk', sort: 'name' });
   });
   it('X uses setParams, preserves filters/sort and does not restore the cleared query', () => {
     harness.params = {
@@ -128,9 +150,11 @@ describe('Explore navigation session', () => {
       }),
     );
     act(() => latest.update({ ...latest.state, searchOpen: true }));
-    expect(latest.state.authors.q).toBeUndefined();
+    expect(latest.state.q).toBeUndefined();
+    act(() => latest.selectSection('works'));
+    expect(latest.state.q).toBeUndefined();
   });
-  it('applies external URL Back/Forward while keeping hidden drafts', () => {
+  it('applies external URL Back/Forward to the common query while keeping hidden filters', () => {
     harness.params = { section: 'works', q: 'glass' };
     mount();
     act(() => latest.selectSection('authors'));
@@ -138,7 +162,8 @@ describe('Explore navigation session', () => {
     harness.params = { section: 'works', search: '1', material: 'Clay' };
     act(() => root?.render(createElement(Probe)));
     expect(latest.state.works).toEqual({ material: 'Clay', sort: 'newest' });
-    expect(latest.state.authors.q).toBe('maker');
+    expect(latest.state.q).toBeUndefined();
+    expect(latest.state.authors).toEqual({ sort: 'added' });
     expect(latest.state.searchOpen).toBe(true);
   });
   it('restores active state from URL for a new entry and keeps empty header toggles scroll neutral', () => {

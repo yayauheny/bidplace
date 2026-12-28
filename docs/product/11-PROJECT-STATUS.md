@@ -5,6 +5,58 @@
 [план запуска](../launch/README.md). Прежние записи о реализации и проверках ниже
 сохранены как история до DB-first, не подтверждение новой схемы или green сборки.
 
+## 2026-12-28 — Corrective pass after independent Wave 1–2 review
+
+**Verified locally for the active identity/catalog/media flows; whole release
+remains Partial.** Bound private API authorization to the installed session
+instance without exposing the cookie SID; stale shared-cookie tabs, login,
+logout, callback and recovery cannot act as a different session. Unbound
+optional reads are public-only; deliberate discovery and private-cache/draft
+lease retirement are separate. The actual HTTP regression switches from A to B,
+rejects stale A fresh Work creation, private read and logout, then lets current B
+create exactly one owned Work. Cheap admission precedes Argon2; OTP pause survives
+reload; the existing tick prunes expired sessions in bounded batches.
+
+Corrected abandoned STAGING submit, original-size photo recrop/format/size,
+set-based author generation invalidation and job reservation, overdue revocation
+health and bounded drain, safe error logs and private preview metadata cleanup.
+On isolated PG18, a 150-work/300-public-object fixture went from 1,213 SQL
+statements to 15 for suspension (30ms); reapproval used 16 (61ms); one local tick
+processed 201 jobs in 1.31s. Actual HTTP ban of 202 assets/403 objects used 27
+statements (51.1ms); existing active trade and exact receipt references retained.
+Local numbers are not a Neon or CDN SLA. No new tables, dependencies or service.
+
+Client: shared search text, stable server draft ID while typing, debounced
+meaningful text/story saves using existing CAS, local conflict recovery, pending
+upload replay before text write, no dirty/busy navigation loss. Reuse cabinet
+hide intent; on transient next page failure retain earlier cards; on 403/404
+remove stale public content. Admin detail includes safe category/author/actor
+labels. Actual live browser broke on a queued navigation before busy unlock;
+fixed at the existing guard, then reproduced/fixed intentional dirty leave and
+verified exact action dispatch. Independent repeat reviews found no unresolved
+P1/P2 in the changed active flows.
+
+Final exact Node22/isolated PG18: API 41 unit suites/258 tests, 13 integration
+suites/97 tests, mobile 147 suites/1033 tests, mobile ESLint, five shared builds
+and typechecks/176 checks, Cloudflare 82, ops 27, docs 108, Expo static export.
+Real current app `test:e2e:current`: 4/4 Chromium+WebKit (47.2s), including
+cross-tab session, author/Work save, same focused input after initial autosave,
+resume/recrop/conflicting CAS/moderation/search/visibility. Selected unchanged
+mock layout/auth 14/14; the previously accepted +7px settings heading geometry
+exception remains separately failing (two browsers, assertion retained). Safe
+local rollback fence: 12 tests plus actual scratch DB refusal and empty reset;
+all corrective test databases and synthetic media/mail/harness cleaned, isolated
+PG stopped. No real provider or deployment.
+
+Full API build/typecheck 188/662 legacy diagnostics and lint five obsolete imports;
+mobile typecheck 94 legacy diagnostics, exactly prior known baseline. Do not
+claim `pnpm verify` green. Wave 3 must migrate retained private receipt media to
+bound API, implement trading and consume the same mutation gate. PG16, live
+SMTP/OIDC/R2/CDN revoke under real wake/cost constraints, native auth, legal and
+production restore/rollout remain release requirements. No production cron
+activated. See current [architecture](10-CODE-ARCHITECTURE.md), module notes and
+[release plan](../launch/README.md).
+
 ## 2026-12-28 — Current MVP test quality audit
 
 **Verified locally for current W1/W2 scope; full release still Partial.**

@@ -11,6 +11,9 @@ import {
 } from './user';
 import { registrationLegalSchema } from './legal';
 
+// Non-secret expected-session marker; the HttpOnly cookie remains the credential.
+export const SESSION_BINDING_HEADER = 'x-bidplace-session';
+
 export const idempotencyKeySchema = z.string().regex(/^[A-Za-z0-9:_-]{8,80}$/);
 
 export const authResponseSchema = z
@@ -178,5 +181,6 @@ export const emailLoginStateSchema = z
     serverNow: isoDateTimeSchema,
     resendAvailableAt: isoDateTimeSchema.nullable(),
     codeExpiresAt: isoDateTimeSchema.nullable(),
+    pausedUntil: isoDateTimeSchema.nullable(),
   })
   .strict();

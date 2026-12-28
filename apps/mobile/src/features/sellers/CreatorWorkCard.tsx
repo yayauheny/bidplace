@@ -36,10 +36,12 @@ export function CreatorWorkCard({
   item,
   isOwner,
   onHide,
+  hideDisabled = false,
 }: {
   item: Item;
   isOwner: boolean;
   onHide: (id: string) => void;
+  hideDisabled?: boolean;
 }) {
   const palette = useAppTheme();
   const image = item.work.images[0];
@@ -80,6 +82,7 @@ export function CreatorWorkCard({
             <MotionPressable
               accessibilityRole="button"
               accessibilityLabel={`Скрыть работу ${item.work.title}`}
+              disabled={hideDisabled}
               onPress={() => onHide(item.work.id)}
               preset="icon"
               style={[

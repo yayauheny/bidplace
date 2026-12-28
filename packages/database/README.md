@@ -76,7 +76,7 @@ pnpm db:generate
 
 [drop-empty-baseline.sql](prisma/rollback/drop-empty-baseline.sql) удаляет только 20 таблиц и их enum в обратном порядке зависимостей без `CASCADE` и без удаления схемы PostgreSQL. Нужен **полный новый baseline с неизменёнными seed-категориями и без прикладных записей**: при наличии данных скрипт отказывает. Он не восстанавливает прежние 45 таблиц.
 
-Указать подключение явно обычными libpq-переменными (`PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`; хранить пароль вне команды/репозитория) на отдельную disposable БД. Проверить подключение командой `psql -c '\conninfo'`, затем из корня:
+Указать подключение явно обычными libpq-переменными (`PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`; хранить пароль вне команды/репозитория) на отдельную disposable БД. `PGHOST` должен быть loopback или абсолютным путём к локальному Unix socket, имя БД — содержать отдельный сегмент `test`, `integration`, `e2e` или `restore`; переопределения `PGHOSTADDR` и `PGSERVICE` запрещены. SQL повторно проверяет имя фактической БД. Проверить подключение командой `psql -c '\conninfo'`, затем из корня:
 
 ```sh
 BIDPLACE_CONFIRM_EMPTY_BASELINE_ROLLBACK=1 pnpm db:rollback

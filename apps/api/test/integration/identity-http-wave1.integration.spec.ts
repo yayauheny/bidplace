@@ -15,6 +15,7 @@ import { SocialAuthModule } from '../../src/auth/social-auth.module';
 import {
   authResponseSchema,
   meResponseSchema,
+  emailLoginStateSchema,
   onboardingResultSchema,
   providerStartResponseSchema,
 } from '@bidplace/contracts';
@@ -86,12 +87,14 @@ let holdMail:
 let counter = 0;
 class Client {
   private cookiePair = '';
+  private sessionBinding: string | null = null;
   private readonly ip = `198.51.100.${++counter}`;
   get rawCookie() {
     return this.cookiePair;
   }
   cloneSession(other: Client) {
     this.cookiePair = other.cookiePair;
+    this.sessionBinding = other.sessionBinding;
   }
   async request(path: string, method = 'GET', body?: unknown, endpoint = base) {
     const headers: Record<string, string> = {
@@ -99,6 +102,7 @@ class Client {
       'x-forwarded-for': this.ip,
     };
     if (this.cookiePair) headers.cookie = this.cookiePair;
+    if (this.sessionBinding) headers['x-bidplace-session'] = this.sessionBinding;
     if (method !== 'GET') {
       headers['x-bidplace-request'] = '1';
       headers['content-type'] = 'application/json';
@@ -113,6 +117,9 @@ class Client {
       .getSetCookie()
       .find((cookie) => cookie.startsWith('bidplace_session='));
     if (sessionCookie) this.cookiePair = sessionCookie.split(';')[0] ?? '';
+    if (result.ok || result.status === 302)
+      this.sessionBinding = result.headers.get('x-bidplace-session') ?? this.sessionBinding;
+    if (this.cookiePair === 'bidplace_session=' || (result.ok && path === '/auth/logout')) this.sessionBinding = null;
     return result;
   }
   get(path: string) {
@@ -313,6 +320,108 @@ describe('wave 1 isolated identity HTTP', () => {
     );
     expect(new Set(rows.map((row) => row.operationKey)).size).toBe(1);
     expect((await client.get('/auth/me')).status).toBe(200);
+  });
+  it('fences private reads, writes and logout to the exact installed browser session', async () => {
+    const user = await database.prisma.user.create({ data: {
+      email: 'session-fence@example.test', emailVerifiedAt: new Date(),
+      passwordHash: await app.get(PasswordHasherService).hash(password),
+    } });
+    const oldTab = new Client();
+    const newTab = new Client();
+    const login = async (target: Client) => target.post('/auth/login', { email: user.email, password });
+    const a = await login(oldTab);
+    expect(a.status).toBe(201);
+    const b = await login(newTab);
+    expect(b.status).toBe(201);
+    const oldBinding = a.headers.get('x-bidplace-session') ?? 'stale-session';
+    const newBinding = b.headers.get('x-bidplace-session');
+    const headers = {
+      origin: 'http://localhost:8081', 'x-bidplace-request': '1',
+      'content-type': 'application/json', cookie: newTab.rawCookie,
+      'x-bidplace-session': oldBinding,
+    };
+    // Cookie changed in the shared browser, but the old tab still expects its previous session.
+    const wrong = await fetch(new URL('/api/auth/slug', base), {
+      method: 'POST', headers, body: JSON.stringify({ slug: 'wrong-session' }),
+    });
+    expect(wrong.status).toBe(401);
+    expect(await wrong.json()).toMatchObject({ code: 'SESSION_CHANGED' });
+    expect(await database.prisma.user.findUniqueOrThrow({ where: { id: user.id } })).toMatchObject({ slug: null });
+    expect((await fetch(new URL('/api/auth/connections', base), { headers })).status).toBe(401);
+    expect((await fetch(new URL('/api/auth/logout', base), { method: 'POST', headers })).status).toBe(401);
+    expect((await fetch(new URL('/api/auth/connections', base), { headers: { cookie: newTab.rawCookie } })).status).toBe(401);
+    expect(newBinding).toBeTruthy();
+    expect(oldBinding).not.toBe(newBinding);
+    const staleLogin = await fetch(new URL('/api/auth/login', base), {
+      method: 'POST', headers, body: JSON.stringify({ email: user.email, password }),
+    });
+    expect(staleLogin.status).toBe(401);
+    expect(staleLogin.headers.getSetCookie()).toHaveLength(0);
+    const me = await newTab.get('/auth/me');
+    expect(me.status).toBe(200);
+    expect(me.headers.get('x-bidplace-session')).toBe(newBinding);
+    expect(me.headers.get('access-control-expose-headers')?.toLowerCase()).toContain('x-bidplace-session');
+    const allowed = await fetch(new URL('/api/auth/slug', base), {
+      method: 'POST', headers: { ...headers, 'x-bidplace-session': newBinding! },
+      body: JSON.stringify({ slug: 'correct-session' }),
+    });
+    expect(allowed.status).toBe(201);
+    expect(await database.prisma.user.findUniqueOrThrow({ where: { id: user.id } })).toMatchObject({ slug: 'correct-session', sessionVersion: user.sessionVersion });
+    const loggedOut = await newTab.post('/auth/logout');
+    expect(loggedOut.status).toBe(201);
+    // A delayed logout response must not erase a later login cookie in another tab.
+    expect(loggedOut.headers.getSetCookie()).toHaveLength(0);
+    expect((await newTab.get('/auth/me')).status).toBe(401);
+    // A stale authenticated tab must not cancel a newer anonymous continuation either.
+    const guest = new Client();
+    const freshEmail = 'fresh-session-continuation@example.test';
+    expect((await guest.post('/auth/register/email/request', requestEmail(freshEmail))).status).toBe(201);
+    const staleCancel = await fetch(new URL('/api/auth/onboarding/cancel', base), {
+      method: 'POST', headers: { ...headers, cookie: guest.rawCookie },
+    });
+    expect(staleCancel.status).toBe(401);
+    expect(await staleCancel.json()).toMatchObject({ code: 'SESSION_CHANGED' });
+    expect((await guest.post('/auth/register/email/verify', verify(codeFor(freshEmail)))).status).toBe(201);
+  });
+  it('checks durable login pause and Turnstile admission before password hashing', async () => {
+    const email = 'login-admission@example.test';
+    const hash = app.get(PasswordHasherService);
+    await database.prisma.user.create({ data: {
+      email, emailVerifiedAt: new Date(), passwordHash: await hash.hash(password),
+    } });
+    const verified = vi.spyOn(hash, 'verify');
+    try {
+      const sameIp = new Client();
+      for (let attempt = 0; attempt < 3; attempt++) {
+        expect((await sameIp.post('/auth/login', { email, password: 'wrong-password' })).status).toBe(401);
+      }
+      verified.mockClear();
+      expect((await sameIp.post('/auth/login', { email, password })).status).toBe(429);
+      expect(verified.mock.calls.length).toBe(0);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        expect((await new Client().post('/auth/login', { email, password: 'wrong-password' })).status).toBe(401);
+      }
+      verified.mockClear();
+      expect((await new Client().post('/auth/login', { email, password })).status).toBe(403);
+      expect(verified.mock.calls.length).toBe(0);
+      expect((await new Client().post('/auth/login', { email, password, turnstileToken: turnstileToken('login') })).status).toBe(201);
+      expect(verified.mock.calls.length).toBe(1);
+    } finally { verified.mockRestore(); }
+  });
+  it('returns the durable OTP pause when an email login form is reloaded', async () => {
+    const target = 'otp-reload@example.test';
+    await database.prisma.user.create({ data: { email: target, emailVerifiedAt: new Date() } });
+    const guest = new Client();
+    expect((await guest.post('/auth/email-login/request', requestEmail(target, 'email_login'))).status).toBe(201);
+    const actualCode = codeFor(target);
+    const wrongCode = actualCode === '000000' ? '111111' : '000000';
+    expect((await guest.post('/auth/email-login/verify', verify(wrongCode))).status).toBe(403);
+    expect((await guest.post('/auth/email-login/verify', verify(wrongCode))).status).toBe(403);
+    const reload = await guest.get('/auth/email-login/state');
+    expect(reload.status).toBe(200);
+    const state = emailLoginStateSchema.parse(await reload.json());
+    expect(state.pausedUntil).not.toBeNull();
+    expect(Date.parse(state.pausedUntil!)).toBeGreaterThan(Date.parse(state.serverNow));
   });
   it('rejects malformed, cross-origin and unmarked HTTP credentials; permits only the agreed preflight', async () => {
     const url = new URL('/api/auth/me', base);

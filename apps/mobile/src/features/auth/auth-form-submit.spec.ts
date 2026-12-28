@@ -354,6 +354,46 @@ describe('anonymous email login', () => {
 });
 
 describe('ambiguous auth verification', () => {
+  it('restores a server-side OTP pause before a reloaded email login can verify', async () => {
+    const now = Date.now();
+    harness.loginCodeState.mockResolvedValue({
+      email: 'reload@example.test', serverNow: new Date(now).toISOString(),
+      resendAvailableAt: null, codeExpiresAt: new Date(now + 600_000).toISOString(),
+      pausedUntil: new Date(now + 30_000).toISOString(),
+    });
+    const view = mount(createElement(EmailLoginForm, { redirectTo: '/' }));
+    try {
+      await waitFor(() => expect(view.container.querySelector('[aria-label="Код из письма"]')).not.toBeNull());
+      fill(view.container, 'Код из письма', '123456');
+      const blocked = [...view.container.querySelectorAll('button')].find((node) => /^Повторить через/.test(node.textContent ?? ''));
+      expect(blocked?.disabled).toBe(true);
+      act(() => blocked?.click());
+      expect(harness.verifyLoginCode).not.toHaveBeenCalled();
+    } finally { view.unmount(); }
+  });
+  it('does not complete a stale login result after a foreign same-user session installs', async () => {
+    const email = 'same-session@example.test';
+    const user = { id: '11111111-1111-4111-8111-111111111111', email, slug: 'same-session', acceptedRulesVersion: null };
+    const now = new Date().toISOString();
+    harness.loginCodeState.mockResolvedValue({ email, serverNow: now, resendAvailableAt: null, codeExpiresAt: new Date(Date.now() + 600_000).toISOString(), pausedUntil: null });
+    let complete!: (result: unknown) => void;
+    harness.verifyLoginCode.mockReturnValue(new Promise(resolve => { complete = resolve; }));
+    const view = mount(createElement(EmailLoginForm, { redirectTo: '/works' }));
+    try {
+      await waitFor(() => expect(view.container.querySelector('[aria-label="Код из письма"]')).not.toBeNull());
+      fill(view.container, 'Код из письма', '123456');
+      click(view.container, 'Войти');
+      await waitFor(() => expect(harness.verifyLoginCode).toHaveBeenCalledOnce());
+      await act(async () => {
+        await replaceAuthenticatedSession(view.client, { ...user, sessionBinding: '22222222-2222-4222-8222-222222222222' });
+        harness.user = user;
+        harness.bump();
+        complete({ user, sessionBinding: '11111111-1111-4111-8111-111111111111' });
+      });
+      await waitFor(() => expect(view.client.getQueryData(authKeys.session)).toMatchObject({ sessionBinding: '22222222-2222-4222-8222-222222222222' }));
+      expect(harness.replace).not.toHaveBeenCalled();
+    } finally { view.unmount(); }
+  });
   it.each(['email-login', 'onboarding'] as const)('recovers the committed %s session without a second verification POST', async (flow) => {
     const email = 'proof@example.test';
     const user = { ...installed('proof-user'), email };
@@ -369,7 +409,7 @@ describe('ambiguous auth verification', () => {
     const view = mount(flow === 'email-login' ? createElement(EmailLoginForm, { redirectTo: '/works' }) : createElement(OnboardingForm));
     try {
       harness.refreshSession.mockImplementation(async () => {
-        await replaceAuthenticatedSession(view.client, user);
+        await replaceAuthenticatedSession(view.client, { ...user, sessionBinding: '11111111-1111-4111-8111-111111111111' });
         harness.user = user;
         await act(async () => { harness.bump(); });
         return user;

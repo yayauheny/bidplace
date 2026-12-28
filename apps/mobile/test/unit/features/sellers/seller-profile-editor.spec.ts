@@ -158,6 +158,38 @@ vi.mock('../../../../src/lib/media/use-private-image', () => ({
     fail: vi.fn(),
   }),
 }));
+vi.mock('../../../../src/features/sellers/photo-editor', () => ({
+  PhotoEditor: ({
+    onConfirm,
+  }: {
+    onConfirm: (edit: {
+      rotate: number;
+      flipHorizontal: boolean;
+      flipVertical: boolean;
+      crop: null;
+    }) => void;
+  }) =>
+    createElement(
+      'button',
+      {
+        onClick: () =>
+          onConfirm({
+            rotate: 0,
+            flipHorizontal: false,
+            flipVertical: false,
+            crop: null,
+          }),
+      },
+      'Установить фото',
+    ),
+}));
+vi.mock('../../../../src/lib/media/photo-edit', async (load) => ({
+  ...(await load<typeof import('../../../../src/lib/media/photo-edit')>()),
+  localPhotoBlob: async () => ({
+    uri: 'blob:prepared-avatar',
+    dispose: () => undefined,
+  }),
+}));
 vi.mock('../../../../src/features/sellers/AuthorIntroDialog', () => ({
   AuthorIntroDialog: () => null,
 }));
@@ -748,4 +780,149 @@ describe('Author current draft and moderation', () => {
     expect(findButton(view.container, 'Установить фото')).toBeUndefined();
     expect(harness.uploadAvatar).not.toHaveBeenCalled();
   });
+});
+
+it('autosaves author text to the server without submitting or uploading and waits after a failed attempt', async () => {
+  const view = mount();
+  await waitFor(() =>
+    expect(inputValue(view.container, 'Коротко о себе')).toBe('Biography'),
+  );
+  vi.useFakeTimers();
+  try {
+    harness.updateProfile.mockRejectedValueOnce(new Error('offline'));
+    setInput(view.container, 'Коротко о себе', 'New text');
+    await act(async () => vi.advanceTimersByTimeAsync(1100));
+    expect(harness.updateProfile).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ biography: 'New text', expectedVersion: 0 }),
+    );
+    expect(inputValue(view.container, 'Коротко о себе')).toBe('New text');
+    await act(async () => vi.advanceTimersByTimeAsync(2500));
+    expect(harness.updateProfile).toHaveBeenCalledTimes(1);
+    harness.updateProfile.mockResolvedValueOnce(
+      response({ biography: 'Corrected text', contentVersion: 1 }),
+    );
+    setInput(view.container, 'Коротко о себе', 'Corrected text');
+    await act(async () => vi.advanceTimersByTimeAsync(1100));
+    expect(harness.updateProfile).toHaveBeenCalledTimes(2);
+    expect(harness.updateProfile).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        biography: 'Corrected text',
+        expectedVersion: 0,
+      }),
+    );
+    expect(harness.submitAuthorApplication).not.toHaveBeenCalled();
+    expect(inputValue(view.container, 'Коротко о себе')).toBe('Corrected text');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('does not advance an author CAS in the background while an uncertain avatar upload is awaiting retry', async () => {
+  harness.params = { step: 'photo' };
+  harness.getMyProfile.mockRejectedValue(
+    new ApiClientError('missing', { kind: 'not_found', status: 404 }),
+  );
+  harness.launchImageLibraryAsync.mockResolvedValue({
+    canceled: false,
+    assets: [
+      {
+        uri: 'blob:picker',
+        width: 100,
+        height: 100,
+        file: new File(['avatar'], 'avatar.png', { type: 'image/png' }),
+      },
+    ],
+  });
+  const view = mount();
+  await waitFor(() =>
+    expect(findButton(view.container, 'Загрузить фото')).toBeTruthy(),
+  );
+  click(view.container, 'Загрузить фото');
+  await waitFor(() =>
+    expect(findButton(view.container, 'Установить фото')).toBeTruthy(),
+  );
+  click(view.container, 'Установить фото');
+  await waitFor(() =>
+    expect(findButton(view.container, 'Продолжить')?.disabled).toBe(false),
+  );
+  click(view.container, 'Продолжить');
+  expect(harness.setParams).toHaveBeenLastCalledWith({ step: '1' });
+  harness.params = { step: '1' };
+  view.render();
+  setInput(view.container, 'Имя или название', 'My draft');
+  act(() =>
+    (
+      field(view.container, 'Страна') ??
+      (view.container.querySelector('[aria-label="Страна"]') as HTMLElement)
+    ).click(),
+  );
+  click(view.container, 'Беларусь');
+  harness.createProfile.mockResolvedValue(
+    response({
+      fullName: 'My draft',
+      country: 'BY',
+      city: null,
+      discipline: null,
+      biography: null,
+      avatar: null,
+      profilePhotoUrl: null,
+    }),
+  );
+  harness.uploadAvatar.mockRejectedValueOnce(new Error('unknown outcome'));
+  click(view.container, 'Продолжить');
+  await waitFor(() => expect(harness.uploadAvatar).toHaveBeenCalledTimes(1));
+  await waitFor(() =>
+    expect(findButton(view.container, 'Продолжить')?.disabled).toBe(false),
+  );
+  vi.useFakeTimers();
+  try {
+    setInput(view.container, 'Имя или название', 'Edited while pending');
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(harness.updateProfile).not.toHaveBeenCalled();
+    expect(harness.uploadAvatar).toHaveBeenCalledTimes(1);
+    expect(inputValue(view.container, 'Имя или название')).toBe(
+      'Edited while pending',
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+  const firstIntent = harness.uploadAvatar.mock.calls[0]?.[1];
+  const avatar = profile().avatar!;
+  const afterUpload = response({
+    fullName: 'My draft',
+    country: 'BY',
+    city: null,
+    discipline: null,
+    biography: null,
+    avatar,
+    contentVersion: 1,
+  });
+  harness.uploadAvatar.mockResolvedValueOnce({
+    asset: avatar,
+    contentVersion: 1,
+  });
+  harness.getMyProfile.mockResolvedValueOnce(afterUpload);
+  harness.updateProfile.mockResolvedValueOnce(
+    response({
+      ...afterUpload.sellerProfile,
+      fullName: 'Edited while pending',
+      contentVersion: 2,
+    }),
+  );
+  click(view.container, 'Продолжить');
+  await waitFor(() => expect(harness.updateProfile).toHaveBeenCalledTimes(1));
+  expect(harness.uploadAvatar).toHaveBeenCalledTimes(2);
+  expect(harness.uploadAvatar.mock.calls[1]?.[1]).toEqual(firstIntent);
+  expect(harness.uploadAvatar.mock.invocationCallOrder[1]).toBeLessThan(
+    harness.updateProfile.mock.invocationCallOrder[0]!,
+  );
+  expect(harness.updateProfile).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      fullName: 'Edited while pending',
+      expectedVersion: 1,
+    }),
+  );
+  expect(inputValue(view.container, 'Имя или название')).toBe(
+    'Edited while pending',
+  );
 });

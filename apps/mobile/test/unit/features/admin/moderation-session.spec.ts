@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
   lookup: vi.fn(),
   updateUser: vi.fn(),
   detail: vi.fn(),
+  history: vi.fn(),
   updateProduct: vi.fn(),
   buttons: new Map<string, () => void>(),
 }));
@@ -50,7 +51,24 @@ vi.mock('../../../../src/components/layout/use-dock-inset', () => ({
   useDockInset: () => ({ reserve: 0 }),
 }));
 vi.mock('../../../../src/components/figma/FigmaTabs', () => ({
-  FigmaTabs: () => null,
+  FigmaTabs: ({
+    tabs,
+    onChange,
+  }: {
+    tabs: { value: string; label: string }[];
+    onChange: (value: string) => void;
+  }) =>
+    createElement(
+      'div',
+      null,
+      tabs.map((tab) =>
+        createElement(
+          'button',
+          { key: tab.value, onClick: () => onChange(tab.value) },
+          tab.label,
+        ),
+      ),
+    ),
 }));
 vi.mock('../../../../src/components/figma/BackButton', () => ({
   BackButton: () => null,
@@ -147,6 +165,7 @@ vi.mock('../../../../src/providers/api-provider', () => ({
       lookupUsers: api.lookup,
       updateUserStatus: api.updateUser,
       getProductDetail: api.detail,
+      getProductHistory: api.history,
       updateProductStatus: api.updateProduct,
     },
   }),
@@ -191,6 +210,8 @@ const detail = (title: string, contentVersion: number) => ({
     updatedAt: '2026-01-01T00:00:00Z',
   },
   hasBlockingSale: false,
+  author: { id: 'author-id', fullName: 'Ada Glass', slug: 'ada-glass' },
+  category: { id: 'category-id', name: 'Керамика' },
 });
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -341,4 +362,50 @@ it('rechecks the captured session before a queued destructive request dispatches
   await flush();
   expect(api.updateProduct).not.toHaveBeenCalled();
   expect(dialog(view.container)).toBeNull();
+});
+
+it('shows the actual category, author and actor of a moderation decision on a work deep link', async () => {
+  api.detail.mockResolvedValue(detail('Candidate', 1));
+  api.history.mockResolvedValue({
+    events: [
+      {
+        id: 'event-one',
+        createdAt: '2026-01-01T00:00:00Z',
+        actorUserId: 'moderator-id',
+        actor: { slug: 'reviewer-one' },
+        oldStatus: 'DRAFT',
+        newStatus: 'PENDING_REVIEW',
+        reason: 'Ready',
+        action: 'submit',
+      },
+      {
+        id: 'event-two',
+        createdAt: '2026-01-02T00:00:00Z',
+        actorUserId: null,
+        actor: null,
+        oldStatus: 'PENDING_REVIEW',
+        newStatus: 'DRAFT',
+        reason: 'System event',
+        action: 'return',
+      },
+    ],
+    nextCursor: null,
+  });
+  const view = mount(
+    createElement(AdminModerationDetail, { id: 'work-1', kind: 'products' }),
+  );
+  await waitFor(() =>
+    expect(view.container.textContent).toContain('Candidate'),
+  );
+  expect(view.container.textContent).toContain('Керамика');
+  expect(view.container.textContent).toContain('Ada Glass');
+  expect(view.container.textContent).toContain('@ada-glass');
+  expect(view.container.textContent).not.toContain('category-id');
+  expect(view.container.textContent).not.toContain('author-id');
+  click(view.container, 'История');
+  await waitFor(() =>
+    expect(view.container.textContent).toContain('@reviewer-one'),
+  );
+  expect(view.container.textContent).toContain('Система');
+  expect(view.container.textContent).toContain('Ready');
 });

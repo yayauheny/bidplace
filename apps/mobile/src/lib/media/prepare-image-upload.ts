@@ -12,7 +12,7 @@ export type ImageUploadInput = {
   width?: number;
   height?: number;
   mimeType?: string | null;
-  file?: File;
+  file?: Blob;
   /** Size reported by the picker, used for early rejection before reading the file. */
   fileSize?: number;
 };
@@ -26,7 +26,7 @@ export type ImagePreparationOptions = {
   format?: 'jpeg' | 'png';
 };
 
-export const WORK_PHOTO_PREPARE = {
+const STORY_PHOTO_PREPARE = {
   maxDimension: 3840,
   maxBytes: STORY_LIMITS.maxFileBytes,
   maxSourceBytes: workImageMaxInputBytes,
@@ -36,6 +36,8 @@ export const WORK_PHOTO_PREPARE = {
 export type PreparedImage = {
   uri: string;
   blob: Blob;
+  width: number;
+  height: number;
 };
 
 export type ImagePreparationErrorCode =
@@ -86,7 +88,11 @@ export async function readImageUpload(
   if (source.size === 0) throw new ImagePreparationError('EMPTY_FILE');
   if (source.size > maxSourceBytes)
     throw new ImagePreparationError('SOURCE_TOO_LARGE');
-  return source;
+  // Native pickers can report MIME separately from the Blob. Preserve bytes,
+  // but make the validated-by-server multipart declaration explicit.
+  return !source.type && input.mimeType
+    ? new Blob([source], { type: input.mimeType })
+    : source;
 }
 
 /**
@@ -117,7 +123,7 @@ export async function prepareImageUpload(
   const source = await readImageUpload(input, options.maxSourceBytes);
 
   const type = (source.type || input.mimeType || '').toLowerCase();
-  const supported = ['image/jpeg', 'image/png', 'image/webp'].includes(type);
+  const supported = supportedImageType(type);
   const fitsDimensions = Math.max(width, height) <= options.maxDimension;
   const requestedMimeType = options.format ? `image/${options.format}` : null;
   const matchesFormat =
@@ -129,7 +135,7 @@ export async function prepareImageUpload(
     source.size <= options.maxBytes &&
     fitsDimensions
   ) {
-    return { uri: input.uri, blob: source };
+    return { uri: input.uri, blob: source, width, height };
   }
 
   const outputFormat =
@@ -178,15 +184,56 @@ export async function prepareImageUpload(
       throw error;
     }
     if (encoded.size <= options.maxBytes && encoded.size > 0) {
+      const mimeType = outputFormat === 'png' ? 'image/png' : 'image/jpeg';
       return {
         uri: resultUri,
-        blob: new Blob([encoded], {
-          type: outputFormat === 'png' ? 'image/png' : 'image/jpeg',
-        }),
+        blob:
+          encoded.type === mimeType
+            ? encoded
+            : new Blob([encoded], { type: mimeType }),
+        ...dimensions,
       };
     }
     await deleteGeneratedImage(resultUri);
   }
 
   throw new ImagePreparationError('OUTPUT_TOO_LARGE');
+}
+
+function supportedImageType(type: string) {
+  return ['image/jpeg', 'image/png', 'image/webp'].includes(type);
+}
+
+// Keep the artwork's accepted original bytes. Only unsupported formats or a
+// story image exceeding its actual HTTP cap require device-side normalization.
+export async function prepareWorkPhotoInput(
+  input: ImageUploadInput,
+  kind: 'WORK_PHOTO' | 'STORY_PHOTO',
+) {
+  const source = await readImageUpload(input, workImageMaxInputBytes);
+  const maxBytes =
+    kind === 'STORY_PHOTO' ? STORY_LIMITS.maxFileBytes : workImageMaxInputBytes;
+  const held = { ...input, file: source, fileSize: source.size };
+  if (
+    supportedImageType((source.type || input.mimeType || '').toLowerCase()) &&
+    source.size <= maxBytes
+  ) {
+    return { input: held, dispose: async () => undefined };
+  }
+  const prepared = await prepareImageUpload(held, {
+    ...STORY_PHOTO_PREPARE,
+    maxBytes,
+  });
+  return {
+    input: {
+      ...held,
+      uri: prepared.uri,
+      width: prepared.width,
+      height: prepared.height,
+      file: prepared.blob,
+      fileSize: prepared.blob.size,
+      mimeType: prepared.blob.type,
+    },
+    dispose: () => deleteGeneratedImage(prepared.uri),
+  };
 }

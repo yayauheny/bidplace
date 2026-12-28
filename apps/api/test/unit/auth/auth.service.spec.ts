@@ -33,7 +33,7 @@ function fixture(overrides: Record<string, unknown> = {}) {
     dummyHash: vi.fn(async () => 'dummy-hash'),
   };
   const abuse = {
-    assessLogin: vi.fn(async () => ({ outcome: 'accepted' })),
+    assessLogin: vi.fn(async (value: { passwordAccepted: () => Promise<boolean> }) => ({ outcome: await value.passwordAccepted() ? 'accepted' : 'invalid' })),
     revokeAccountChallenges: vi.fn(),
   };
   return {

@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import {
   useAnimatedScrollHandler,
@@ -7,7 +7,6 @@ import {
 } from 'react-native-reanimated';
 import { ScrollView, View } from 'react-native';
 
-import { ApiClientError } from '@bidplace/api-client';
 import { designTokens } from '@bidplace/design-tokens';
 
 import { useDesktopNavigation } from '../../components/layout/public-navigation';
@@ -19,14 +18,13 @@ import { infrastructurePageFetchStatus } from '../../components/shared/infrastru
 import { AppDialog } from '../../components/ui/AppDialog';
 import { AppText, PageState, PrimaryButton } from '../../components/ui';
 import { useSellerCapability } from '../../hooks/use-seller-capability';
-import { retryTransientPublicQuery } from '../../lib/query-retry';
 import {
-  categoryKeys,
-  invalidateWorkSurfaces,
-  currentAuthEpoch,
-  canWritePrivateCache,
-} from '../../lib/query-cache';
-import { usePrivateCacheEpoch } from '../../lib/use-private-cache-epoch';
+  retryTransientPublicQuery,
+  publicContentUnavailable,
+} from '../../lib/query-retry';
+import { categoryKeys } from '../../lib/query-cache';
+import { useAuthorCabinetVisibility } from '../account/use-author-cabinet';
+import { uniqueCatalogItems } from '../discovery/catalog-pagination';
 import { useApiClient } from '../../providers/api-provider';
 
 import { useAuthorWorks } from './use-author-works';
@@ -64,7 +62,6 @@ export function PublicSellerScreen({
   const desktop = useDesktopNavigation();
   const api = useApiClient();
   const router = useRouter();
-  const queryClient = useQueryClient();
   const capability = useSellerCapability();
   const panelId = useId();
   const scrollY = useSharedValue(0);
@@ -74,13 +71,7 @@ export function PublicSellerScreen({
   const [tab, setTab] = useState<AuthorPublicTab>('works');
   const [contentWidth, setContentWidth] = useState(0);
   const [unavailable, setUnavailable] = useState<string | null>(null);
-  const authEpoch = usePrivateCacheEpoch(queryClient);
-  const [hideSelection, setPendingHide] = useState<{
-    id: string;
-    expectedVersion: number;
-    epoch: number;
-  } | null>(null);
-  const pendingHide = hideSelection?.epoch === authEpoch ? hideSelection : null;
+  const visibility = useAuthorCabinetVisibility();
   const [filterOpen, setFilterOpen] = useState(false);
   const selectedCategories = categoryIds?.length
     ? categoryIds
@@ -96,7 +87,10 @@ export function PublicSellerScreen({
   });
   const query = useAuthorWorks(slug, sort, category, categoryIds);
   const firstPage = query.data?.pages[0];
-  const works = query.data?.pages.flatMap((page) => page.works) ?? [];
+  const works = uniqueCatalogItems(
+    query.data?.pages.flatMap((page) => page.works) ?? [],
+    (item) => item.work.id,
+  );
   const author = firstPage?.author;
   const worksPending = authorWorksArePending(query);
   const isOwner = Boolean(
@@ -104,46 +98,11 @@ export function PublicSellerScreen({
     capability.profile?.slug === author.slug &&
     capability.status === 'APPROVED',
   );
-  const hideWork = useMutation({
-    mutationFn: ({
-      id,
-      expectedVersion,
-      epoch,
-    }: {
-      id: string;
-      expectedVersion: number;
-      epoch: number;
-    }) => {
-      if (!canWritePrivateCache(queryClient, epoch))
-        throw new Error('Private cache is closed');
-      return api.portfolio.hideWork(id, expectedVersion);
-    },
-    onSuccess: (_result, vars) => {
-      if (!canWritePrivateCache(queryClient, vars.epoch)) return;
-      setPendingHide(null);
-      void invalidateWorkSurfaces(queryClient, { sellerSlug: slug });
-    },
-  });
-
-  const getHideIntent = useMutation({
-    mutationFn: async (id: string) => {
-      const epoch = currentAuthEpoch(queryClient);
-      const { product } = await api.sellers.getProduct(id);
-      if (!canWritePrivateCache(queryClient, epoch))
-        throw new Error('Private cache is closed');
-      return { id, expectedVersion: product.contentVersion, epoch };
-    },
-    onSuccess: (intent) => {
-      if (canWritePrivateCache(queryClient, intent.epoch))
-        setPendingHide(intent);
-    },
-  });
   const pageStatus = infrastructurePageFetchStatus(query);
   if (
     query.isError &&
     pageStatus !== 'loading' &&
-    query.error instanceof ApiClientError &&
-    query.error.kind === 'not_found'
+    publicContentUnavailable(query.error)
   ) {
     return (
       <AppShell contentLayout="bleed">
@@ -303,7 +262,7 @@ export function PublicSellerScreen({
               <AuthorAbout author={author} />
             ) : worksPending ? (
               <PageState title="Загружаем работы…" loading />
-            ) : query.isError ? (
+            ) : query.isError && works.length === 0 ? (
               <InfrastructureErrorState
                 presentation="inline"
                 onRetry={() => void query.refetch()}
@@ -337,15 +296,29 @@ export function PublicSellerScreen({
                       <CreatorWorkCard
                         item={item}
                         isOwner={isOwner}
+                        hideDisabled={
+                          visibility.isPreparing ||
+                          visibility.mutation.isPending ||
+                          Boolean(visibility.intent)
+                        }
                         onHide={(id) => {
-                          if (!getHideIntent.isPending)
-                            getHideIntent.mutate(id);
+                          if (isOwner) void visibility.prepareHide(id);
                         }}
                       />
                     )}
                   />
                 </View>
-                {query.hasNextPage ? (
+                {query.isError ? (
+                  <InfrastructureErrorState
+                    presentation="inline"
+                    onRetry={() =>
+                      void (query.isFetchNextPageError
+                        ? query.fetchNextPage()
+                        : query.refetch())
+                    }
+                  />
+                ) : null}
+                {query.hasNextPage && !query.isFetchNextPageError ? (
                   <PrimaryButton
                     label="Смотреть все"
                     width="full"
@@ -411,29 +384,32 @@ export function PublicSellerScreen({
             {unavailable} пока недоступны. Мы добавим эту возможность позже.
           </AppText>
         </FilterSheet>
-        {getHideIntent.isError ? (
+        {visibility.prepareError ? (
           <AppText tone="danger" role="bodySmall">
             Не удалось получить актуальные данные работы.
           </AppText>
         ) : null}
         <AppDialog
-          open={Boolean(pendingHide) && isOwner}
-          title="Скрыть работу?"
+          open={Boolean(visibility.intent) && isOwner}
+          title={
+            visibility.intent?.title
+              ? `Скрыть «${visibility.intent.title}»?`
+              : 'Скрыть работу?'
+          }
           description="Работа исчезнет из публичного профиля и останется доступна в кабинете."
-          onClose={() => setPendingHide(null)}
+          onClose={visibility.cancel}
         >
-          {hideWork.isError ? (
+          {visibility.mutation.isError ? (
             <AppText role="bodySmall" tone="danger">
               Не удалось скрыть работу. Повторите попытку.
             </AppText>
           ) : null}
           <PrimaryButton
             label="Скрыть"
-            loading={hideWork.isPending}
-            disabled={!pendingHide || hideWork.isPending}
+            loading={visibility.mutation.isPending}
+            disabled={!visibility.intent || visibility.mutation.isPending}
             onPress={() => {
-              if (pendingHide && isOwner && !hideWork.isPending)
-                hideWork.mutate(pendingHide);
+              if (isOwner) visibility.confirm();
             }}
           />
         </AppDialog>

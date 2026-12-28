@@ -44,6 +44,7 @@ function diagnosticMessage(
 
 export async function throwApiClientResponseError(
   response: Response,
+  requestSessionBinding?: string | null,
 ): Promise<never> {
   const payload = await readErrorPayload(response);
   const kind = classifyApiError(response.status, payload);
@@ -56,6 +57,7 @@ export async function throwApiClientResponseError(
     code: payload?.code ?? null,
     details: payload?.details ?? null,
     requestId,
+    ...(requestSessionBinding !== undefined ? { requestSessionBinding } : {}),
   });
 }
 

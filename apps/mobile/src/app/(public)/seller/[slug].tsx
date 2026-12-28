@@ -13,6 +13,7 @@ export default function PublicSellerRoute() {
   const state = toPublicAuthorRouteState({ sort, category, categories });
   return (
     <PublicSellerScreen
+      key={slug}
       slug={slug}
       sort={state.sort}
       category={state.category}

@@ -223,24 +223,17 @@ export class AuthService {
       select: authCredentialsSelect,
     });
     let passwordAccepted = false;
-    if (
-      user?.passwordHash &&
-      parseUserStatus(user.status, user.id) === 'active'
-    ) {
-      passwordAccepted = await this.passwordHasher.verify(
-        user.passwordHash,
-        input.password,
-      );
-    } else {
-      await this.passwordHasher.verify(
-        await this.passwordHasher.dummyHash(),
-        input.password,
-      );
-    }
     const decision = await this.abuse.assessLogin({
       email,
       ip: input.ip ?? 'unknown',
-      passwordAccepted,
+      passwordAccepted: async () => {
+        if (user?.passwordHash && parseUserStatus(user.status, user.id) === 'active') {
+          passwordAccepted = await this.passwordHasher.verify(user.passwordHash, input.password);
+        } else {
+          await this.passwordHasher.verify(await this.passwordHasher.dummyHash(), input.password);
+        }
+        return passwordAccepted;
+      },
       turnstileToken: input.turnstileToken,
     });
     if (decision.outcome === 'paused')

@@ -5,7 +5,7 @@ import {
   exploreParams,
   legacyExploreHref,
   parseExploreRoute,
-} from './explore-route';
+} from '../../../../src/features/explore/explore-route';
 const category = '11111111-1111-4111-8111-111111111111';
 describe('Explore route compatibility', () => {
   it.each([
@@ -31,11 +31,19 @@ describe('Explore route compatibility', () => {
       );
       expect(parsed.section).toBe(section);
       expect(parsed.searchOpen).toBe(path === 'search' || 'q' in params);
-      if ('q' in params) expect(parsed[section].q).toBe(params.q);
+      if ('q' in params) expect(parsed.q).toBe(params.q);
       if (section === 'works' && 'category' in params)
-        expect(parsed.works).toEqual(params);
+        expect(parsed.works).toEqual({
+          category: params.category,
+          material: params.material,
+          sort: params.sort,
+        });
       if (section === 'authors' && 'city' in params)
-        expect(parsed.authors).toEqual(params);
+        expect(parsed.authors).toEqual({
+          tag: params.tag,
+          city: params.city,
+          sort: params.sort,
+        });
     },
   );
   it('preserves legacy overlay params through the catalog alias without mixing its query', () => {
@@ -63,14 +71,15 @@ describe('Explore route compatibility', () => {
       token: 'unrelated',
     });
     expect(state.section).toBe('works');
-    expect(state.works).toEqual({ q: 'glass', sort: 'newest' });
+    expect(state.q).toBe('glass');
+    expect(state.works).toEqual({ sort: 'newest' });
     expect(state.authors).toEqual({ sort: 'added' });
     expect(exploreHref(state)).toBe(
       '/explore?section=works&q=glass&sort=newest',
     );
   });
   it.each(['works', 'authors', 'categories'] as const)(
-    'X clears only the %s query and closes search',
+    'X clears the common query from %s and preserves filters',
     (section) => {
       const state = {
         ...parseExploreRoute({
@@ -83,17 +92,16 @@ describe('Explore route compatibility', () => {
           tag: 'Art',
           sort: section === 'authors' ? 'name' : 'oldest',
         }),
-        authors: { q: 'maker', city: 'Minsk', sort: 'name' as const },
+        authors: { city: 'Minsk', sort: 'name' as const },
       };
       const closed = closeExploreSearch(state);
       expect(closed.section).toBe(section);
       expect(closed.searchOpen).toBe(false);
-      expect(closed[section]).toEqual({ ...state[section], q: undefined });
-      if (section !== 'authors') expect(closed.authors).toEqual(state.authors);
+      expect(closed.q).toBeUndefined();
+      expect(closed.works).toEqual(state.works);
+      expect(closed.authors).toEqual(state.authors);
       expect(exploreParams(closed).q).toBeUndefined();
-      expect(
-        parseExploreRoute(exploreParams(closed))[section].q,
-      ).toBeUndefined();
+      expect(parseExploreRoute(exploreParams(closed)).q).toBeUndefined();
     },
   );
 });

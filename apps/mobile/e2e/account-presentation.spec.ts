@@ -83,7 +83,7 @@ test('published identity and scroll remain usable with many works', async ({
   const caption = root.getByText('Илья Васильев', { exact: true }).nth(1);
   await expect(caption).toHaveCSS('letter-spacing', '-0.14px');
   const last = root
-    .getByRole('link', { name: 'Редактировать', exact: true })
+    .getByRole('link', { name: 'Открыть', exact: true })
     .last();
   await last.scrollIntoViewIfNeeded();
   const box = await last.boundingBox();

@@ -5,6 +5,7 @@ import type { User } from '@bidplace/contracts';
 import {
   authKeys,
   currentAuthEpoch,
+  installedSessionBinding,
   readAuthEpoch,
 } from '../../lib/query-cache';
 import { authRequestMessage, getUserFacingErrorMessage } from '../../errors';
@@ -71,6 +72,9 @@ export function useAuthFlowAction() {
           result &&
           typeof result === 'object' &&
           'user' in result &&
+          'sessionBinding' in result &&
+          typeof result.sessionBinding === 'string' &&
+          result.sessionBinding === installedSessionBinding(queryClient) &&
           (result.user as User | undefined)?.id === installed?.id;
         return now.id === epoch || Boolean(installedOwnLogin);
       };

@@ -209,15 +209,11 @@ export class AuthController {
     );
   }
 
-  @UseGuards(SessionAuthGuard)
   @Get('me')
-  async me(@CurrentUser() auth?: AuthPrincipal) {
-    if (!auth) {
-      throw new UnauthorizedException('Missing authenticated user');
-    }
-
+  async me(@Req() request: SessionRequest) {
+    await this.sessions.authenticate(request, 'discover');
     return meResponseSchema.parse({
-      user: await this.authService.me(auth.sub),
+      user: await this.authService.me(request.auth!.sub),
     });
   }
 
@@ -233,7 +229,9 @@ export class AuthController {
     }
 
     await this.sessions.destroy(request);
-    this.clearSessionCookie(response);
+    // The revoked SID cannot authenticate. A late authenticated logout must
+    // not clear a newer cookie installed in another browser tab.
+    if (!auth) this.clearSessionCookie(response);
 
     return { ok: true } as const;
   }

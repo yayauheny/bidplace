@@ -1,6 +1,8 @@
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { e2eEvidenceDir } from './support/evidence-dir';
+import { mockSessionHeaders } from './support/mock-session';
+import { e2eApiBaseURL } from './support/e2e-env';
 
 import { expect, test, type Page } from '@playwright/test';
 
@@ -52,7 +54,7 @@ async function mockApi(page: Page, failFirstCreate = false) {
   let createAttempts = 0;
   await page.route('**/*', async (route) => {
     const url = new URL(route.request().url());
-    if (url.port !== '3001') {
+    if (url.port !== new URL(e2eApiBaseURL).port) {
       await route.continue();
       return;
     }
@@ -60,6 +62,7 @@ async function mockApi(page: Page, failFirstCreate = false) {
     if (key === 'GET /api/auth/me') {
       await route.fulfill({
         status: 200,
+        headers: mockSessionHeaders,
         contentType: 'application/json',
         body: JSON.stringify({
           user: {

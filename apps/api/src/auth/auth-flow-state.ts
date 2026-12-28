@@ -28,7 +28,7 @@ export interface ProviderFlow extends FlowContext {
   challengeId: string;
   intent: 'login' | 'link';
   returnPath: string;
-  linkUser?: { userId: string; version: number };
+  linkUser?: { userId: string; version: number; binding: string };
 }
 export interface OnboardingFlow extends FlowContext {
   kind: 'onboarding';

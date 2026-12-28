@@ -59,8 +59,13 @@ export async function runScheduledTick(env: RouterBindings): Promise<Response> {
     if (!response.ok) throw new Error('Scheduled tick failed');
     const result: unknown = await response.clone().json();
     if (!result || typeof result !== 'object' || !('jobs' in result) ||
-        !Array.isArray(result.jobs) || result.jobs.some((job: unknown) =>
-          !job || typeof job !== 'object' || !('failed' in job) || job.failed !== false))
+        !Array.isArray(result.jobs) || !('skipped' in result) || !('completed' in result))
+      throw new Error('Scheduled tick failed');
+    // Another tick may already hold the process-local runner. This is not a completed heartbeat.
+    if (result.skipped === true && result.completed === false && result.jobs.length === 0) return response;
+    if (result.skipped !== false || result.completed !== true || result.jobs.length === 0 ||
+        result.jobs.some((job: unknown) => !job || typeof job !== 'object' ||
+          !('failed' in job) || job.failed !== false))
       throw new Error('Scheduled tick failed');
     return response;
   } catch {

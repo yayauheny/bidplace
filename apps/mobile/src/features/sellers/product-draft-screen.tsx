@@ -34,6 +34,7 @@ import { useProductDraftEditor } from './use-product-draft-editor';
 
 export function ProductDraftScreen(props: {
   productId?: string;
+  draftId?: string;
   flow?: string;
   stepParam?: ProductWizardStepParam;
 }) {
@@ -53,10 +54,12 @@ export function ProductDraftScreen(props: {
   );
 }
 function ProductDraftEditor({
-  productId,
+  productId: routeProductId,
+  draftId,
   stepParam,
 }: {
   productId?: string;
+  draftId?: string;
   flow?: string;
   stepParam?: ProductWizardStepParam;
 }) {
@@ -77,6 +80,7 @@ function ProductDraftEditor({
     draft,
     step,
     dirty,
+    autosaveMessage,
     attempted,
     error,
     restore,
@@ -111,7 +115,8 @@ function ProductDraftEditor({
     confirmEditor,
     retryUpload,
     changeImage,
-  } = useProductDraftEditor({ productId, stepParam });
+  } = useProductDraftEditor({ productId: routeProductId, draftId, stepParam });
+  const productId = routeProductId ?? draftId;
   if (
     capability.isLoading ||
     categories.isLoading ||
@@ -128,6 +133,7 @@ function ProductDraftEditor({
       return (
         <FormPageShell hideDock>
           <PageState title="Предмет не найден" />
+          <PrimaryButton label="Открыть кабинет" href="/cabinet" />
         </FormPageShell>
       );
     return (
@@ -227,6 +233,15 @@ function ProductDraftEditor({
             submitErrorVisible={false}
             lockedVisible={Boolean(content) && !editable}
           />
+          {autosaveMessage ? (
+            <AppText
+              role="caption"
+              tone="secondary"
+              accessibilityLiveRegion="polite"
+            >
+              {autosaveMessage}
+            </AppText>
+          ) : null}
           {[restore, storyRestore].map((draft, index) =>
             draft.recoveryText ? (
               <View key={index} style={{ gap: designTokens.space.x2 }}>

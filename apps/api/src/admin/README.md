@@ -12,7 +12,10 @@ trade/publication transaction gate. No admin response is shared-cacheable.
 queue. Rows represent the current Author or Work, sorted by `(updatedAt,id)`;
 filters are actual domain states, literal text search is bounded. The detail
 and history routes return the canonical owner projection and limited audit
-history. Private thumbnails are asset references, not object keys: the media
+history. Work detail includes the same compact author summary as the queue and
+the saved category ID/name (null for a partial draft); history adds the current
+actor nickname or null for a system event, not account email or historical role.
+Private thumbnails are asset references, not object keys: the media
 owner authorizes `/api/images/:assetId` for a current admin. No revision
 comparison, approval of terms/categories, achievements, curator or analytics.
 

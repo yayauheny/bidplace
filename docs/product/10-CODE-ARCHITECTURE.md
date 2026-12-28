@@ -68,6 +68,33 @@ implementation.
   enabled by the new schema. Public dynamic catalog JSON is not shared-cached;
   only static categories use the Worker cache.
 
+## Corrective pass: session, draft and media boundaries (2026-12-28)
+
+- Cookie authentication still owns actual identity and permissions. A separate
+  non-credential session-instance marker binds private client calls to the
+  intended installed session. A stale tab cannot use a different account's
+  cookie to act as that account. The client retires private cache and local
+  draft write leases on session changes; a new authoritative session opens its
+  own lease. Unbound optional reads are public-only; explicit session discovery
+  is separate. Neither the marker nor client cache is an authorization grant.
+  The existing auth and API-client owners implement this boundary; future
+  commerce clients (including retained receipt image reads) must use it.
+- Draft autosave reuses the same server content version and existing owner
+  write guard as explicit save. The client keeps unsaved local edits, does not
+  retry a conflict blindly, and waits for an unresolved upload intent before
+  changing its version. The first server draft has a stable recoverable ID;
+  approval validates actual ready media and retires abandoned staging in the
+  same transaction. No new draft/revision tables or background writer service.
+- Author-wide generation invalidation and media-job reservation are set-based
+  in the same short mutation gate; physical I/O is outside it. The existing
+  tick drains bounded batches and reports overdue revocation separately from
+  expected preparation retries. A successful heartbeat is not evidence that
+  real CDN/cache revocation met the SLA. Keep the public-media wake/cost and
+  live-provider checks in the existing release gate; no new queue or scheduler.
+- Shared public catalog search uses common text with independent section
+  filters/sort. Reuse the cabinet visibility intent for owner hide; retain data
+  on transient pagination errors but remove stale data on denied public access.
+
 ## История технической реализации до DB-first
 
 Срез: 2026-10-31 и последующие записи до новой модели. Описания ниже сохраняют

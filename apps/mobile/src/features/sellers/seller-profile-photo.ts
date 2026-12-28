@@ -169,7 +169,11 @@ export function useProfilePhoto({
       const transformed = await preparePhotoEdit(opened.input, edit);
       try {
         const prepared = await prepareImageUpload(
-          transformed.input,
+          {
+            ...transformed.input,
+            file: transformed.blob,
+            fileSize: transformed.blob.size,
+          },
           profilePhotoOptions,
         );
         const local = await localPhotoBlob(prepared.blob);
@@ -219,6 +223,7 @@ export function useProfilePhoto({
     photoBlob,
     preparing,
     photoBlobRef,
+    hasUploadIntent: uploadKey.current !== null,
     photoFailed: photoFailed || (!photoBlob && remotePhoto.failed),
     setPhotoFailed,
     choosePhoto,

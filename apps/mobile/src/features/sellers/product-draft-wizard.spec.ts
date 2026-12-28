@@ -4,7 +4,7 @@ import {
   canOpenProductWizardStep,
   clampProductWizardStep,
   createProductWizardDraft,
-  createProductWizardHref,
+  createProductWizardParams,
   highestOpenableProductWizardStep,
   parseProductWizardStepParam,
   productWizardStep,
@@ -120,16 +120,13 @@ describe('product draft wizard accessibility', () => {
     );
   });
 
-  it('builds the creation-flow product href without inventing extra params', () => {
+  it('builds the creation-flow route params without inventing extra fields', () => {
     expect(
-      createProductWizardHref('abc123xyz', productWizardStep.review),
+      createProductWizardParams('abc123xyz', productWizardStep.review),
     ).toEqual({
-      pathname: '/(seller)/products/[id]',
-      params: {
-        id: 'abc123xyz',
-        flow: 'creation',
-        step: '4',
-      },
+      id: 'abc123xyz',
+      flow: 'creation',
+      step: '4',
     });
   });
 

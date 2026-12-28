@@ -7,8 +7,8 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import type { Product, SellerProfile } from '@bidplace/contracts';
-import { ApiClientError } from '@bidplace/api-client';
+import type { SellerProfile } from '@bidplace/contracts';
+import { ApiClientError, type ApiClient } from '@bidplace/api-client';
 import { designTokens } from '@bidplace/design-tokens';
 import { FormPageShell, FormPageColumns } from '../../components/layout';
 import { BackButton } from '../../components/figma/BackButton';
@@ -268,7 +268,7 @@ function AdminModerationRecord({
           {data.kind === 'authors' ? (
             <AuthorPreview author={data.data.entity} epoch={epoch} />
           ) : (
-            <WorkPreview product={data.data.entity} epoch={epoch} />
+            <WorkPreview detail={data.data} epoch={epoch} />
           )}
           {actions.map((action) => (
             <PrimaryButton
@@ -303,6 +303,11 @@ function AdminModerationRecord({
                 </AppText>
                 <AppText role="caption">
                   {new Date(item.createdAt).toLocaleString('ru-RU')}
+                </AppText>
+                <AppText role="bodySmall" tone="secondary">
+                  {item.actor?.slug
+                    ? `@${item.actor.slug}`
+                    : (item.actorUserId ?? 'Система')}
                 </AppText>
                 {item.reason ? (
                   <AppText role="bodySmall">{item.reason}</AppText>
@@ -433,7 +438,13 @@ function AuthorPreview({
     </FormPageColumns>
   );
 }
-function WorkPreview({ product, epoch }: { product: Product; epoch: number }) {
+type WorkDetail = Awaited<ReturnType<ApiClient['admin']['getProductDetail']>>;
+function WorkPreview({ detail, epoch }: { detail: WorkDetail; epoch: number }) {
+  const { entity: product, author, category } = detail;
+  const authorLabel =
+    [author.fullName, author.slug ? `@${author.slug}` : null]
+      .filter(Boolean)
+      .join(' · ') || author.id;
   return (
     <>
       <FormSection title="Изображения">
@@ -455,7 +466,8 @@ function WorkPreview({ product, epoch }: { product: Product; epoch: number }) {
         <Facts
           values={[
             ['Название', product.title],
-            ['Категория', product.categoryId],
+            ['Автор', authorLabel],
+            ['Категория', category?.name],
             ['Описание', product.story],
             ['Техника', product.technique],
             ['Материалы', product.materials],
@@ -466,6 +478,10 @@ function WorkPreview({ product, epoch }: { product: Product; epoch: number }) {
             ['Происхождение', product.provenance],
             ['Передача', product.deliveryInfo],
           ]}
+        />
+        <SecondaryButton
+          label="Профиль автора"
+          href={`/admin/authors/${author.id}`}
         />
       </FormSection>
       {product.storyBlocks.length ? (

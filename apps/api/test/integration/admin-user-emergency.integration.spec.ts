@@ -5,7 +5,9 @@ import {
   adminUserStatusResponseSchema,
   adminUsersLookupResponseSchema,
 } from '@bidplace/contracts';
-import { lockTradeMutationGate } from '../../src/core/database';
+import type { Prisma } from '@bidplace/database';
+import { lockTradeMutationGate, PrismaService } from '../../src/core/database';
+import { TickService } from '../../src/core/tick/tick.service';
 import {
   createIntegrationDatabaseContext,
   type IntegrationDatabaseContext,
@@ -67,7 +69,16 @@ async function challenge(user: { id: string; email: string }) {
 beforeAll(async () => {
   database = await createIntegrationDatabaseContext();
   passwordHash = await hash(password);
-  http = await createHttpTestApp(database.databaseUrl);
+  const previous = process.env.BIDPLACE_QUERY_COUNT;
+  process.env.BIDPLACE_QUERY_COUNT = '1';
+  try {
+    http = await createHttpTestApp(database.databaseUrl);
+  } finally {
+    if (previous === undefined) delete process.env.BIDPLACE_QUERY_COUNT;
+    else process.env.BIDPLACE_QUERY_COUNT = previous;
+  }
+  // Inspect committed job metadata; actual worker execution has its own integration suite.
+  http.app.get(TickService).onModuleDestroy();
   const admin = await createUser('ADMIN');
   adminId = admin.id;
   adminClient = await login(admin);
@@ -362,6 +373,65 @@ describe('real admin account controls', () => {
           sha256: checksum,
         },
       });
+    // Representative author portfolio: twenty additional approved works with ten gallery photos each.
+    // Synthetic object metadata only, since this test proves the atomic real HTTP moderation path.
+    const bulkWorks: Prisma.WorkCreateManyInput[] = Array.from(
+      { length: 20 },
+      (_, i) => ({
+        id: randomUUID(),
+        authorId: author.id,
+        categoryId: category.id,
+        publicId: randomUUID().replaceAll('-', '').slice(0, 11),
+        title: `Portfolio work ${i}`,
+        status: 'APPROVED',
+        publishedAt: new Date(),
+      }),
+    );
+    await database.prisma.work.createMany({ data: bulkWorks });
+    const bulkAssets: Prisma.MediaAssetCreateManyInput[] = bulkWorks.flatMap(
+      (w) =>
+        Array.from({ length: 10 }, (_, position) => ({
+          id: randomUUID(),
+          authorId: author.id,
+          workId: w.id!,
+          kind: 'WORK_PHOTO',
+          state: 'READY',
+          position,
+          generation: 1,
+        })),
+    );
+    await database.prisma.mediaAsset.createMany({ data: bulkAssets });
+    const bulkObjects: Prisma.MediaObjectCreateManyInput[] = bulkAssets.flatMap(
+      (a) => {
+        const metadata = {
+          assetId: a.id!,
+          pipelineVersion: 'p2',
+          state: 'READY' as const,
+          mimeType: 'image/webp',
+          byteLength: 100,
+          width: 10,
+          height: 10,
+          sha256: checksum,
+        };
+        return [
+          ...(['PREVIEW', 'FULL'] as const).map((variant) => ({
+            ...metadata,
+            variant,
+            tier: 'PUBLIC' as const,
+            publicationGeneration: 1,
+            objectKey: `assets/${a.id}/g1/p2/${variant.toLowerCase()}.webp`,
+            publicUrl: `https://media.example.test/assets/${a.id}/g1/p2/${variant.toLowerCase()}.webp`,
+          })),
+          ...(['SOURCE', 'PREVIEW'] as const).map((variant) => ({
+            ...metadata,
+            variant,
+            tier: 'PRIVATE' as const,
+            objectKey: `private/${a.id}/${variant.toLowerCase()}.webp`,
+          })),
+        ];
+      },
+    );
+    await database.prisma.mediaObject.createMany({ data: bulkObjects });
     const guest = client();
     expect((await guest.get(`/authors/${user.slug}`)).status).toBe(200);
     expect((await guest.get(`/works/${work.publicId}`)).status).toBe(200);
@@ -380,10 +450,20 @@ describe('real admin account controls', () => {
       reason: 'Review',
     });
     const path = `/admin/users/${user.id}/status`;
-    expect(
-      (await adminClient.patch(path, { status: 'banned', reason: 'Abuse' }))
-        .status,
-    ).toBe(200);
+    const initialQueries = PrismaService.queryCount;
+    const begin = performance.now();
+    const banned = await adminClient.patch(path, {
+      status: 'banned',
+      reason: 'Abuse',
+    });
+    const statements = PrismaService.queryCount - initialQueries;
+    console.info(
+      `Ban 202 assets / 403 public objects: ${statements} SQL statements, ${(performance.now() - begin).toFixed(1)} ms`,
+    );
+    expect(banned.status).toBe(200);
+    expect(statements).toBeGreaterThan(0);
+    // A bulk state transition must not round trip once per asset/variant.
+    expect(statements).toBeLessThan(100);
     expect(
       (await adminClient.patch(path, { status: 'banned', reason: 'Abuse' }))
         .status,
@@ -426,6 +506,37 @@ describe('real admin account controls', () => {
         where: { objectId: publicObject.id, action: 'REVOKE' },
       }),
     ).toBe(1);
+    expect(
+      await database.prisma.mediaAsset.count({
+        where: { authorId: author.id, generation: 2 },
+      }),
+    ).toBe(202);
+    expect(
+      await database.prisma.mediaObject.count({
+        where: {
+          asset: { authorId: author.id },
+          tier: 'PUBLIC',
+          state: 'DELETE_PENDING',
+        },
+      }),
+    ).toBe(403);
+    expect(
+      await database.prisma.mediaJob.count({
+        where: {
+          object: { asset: { authorId: author.id }, tier: 'PUBLIC' },
+          action: 'REVOKE',
+        },
+      }),
+    ).toBe(403);
+    expect(
+      await database.prisma.mediaObject.count({
+        where: {
+          asset: { authorId: author.id },
+          tier: 'PRIVATE',
+          state: 'READY',
+        },
+      }),
+    ).toBe(401);
     expect(
       (
         await database.prisma.listing.findUniqueOrThrow({

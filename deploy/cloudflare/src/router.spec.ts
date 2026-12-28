@@ -71,7 +71,7 @@ describe('Cloudflare application boundary', () => {
   );
 
   it('sends one authenticated tick through the private container binding', async () => {
-    const h = harness(() => Response.json({ skipped: false, jobs: [{ name: 'media', processed: 1, failed: false }] }));
+    const h = harness(() => Response.json({ skipped: false, completed: true, jobs: [{ name: 'media', processed: 1, failed: false }] }));
     const response = await runScheduledTick(h.env);
     expect(response.status).toBe(200);
     expect(h.getByName).toHaveBeenCalledExactlyOnceWith('portfolio-api');
@@ -84,11 +84,21 @@ describe('Cloudflare application boundary', () => {
 
   it.each([
     () => new Response('sensitive upstream body', { status: 500 }),
-    () => Response.json({ jobs: [{ name: 'sensitive job name', failed: true }] }),
+    () => Response.json({ skipped: false, completed: false, jobs: [{ name: 'sensitive job name', failed: true }] }),
+    () => Response.json({ skipped: false, completed: false, jobs: [{ name: 'media', failed: false }] }),
+    () => Response.json({ skipped: false, jobs: [{ name: 'media', failed: false }] }),
+    () => Response.json({ skipped: false, completed: true, jobs: [] }),
+    () => Response.json({ skipped: true, completed: true, jobs: [] }),
+    () => Response.json({ skipped: true, completed: false, jobs: [{ name: 'media', failed: false }] }),
     () => new Response('invalid tick body'),
   ])('rejects failed scheduled ticks without exposing their response body', async (response) => {
     const h = harness(response);
     await expect(runScheduledTick(h.env)).rejects.toThrow(/^Scheduled tick failed$/);
+  });
+
+  it('accepts an explicit concurrent no-op without calling it a completed tick', async () => {
+    const h = harness(() => Response.json({ skipped: true, completed: false, jobs: [] }));
+    expect(await (await runScheduledTick(h.env)).json()).toEqual({ skipped: true, completed: false, jobs: [] });
   });
 
   it('sanitizes scheduled transport rejection', async () => {

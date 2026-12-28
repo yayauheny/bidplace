@@ -1,3 +1,4 @@
+import { SESSION_BINDING_HEADER } from '@bidplace/contracts';
 import type { INestApplication } from '@nestjs/common';
 import { SessionService } from './auth/session.service';
 import { CsrfMiddleware } from './auth/csrf.middleware';
@@ -22,7 +23,7 @@ export function configureHttpApp(
     app.enableCors({
       origin: runtimeEnv.CORS_ORIGIN,
       credentials: true,
-      exposedHeaders: ['X-Request-Id'],
+      exposedHeaders: ['X-Request-Id', SESSION_BINDING_HEADER],
     });
   }
 }

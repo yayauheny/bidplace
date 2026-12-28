@@ -1,15 +1,8 @@
-import { ApiClientError } from '@bidplace/api-client';
+import { publicContentUnavailable } from '../../lib/query-retry';
 
 import { infrastructurePageFetchStatus } from '../../components/shared/infrastructure-page-status';
 
 export type PublicWorkPageState = 'loading' | 'not_found' | 'error' | 'ready';
-
-export function isPublicWorkMissing(error: unknown): boolean {
-  return (
-    error instanceof ApiClientError &&
-    (error.kind === 'not_found' || error.status === 404)
-  );
-}
 
 export function resolvePublicWorkPageState(query: {
   isPending: boolean;
@@ -23,7 +16,7 @@ export function resolvePublicWorkPageState(query: {
     return 'loading';
   }
 
-  if (query.isError && isPublicWorkMissing(query.error)) {
+  if (query.isError && publicContentUnavailable(query.error)) {
     return 'not_found';
   }
 

@@ -7,7 +7,7 @@ Operational runbook for the pilot single-replica stack. Product contracts remain
 ## Pilot constraints
 
 - One API replica and one PostgreSQL instance.
-- Auction lifecycle cron and in-process rate limits assume a single scheduler.
+- One scheduler/container for the pilot; auth/rate limits use durable PostgreSQL counters and sessions, and jobs use database-backed leases. Do not assume multi-replica production readiness without its own verification.
 - Product image metadata, checksums and object keys live in PostgreSQL; production
   image bytes live in S3-compatible object storage. A database dump alone does
   not restore media bytes.
@@ -145,6 +145,27 @@ cleanup objects) and object requests before adjusting these limits.
 Live R2/SMTP/CDN evidence remains a release prerequisite. Current verification
 and open choices: launch audit.
 
+**Before opening even a portfolio-only public pilot**, verify durable media work
+through a cold start/restart, including a failed deletion/purge and recovery.
+Known public URLs must stop serving within the agreed 5-minute bound (check the
+origin/CDN and query variants), not merely disappear from catalog JSON. The
+private guarded tick reports `completed`, and the media job's aggregate
+`revocationHealth` (`pending`, `overdue`, `oldestAgeMs`). Overdue REVOKE work
+prevents a successful heartbeat and emits a safe aggregate warning. Other
+expected preparation retries are not themselves a failed heartbeat. Inspect the
+trusted container logs and persistent heartbeat; public `/api/health/ready`
+proves only API/DB readiness, and `/api/internal/tick` remains blocked at the edge.
+
+`TICK_CRON` is still empty by default; a sleeping/evicted container cannot
+process a pending revoke until awakened. Choose and measure the wake cadence in
+staging before making it public; a 5-minute interval alone leaves no allowance
+for cold start, retries or CDN propagation. Frequent Cron (shorter than the
+10-minute container idle timeout) can keep the API and database awake and raise
+the operating cost. Preserve scale-to-zero while access is held or there is no
+public media; obtain the founder's cadence/cost decision and a successful
+measured revoke/recovery proof before opening. Do not silently enable Cron or
+claim this SLA from local harness tests.
+
 ## Backup
 
 Script: [`scripts/ops/backup-db.sh`](../../scripts/ops/backup-db.sh)
@@ -193,7 +214,10 @@ SOURCE_DATABASE_URL='postgresql://auction:auction@127.0.0.1:5432/bidplace?schema
 TARGET_DATABASE_URL='postgresql://auction:auction@127.0.0.1:5432/bidplace_restore?schema=public' \
   pnpm ops:restore backups/bidplace-<timestamp>.dump
 
-# 3. Integrity checks (database counts + metadata checksums)
+# 3. Integrity checks (database counts + READY object bytes and SHA-256)
+# Explicitly configure S3_ENDPOINT, S3_REGION, restored private S3_BUCKET,
+# restored public S3_PUBLIC_BUCKET and their synthetic/restore-only read credentials.
+# Do not point this restore drill at the live buckets.
 pnpm --filter @bidplace/database build
 TARGET_DATABASE_URL='postgresql://auction:auction@127.0.0.1:5432/bidplace_restore?schema=public' \
   pnpm ops:verify-restore
@@ -203,7 +227,7 @@ Evidence checklist:
 
 - [ ] `pnpm ops:backup` exits 0 and writes a dated dump under `backups/`
 - [ ] `pnpm ops:restore` creates `bidplace_restore` and completes without error
-- [ ] `pnpm ops:verify-restore` prints table counts and verifies sample `ProductImage.checksum` values
+- [ ] `pnpm ops:verify-restore` prints table counts and verifies actual bytes, size and SHA-256 of sampled READY `media_objects` from both distinct restored tiers; empty samples do not prove an object-store restore
 - [ ] `curl -sf localhost:3001/api/health/ready` succeeds against the primary database after deploy smoke
 - [ ] `MEDIA_PREFLIGHT_PREFIX='ops/preflight/restore-drill' pnpm ops:media-preflight`
       succeeds against the intended bucket and leaves no test object behind

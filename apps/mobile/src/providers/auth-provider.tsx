@@ -8,8 +8,9 @@ import {
   type ReactNode,
 } from 'react';
 
+import { ApiClientError, type AuthSessionResponse } from '@bidplace/api-client';
+import { ApiErrorCode } from '@bidplace/contracts';
 import type {
-  AuthResponse,
   EmailOtpVerifyRequest,
   LoginRequest,
   RegisterRequest,
@@ -23,11 +24,15 @@ import {
 
 import { shouldClearSessionForError } from '../errors';
 import { useApiClient } from './api-provider';
+import { SessionBindingContext } from './session-binding-context';
+import { announceSessionChange, observeSessionChanges } from '../lib/auth-session-sync';
 import {
   advanceAuthEpoch,
   authKeys,
   clearAuthenticatedSession,
   currentAuthEpoch,
+  installedSessionBinding,
+  type SessionUser,
   readAuthEpoch,
   replaceAuthenticatedSession,
   retireDraftWriteLease,
@@ -35,7 +40,7 @@ import {
 } from '../lib/query-cache';
 
 type AuthCallOptions = { signal?: AbortSignal };
-type RefreshSessionOptions = AuthCallOptions & { expectedEmail?: string };
+type RefreshSessionOptions = AuthCallOptions & { expectedEmail?: string; expectedBinding?: string; announce?: boolean };
 
 type AuthStatus = 'anonymous' | 'authenticated' | 'error';
 
@@ -50,15 +55,15 @@ type AuthContextValue = {
   readonly login: (
     input: LoginRequest,
     options?: AuthCallOptions,
-  ) => Promise<AuthResponse>;
+  ) => Promise<AuthSessionResponse>;
   readonly verifyLoginCode: (
     input: EmailOtpVerifyRequest,
     options?: AuthCallOptions,
-  ) => Promise<AuthResponse>;
+  ) => Promise<AuthSessionResponse>;
   readonly register: (
     input: RegisterRequest,
     options?: AuthCallOptions,
-  ) => Promise<AuthResponse>;
+  ) => Promise<AuthSessionResponse>;
   readonly logout: () => Promise<void>;
   readonly refreshSession: (options?: RefreshSessionOptions) => Promise<User | null>;
   readonly clearSession: () => void;
@@ -202,12 +207,21 @@ function assertAuthWriteCurrent(
   if (!authWriteIsCurrent(owner, flight, queryClient)) throw abortError();
 }
 
+function sessionUser(response: AuthSessionResponse): SessionUser {
+  return { ...response.user, sessionBinding: response.sessionBinding };
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const api = useApiClient();
   const queryClient = useQueryClient();
   const sessionQuery = useQuery({
     queryKey: authKeys.session,
-    queryFn: async () => (await api.auth.me()).user,
+    queryFn: async ({ signal }) => {
+      const epoch = currentAuthEpoch(queryClient);
+      const response = await api.auth.me({ signal });
+      if (signal.aborted || currentAuthEpoch(queryClient) !== epoch) throw abortError();
+      return sessionUser(response);
+    },
     retry: false,
     staleTime: Infinity,
   });
@@ -219,6 +233,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       : 'anonymous';
   const ready = sessionQuery.isSuccess || sessionQuery.isError;
   const authWrite = useRef<AuthWrite | null>(null);
+  const suppressFocus = useRef(false);
 
   useEffect(() => {
     return subscribeAuthEpoch(queryClient, () => {
@@ -255,17 +270,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [queryClient]);
 
   const setAuthenticatedSession = useCallback(
-    async (nextUser: User) => {
-      await replaceAuthenticatedSession(queryClient, nextUser);
+    async (response: AuthSessionResponse) => {
+      await replaceAuthenticatedSession(queryClient, sessionUser(response));
     },
     [queryClient],
   );
 
   const installLogin = useCallback(
     async (
-      send: (options: AuthCallOptions) => Promise<AuthResponse>,
+      send: (options: AuthCallOptions) => Promise<AuthSessionResponse>,
       options?: AuthCallOptions,
-    ): Promise<AuthResponse> => {
+    ): Promise<AuthSessionResponse> => {
       const flight = beginAuthWrite(authWrite, queryClient, options?.signal);
       try {
         if (flight.waits) {
@@ -278,16 +293,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         });
         assertAuthWriteCurrent(authWrite, flight, queryClient);
         await trackInstall(flight, () =>
-          setAuthenticatedSession(response.user),
+          setAuthenticatedSession(response),
         );
         const installed =
           queryClient.getQueryData<User | null>(authKeys.session) ?? null;
         if (
           !ownEpochSettled(authWrite, flight, queryClient) ||
-          installed?.id !== response.user.id
+          installed?.id !== response.user.id ||
+          installedSessionBinding(queryClient) !== (response.sessionBinding ?? null)
         ) {
           throw abortError();
         }
+        suppressFocus.current = false;
+        announceSessionChange();
         return response;
       } finally {
         releaseAuthWrite(authWrite, flight);
@@ -295,6 +313,76 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
     [queryClient, setAuthenticatedSession],
   );
+
+  const refreshSession = useCallback(async (options?: RefreshSessionOptions): Promise<User | null> => {
+    const epoch = currentAuthEpoch(queryClient);
+    const guarded = options?.signal !== undefined || options?.expectedEmail !== undefined || options?.expectedBinding !== undefined;
+    const stale = () =>
+      options?.signal?.aborted || currentAuthEpoch(queryClient) !== epoch ||
+      (authWrite.current !== null && !authWrite.current.controller.signal.aborted);
+    const cached = () => queryClient.getQueryData<SessionUser | null>(authKeys.session) ?? null;
+    if (stale()) return guarded ? null : cached();
+    try {
+      const expected = options?.expectedBinding ?? (guarded && options?.announce !== false ? installedSessionBinding(queryClient) : null);
+      const next = sessionUser(await api.auth.me({
+        ...(options?.signal ? { signal: options.signal } : {}),
+        ...(expected ? { sessionBinding: expected } : {}),
+      }));
+      if (stale()) return guarded ? null : cached();
+      if (expected && next.sessionBinding !== expected) return null;
+      if (options?.expectedEmail !== undefined &&
+          next.email.trim().toLowerCase() !== options.expectedEmail.trim().toLowerCase()) {
+        return null;
+      }
+      if (cached()?.id === next.id && installedSessionBinding(queryClient) === (next.sessionBinding ?? null)) {
+        queryClient.setQueryData(authKeys.session, next);
+        return next;
+      }
+      await replaceAuthenticatedSession(queryClient, next);
+      if (options?.signal?.aborted || currentAuthEpoch(queryClient) !== epoch + 2 ||
+          cached()?.id !== next.id || installedSessionBinding(queryClient) !== (next.sessionBinding ?? null))
+        return guarded ? null : cached();
+      suppressFocus.current = false;
+      if (options?.announce !== false) announceSessionChange();
+      return next;
+    } catch (error) {
+      if (stale()) return guarded ? null : cached();
+      if (shouldClearSessionForError(error)) {
+        // Recovering an anonymous verification must not retire an already
+        // anonymous epoch: the current form still owns the flow.
+        if (!guarded || cached() !== null) await clearAuthenticatedSession(queryClient);
+        return null;
+      }
+      throw error;
+    }
+  }, [api, queryClient]);
+
+  const refreshRef = useRef(refreshSession);
+  refreshRef.current = refreshSession;
+  useEffect(() => {
+    let pending: AbortController | null = null;
+    const stop = observeSessionChanges((changed) => {
+      if (!changed && (pending || suppressFocus.current || authWrite.current ||
+          queryClient.getQueryState(authKeys.session)?.fetchStatus === 'fetching')) return;
+      pending?.abort();
+      const controller = new AbortController();
+      pending = controller;
+      void (async () => {
+        if (changed) {
+          suppressFocus.current = false;
+          await clearAuthenticatedSession(queryClient);
+        }
+        if (!controller.signal.aborted)
+          await refreshRef.current({ signal: controller.signal, announce: false });
+      })().catch(() => {
+        // A known cookie change has already retired the old session; retry on focus.
+        suppressFocus.current = false;
+      }).finally(() => {
+        if (pending === controller) pending = null;
+      });
+    });
+    return () => { pending?.abort(); stop(); };
+  }, [queryClient]);
 
   const value = useMemo<AuthContextValue>(
     () => ({
@@ -307,7 +395,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       canModerate: user?.role === 'admin',
       login: (input, options) =>
         installLogin(
-          (callOptions) => api.auth.login(input, callOptions),
+          (callOptions) => api.auth.login(input, { ...callOptions, ...(user?.sessionBinding ? { sessionBinding: user.sessionBinding } : {}) }),
           options,
         ),
       verifyLoginCode: (input, options) =>
@@ -334,7 +422,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           activeRegisterInstall.set(queryClient, { startEpoch });
           try {
             await trackInstall(flight, () =>
-              setAuthenticatedSession(response.user),
+              setAuthenticatedSession(response),
             );
             const installed =
               queryClient.getQueryData<User | null>(authKeys.session) ?? null;
@@ -342,6 +430,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             if (
               ownEpochSettled(authWrite, flight, queryClient) &&
               installed?.id === response.user.id &&
+              installedSessionBinding(queryClient) === (response.sessionBinding ?? null) &&
               done === startEpoch + 2
             ) {
               const epochs =
@@ -357,10 +446,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             queryClient.getQueryData<User | null>(authKeys.session) ?? null;
           if (
             !ownEpochSettled(authWrite, flight, queryClient) ||
-            installed?.id !== response.user.id
+            installed?.id !== response.user.id ||
+            installedSessionBinding(queryClient) !== (response.sessionBinding ?? null)
           ) {
             throw abortError();
           }
+          suppressFocus.current = false;
+          announceSessionChange();
           return response;
         } finally {
           releaseAuthWrite(authWrite, flight);
@@ -384,7 +476,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }
           let failure: unknown;
           try {
-            await api.auth.logout({ signal: flight.controller.signal });
+            await api.auth.logout({ signal: flight.controller.signal, ...(user?.sessionBinding ? { sessionBinding: user.sessionBinding } : {}) });
           } catch (error) {
             failure = error;
           }
@@ -400,44 +492,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             ownEpochSettled(authWrite, flight, queryClient) &&
             queryClient.getQueryData(authKeys.session) == null;
           if (!cleared) throw abortError();
+          suppressFocus.current = failure !== undefined;
+          if (failure instanceof ApiClientError && failure.code === ApiErrorCode.SESSION_CHANGED) {
+            suppressFocus.current = false;
+            releaseAuthWrite(authWrite, flight);
+            try { await refreshSession({ announce: false }); } catch {
+              // The old actor remains retired; focus can recover the cookie later.
+            }
+          }
           if (failure !== undefined) throw failure;
+          announceSessionChange();
         } finally {
           releaseAuthWrite(authWrite, flight);
         }
       },
-      refreshSession: async (options) => {
-        const epoch = currentAuthEpoch(queryClient);
-        const guarded = options?.signal !== undefined || options?.expectedEmail !== undefined;
-        const stale = () =>
-          options?.signal?.aborted || currentAuthEpoch(queryClient) !== epoch ||
-          (guarded && authWrite.current !== null);
-        const cached = () => queryClient.getQueryData<User | null>(authKeys.session) ?? null;
-        if (stale()) return guarded ? null : cached();
-        try {
-          const next = (await api.auth.me(options?.signal ? { signal: options.signal } : undefined)).user;
-          if (stale()) return guarded ? null : cached();
-          if (options?.expectedEmail !== undefined &&
-              next.email.trim().toLowerCase() !== options.expectedEmail.trim().toLowerCase()) {
-            return null;
-          }
-          if (cached()?.id === next.id) {
-            queryClient.setQueryData(authKeys.session, next);
-            return next;
-          }
-          await replaceAuthenticatedSession(queryClient, next);
-          if (guarded && (options?.signal?.aborted || cached()?.id !== next.id)) return null;
-          return next;
-        } catch (error) {
-          if (stale()) return guarded ? null : cached();
-          if (shouldClearSessionForError(error)) {
-            // Recovering an anonymous verification must not retire an already
-            // anonymous epoch: the current form still owns the flow.
-            if (!guarded || cached() !== null) await clearAuthenticatedSession(queryClient);
-            return null;
-          }
-          throw error;
-        }
-      },
+      refreshSession,
       clearSession,
     }),
     [
@@ -446,13 +515,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       clearSession,
       queryClient,
       ready,
+      refreshSession,
       sessionQuery,
       setAuthenticatedSession,
       user,
     ],
   );
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={value}>
+      <SessionBindingContext.Provider value={user?.sessionBinding ?? null}>
+        {children}
+      </SessionBindingContext.Provider>
+    </AuthContext.Provider>
+  );
 }
 
 export function useAuth() {

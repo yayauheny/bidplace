@@ -7,7 +7,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { readOrCreateWorkIntent, clearWorkIntent } from './new-work-intent';
 import * as ImagePicker from 'expo-image-picker';
 import type { Product } from '@bidplace/contracts';
-import { STORY_LIMITS } from '@bidplace/contracts';
+import { STORY_LIMITS, storyWriteRequestSchema } from '@bidplace/contracts';
 import {
   getUserFacingErrorMessage,
   readFormFailure,
@@ -27,7 +27,10 @@ import {
   preparePhotoEdit,
   type PhotoEdit,
 } from '../../lib/media/photo-edit';
-import type { ImageUploadInput } from '../../lib/media/prepare-image-upload';
+import {
+  prepareWorkPhotoInput,
+  type ImageUploadInput,
+} from '../../lib/media/prepare-image-upload';
 import { ownerWorkQueryKeys } from './owner-work-query';
 import { useProfileOperationGuard } from './seller-profile-operation-guard';
 import { useLocalFormRestore } from './local-form-restore';
@@ -49,7 +52,7 @@ import {
 import {
   createProductWizardDraft,
   canOpenProductWizardStep,
-  createProductWizardHref,
+  createProductWizardParams,
   parseProductWizardStepParam,
   resolveProductWizardStep,
   type ProductWizardStepParam,
@@ -62,6 +65,7 @@ import {
   sameContentVersion,
 } from './current-content';
 import { useProductDraftNavigationGuard } from './product-draft-navigation';
+import { useDraftAutosave } from './use-draft-autosave';
 
 type PhotoIntent = {
   blob: Blob;
@@ -74,17 +78,20 @@ type Editor = {
   input: ImageUploadInput;
   kind: PhotoIntent['kind'];
   replaceAssetId?: string;
-  dispose?: () => void;
+  dispose?: () => void | Promise<void>;
 };
 
 export function useProductDraftEditor({
-  productId,
+  productId: routeProductId,
+  draftId,
   stepParam,
 }: {
   productId?: string;
+  draftId?: string;
   flow?: string;
   stepParam?: ProductWizardStepParam;
 }) {
+  const productId = routeProductId ?? draftId;
   const api = useApiClient();
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -124,6 +131,7 @@ export function useProductDraftEditor({
     defaultValues: { blocks: [] },
   });
   const blocks = useWatch({ control: storyForm.control, name: 'blocks' }) ?? [];
+  const fieldValues = useWatch({ control: form.control });
   const [error, setError] = useState<string | null>(null);
   const [attempted, setAttempted] = useState(false);
   const [refreshOpen, setRefreshOpen] = useState(false);
@@ -162,18 +170,25 @@ export function useProductDraftEditor({
   }, [product, base, dirty, pendingPhoto, editor, form, storyForm]);
   useEffect(() => {
     const dispose = editor?.dispose;
-    return () => dispose?.();
+    return () => {
+      void dispose?.();
+    };
   }, [editor]);
   useEffect(() => {
     setEditor(null);
     setPendingPhoto(null);
     setChooseStory(false);
   }, [guard.authEpoch]);
+  useEffect(() => {
+    // Do not discard the request ID before the current URL owns a confirmed draft.
+    if (productId && base?.id === productId)
+      clearWorkIntent(accountId, productId);
+  }, [productId, base?.id, accountId]);
   const restore = useLocalFormRestore({
     form,
     accountId,
     scope: 'product-draft',
-    entityId: productId ?? 'new',
+    entityId: productId ?? base?.id ?? 'new',
     baseToken,
     serverValues: base ? productToDraftFormValues(base) : null,
     fields: productDraftFieldsSchema,
@@ -184,7 +199,7 @@ export function useProductDraftEditor({
     form: storyForm,
     accountId,
     scope: 'product-story',
-    entityId: productId ?? 'new',
+    entityId: productId ?? base?.id ?? 'new',
     baseToken,
     serverValues: base
       ? { blocks: editableStoryBlocks(base.storyBlocks) }
@@ -283,7 +298,6 @@ export function useProductDraftEditor({
         );
         return null;
       }
-      if (!previous) clearWorkIntent(accountId);
       if (!saved)
         restore.noteEntityCreated(
           response.product.id,
@@ -315,7 +329,7 @@ export function useProductDraftEditor({
   function go(next: number, checkRequired = false) {
     if (busy || pendingPhoto || editor) return;
     if (!wizard) {
-      router.replace('/cabinet');
+      navigationGuard.replace('cabinet');
       return;
     }
     setAttempted(checkRequired || attempted);
@@ -329,9 +343,10 @@ export function useProductDraftEditor({
       if (!saved || !owns()) return;
       if (!canOpenProductWizardStep(next, createProductWizardDraft(saved)))
         return;
-      if (!productId)
-        navigationGuard.leave(() =>
-          router.replace(createProductWizardHref(saved.id, next)),
+      if (!routeProductId)
+        navigationGuard.replace(
+          'products/[id]',
+          createProductWizardParams(saved.id, next),
         );
       else router.setParams({ flow: 'creation', step: String(next) });
     });
@@ -349,6 +364,64 @@ export function useProductDraftEditor({
     busy: busy || Boolean(pendingPhoto) || Boolean(editor),
     saveBeforeLeave,
   });
+  // Blank story blocks remain in the editor while being composed; background
+  // persistence must not discard them as an explicit transition would.
+  const autosaveSnapshot = () => {
+    const fields = productDraftFormSchema.safeParse(fieldValues);
+    if (
+      !fields.success ||
+      blocks.some((block) => block.type !== 'IMAGE' && !block.text.trim())
+    )
+      return null;
+    const story = storyWriteRequestSchema.safeParse({
+      expectedVersion: 0,
+      blocks: writeBlocks(blocks),
+    });
+    if (!story.success) return null;
+    try {
+      const values = productDraftToWriteRequest(fields.data);
+      if (
+        !content &&
+        !Object.values(values).some(
+          (value) => value !== null && value !== undefined,
+        ) &&
+        !story.data.blocks.length
+      )
+        return null;
+      return JSON.stringify([values, story.data.blocks]);
+    } catch {
+      return null;
+    }
+  };
+  const autosaveMessage = useDraftAutosave({
+    dirty,
+    enabled:
+      editable &&
+      guard.isFocused &&
+      !busy &&
+      !pendingPhoto &&
+      !editor &&
+      !refreshOpen &&
+      !createConflict &&
+      !withdrawOpen &&
+      !deleteOpen &&
+      !chooseStory &&
+      !discardPhoto &&
+      (!productId || Boolean(base)) &&
+      !detail.isError,
+    snapshot: autosaveSnapshot(),
+    save: async () => {
+      let saved = false;
+      const completed = await run(async (owns) => {
+        const result = await persist(owns);
+        if (!result || !owns()) return;
+        saved = true;
+        if (!productId)
+          router.setParams({ draftId: result.id, step: String(step) });
+      });
+      return completed && saved;
+    },
+  });
   function close() {
     if (busy) return;
     if (pendingPhoto || editor) {
@@ -356,7 +429,7 @@ export function useProductDraftEditor({
       return;
     }
     void saveBeforeLeave().then((saved) => {
-      if (saved) navigationGuard.leave(() => router.replace('/cabinet'));
+      if (saved) navigationGuard.replace('cabinet');
     });
   }
   function refresh() {
@@ -395,7 +468,7 @@ export function useProductDraftEditor({
         queryKey: ownerWorkQueryKeys.detail(content.id),
       });
       void invalidateWorkSurfaces(queryClient, { publicId: content.publicId });
-      navigationGuard.leave(() => router.replace('/cabinet'));
+      navigationGuard.replace('cabinet');
     });
   }
   function submit() {
@@ -408,7 +481,7 @@ export function useProductDraftEditor({
       );
       if (!owns()) return;
       install(response.product);
-      navigationGuard.leave(() => router.replace('/cabinet'));
+      navigationGuard.replace('cabinet');
     });
   }
 
@@ -437,28 +510,23 @@ export function useProductDraftEditor({
       { shouldDirty: true },
     );
   }
-  async function chooseImage(kind: PhotoIntent['kind']) {
+  function chooseImage(kind: PhotoIntent['kind']) {
     if (!editable || busy || pendingPhoto) return;
-    const attempt = guard.captureAttempt();
-    try {
+    void run(async (owns) => {
       const selection = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         allowsMultipleSelection: false,
         quality: 1,
       });
-      if (
-        attempt.stillOwnsScreen() &&
-        !selection.canceled &&
-        selection.assets[0]
-      ) {
-        setChooseStory(false);
-        setError(null);
-        setEditor({ input: selection.assets[0], kind });
+      if (!owns() || selection.canceled || !selection.assets[0]) return;
+      const prepared = await prepareWorkPhotoInput(selection.assets[0], kind);
+      if (!owns()) {
+        await prepared.dispose();
+        return;
       }
-    } catch (cause) {
-      if (attempt.stillOwnsScreen())
-        setError(getUserFacingErrorMessage(cause, 'Не удалось выбрать фото'));
-    }
+      setChooseStory(false);
+      setEditor({ ...prepared, kind });
+    });
   }
   function editImage(id: string) {
     if (!content || pendingPhoto) return;
@@ -477,6 +545,8 @@ export function useProductDraftEditor({
           width: image.width,
           height: image.height,
           mimeType: blob.type,
+          file: blob,
+          fileSize: blob.size,
         },
         kind: 'WORK_PHOTO',
         replaceAssetId: id,
@@ -532,16 +602,29 @@ export function useProductDraftEditor({
       const prepared = await preparePhotoEdit(picked.input, edit);
       try {
         if (!owns()) return;
-        const intent = {
-          blob: prepared.blob,
-          key: randomUUID(),
-          expectedVersion: saved.contentVersion,
-          kind: picked.kind,
-          replaceAssetId: picked.replaceAssetId,
-        };
-        setPendingPhoto(intent);
-        setEditor(null);
-        await upload(intent, saved, owns);
+        const uploadInput = await prepareWorkPhotoInput(
+          {
+            ...prepared.input,
+            file: prepared.blob,
+            fileSize: prepared.blob.size,
+          },
+          picked.kind,
+        );
+        try {
+          if (!owns()) return;
+          const intent = {
+            blob: uploadInput.input.file,
+            key: randomUUID(),
+            expectedVersion: saved.contentVersion,
+            kind: picked.kind,
+            replaceAssetId: picked.replaceAssetId,
+          };
+          setPendingPhoto(intent);
+          setEditor(null);
+          await upload(intent, saved, owns);
+        } finally {
+          await uploadInput.dispose();
+        }
       } finally {
         prepared.dispose();
       }
@@ -575,16 +658,17 @@ export function useProductDraftEditor({
 
   function openExistingDraft() {
     if (!createConflict) return;
-    clearWorkIntent(accountId);
-    navigationGuard.leave(() =>
-      router.replace(createProductWizardHref(createConflict.id, 1)),
+    clearWorkIntent(accountId, createConflict.id);
+    navigationGuard.replace(
+      'products/[id]',
+      createProductWizardParams(createConflict.id, 1),
     );
   }
   function leaveWithoutPhoto() {
     setPendingPhoto(null);
     setEditor(null);
     setDiscardPhoto(false);
-    navigationGuard.leave(() => router.replace('/cabinet'));
+    navigationGuard.replace('cabinet');
   }
   return {
     capability,
@@ -603,6 +687,7 @@ export function useProductDraftEditor({
     draft,
     step,
     dirty,
+    autosaveMessage,
     attempted,
     error,
     restore,

@@ -15,10 +15,15 @@ import {
 import { flush, waitFor } from '../../../../src/testing/dom';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-const api = vi.hoisted(() => ({ hide: vi.fn(), restore: vi.fn() }));
+const api = vi.hoisted(() => ({
+  hide: vi.fn(),
+  restore: vi.fn(),
+  getProduct: vi.fn(),
+}));
 vi.mock('../../../../src/providers/api-provider', () => ({
   useApiClient: () => ({
     portfolio: { hideWork: api.hide, unhideWork: api.restore },
+    sellers: { getProduct: api.getProduct },
   }),
 }));
 const A: CabinetVisibilityIntent = {
@@ -80,6 +85,7 @@ function deferred() {
 beforeEach(() => {
   api.hide.mockReset();
   api.restore.mockReset();
+  api.getProduct.mockReset();
   api.hide.mockResolvedValue(undefined);
   api.restore.mockResolvedValue(undefined);
 });
@@ -182,4 +188,39 @@ it('a late response from the previous session neither invalidates the new cabine
   act(() => expect(view.hook.begin(C)).toBe(false));
   await act(async () => next.resolve());
   await waitFor(() => expect(view.hook.intent).toBeNull());
+});
+
+it('public card lookups and hide confirmation are single flight; a later selection is bound to the returned title and version', async () => {
+  const view = mount();
+  const first = deferred();
+  api.getProduct.mockImplementationOnce(async () => {
+    await first.promise;
+    return { product: { id: A.workId, title: 'Work A', contentVersion: 7 } };
+  });
+  api.getProduct.mockResolvedValueOnce({
+    product: { id: B.workId, title: 'Work B', contentVersion: 12 },
+  });
+  act(() => {
+    void view.hook.prepareHide(A.workId);
+    void view.hook.prepareHide(B.workId);
+  });
+  expect(api.getProduct.mock.calls).toEqual([[A.workId]]);
+  expect(view.hook.isPreparing).toBe(true);
+  await act(async () => first.resolve());
+  expect(view.hook.intent).toEqual({ ...A, title: 'Work A' });
+  const hide = deferred();
+  api.hide.mockReturnValueOnce(hide.promise);
+  act(() => {
+    view.hook.confirm();
+    view.hook.cancel();
+    void view.hook.prepareHide(B.workId);
+  });
+  expect(api.getProduct.mock.calls).toEqual([[A.workId]]);
+  await waitFor(() => expect(api.hide).toHaveBeenLastCalledWith(A.workId, 7));
+  await act(async () => hide.resolve());
+  await waitFor(() => expect(view.hook.intent).toBeNull());
+  await act(async () => view.hook.prepareHide(B.workId));
+  expect(view.hook.intent).toEqual({ ...B, title: 'Work B' });
+  view.confirm();
+  await waitFor(() => expect(api.hide).toHaveBeenLastCalledWith(B.workId, 12));
 });

@@ -38,6 +38,8 @@ import {
   schedulePublication,
   scheduleRevocation,
 } from '../../src/core/media/publication';
+import * as publication from '../../src/core/media/publication';
+import { SellersService } from '../../src/sellers/sellers.service';
 import { PasswordHasherService } from '../../src/auth/password-hasher.service';
 import { assertUploadCapacity } from '../../src/core/media/media-upload';
 import {
@@ -64,7 +66,14 @@ describe('MVP media with real PostgreSQL and local object storage', () => {
   });
   beforeAll(async () => {
     db = await createIntegrationDatabaseContext();
-    http = await createHttpTestApp(db.databaseUrl);
+    const previous = process.env.BIDPLACE_QUERY_COUNT;
+    process.env.BIDPLACE_QUERY_COUNT = '1';
+    try {
+      http = await createHttpTestApp(db.databaseUrl);
+    } finally {
+      if (previous === undefined) delete process.env.BIDPLACE_QUERY_COUNT;
+      else process.env.BIDPLACE_QUERY_COUNT = previous;
+    }
     images = http.app.get(ImagesService);
     lifecycle = http.app.get(MediaLifecycleService);
     prisma = http.app.get(PrismaService);
@@ -297,11 +306,25 @@ describe('MVP media with real PostgreSQL and local object storage', () => {
     const write = vi
       .spyOn(store, 'put')
       .mockRejectedValueOnce(new Error('synthetic unavailable'));
-    const green = await file('green');
+    const green = {
+      buffer: await sharp({
+        create: { width: 2400, height: 1600, channels: 3, background: 'green' },
+      })
+        .png()
+        .toBuffer(),
+      mimetype: 'image/png',
+    };
     const input = uploadInput(work.id, 0, 'retry');
     await rejectsStatus(images.upload(actor, input, green), 503);
     write.mockImplementation(original);
-    const id = uploaded(await images.upload(actor, input, green)).id;
+    const recovered = uploaded(await images.upload(actor, input, green));
+    const id = recovered.id;
+    expect(recovered).toMatchObject({ width: 2400, height: 1600 });
+    const privateBytes = await images.get(id, actor, { source: true });
+    expect(await sharp(privateBytes.bytes).metadata()).toMatchObject({
+      width: 2400,
+      height: 1600,
+    });
     expect(
       await prisma.mediaAsset.count({
         where: { workId: work.id, state: 'READY' },
@@ -319,6 +342,7 @@ describe('MVP media with real PostgreSQL and local object storage', () => {
     await drain();
     const dto = await publicImage(id);
     expect(dto?.fullUrl).toContain('variant=FULL&generation=');
+    expect(dto).toMatchObject({ width: 640, height: 427 });
     const current = await prisma.mediaAsset.findUniqueOrThrow({
       where: { id },
     });
@@ -348,6 +372,115 @@ describe('MVP media with real PostgreSQL and local object storage', () => {
     await drain();
     expect((await publicImage(id))?.previewUrl).not.toEqual(dto?.previewUrl);
     expect(await local.head('PRIVATE', source.objectKey)).not.toBeNull();
+  });
+
+  it('retires an abandoned or still-writing draft upload without displacing ready media on submit', async () => {
+    const { work, actor } = await seed();
+    const ready = uploaded(
+      await images.upload(
+        actor,
+        uploadInput(work.id, 0, 'ready'),
+        await file('red'),
+      ),
+    );
+    // A previous attempt lost the raw file before storing SOURCE.
+    const original = store.put.bind(store);
+    const put = vi
+      .spyOn(store, 'put')
+      .mockRejectedValueOnce(new Error('source unavailable'));
+    await rejectsStatus(
+      images.upload(
+        actor,
+        uploadInput(work.id, 1, 'lost'),
+        await file('green'),
+      ),
+      503,
+    );
+    put.mockImplementation(original);
+    let enter!: () => void;
+    let release!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      enter = resolve;
+    });
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let sourceKey: string | undefined;
+    put.mockImplementation(async (tier, key, value, identity, signal) => {
+      if (!sourceKey && tier === 'PRIVATE' && key.includes('/source.')) {
+        sourceKey = key;
+        enter();
+        await released;
+      }
+      return original(tier, key, value, identity, signal);
+    });
+    const inFlight = images.upload(
+      actor,
+      uploadInput(work.id, 1, 'concurrent'),
+      await file('blue'),
+    );
+    const settled = inFlight.then(
+      (value) => ({ value }),
+      (error) => ({ error }),
+    );
+    let stagingIds: string[] = [];
+    try {
+      await Promise.race([
+        entered,
+        settled.then(() => {
+          throw new Error('test writer did not enter');
+        }),
+      ]);
+      stagingIds = (
+        await prisma.mediaAsset.findMany({
+          where: { workId: work.id, state: 'STAGING' },
+          select: { id: true },
+        })
+      ).map((asset) => asset.id);
+      expect(stagingIds).toHaveLength(2);
+      await runTradeMutation(prisma, async (tx) => {
+        await assertReadyMedia(tx, { kind: 'work', workId: work.id });
+        await publication.retireStagingAssets(tx, {
+          kind: 'work',
+          workId: work.id,
+        });
+        await tx.work.update({
+          where: { id: work.id },
+          data: { status: 'PENDING_REVIEW', contentVersion: { increment: 1 } },
+        });
+      });
+      expect(
+        await prisma.mediaAsset.count({
+          where: { id: { in: stagingIds }, state: 'RETIRED' },
+        }),
+      ).toBe(2);
+      expect(
+        await prisma.mediaJob.count({
+          where: { action: 'CLEANUP', object: { assetId: { in: stagingIds } } },
+        }),
+      ).toBe(4);
+      expect(
+        await prisma.work.findUnique({ where: { id: work.id } }),
+      ).toMatchObject({ status: 'PENDING_REVIEW', contentVersion: 2 });
+    } finally {
+      release();
+      await settled;
+    }
+    expect(await settled).toMatchObject({ error: { status: 409 } });
+    await drain();
+    expect(
+      await prisma.mediaAsset.findMany({
+        where: { workId: work.id, state: 'READY' },
+        select: { id: true },
+      }),
+    ).toEqual([{ id: ready.id }]);
+    expect(
+      await prisma.mediaObject.count({
+        where: { assetId: { in: stagingIds }, state: 'READY' },
+      }),
+    ).toBe(0);
+    expect(sourceKey).toBeDefined();
+    expect(await store.head('PRIVATE', sourceKey!)).toBeNull();
   });
 
   it('compensates a stale PUBLIC write after hide and retries purge before declaring deletion', async () => {
@@ -700,5 +833,267 @@ describe('MVP media with real PostgreSQL and local object storage', () => {
         413,
       );
     }
+
+    // Completed private cleanup may prune old PREVIEW metadata, but never a
+    // retained receipt or the SOURCE replay identity.
+    await images.removeWorkImage(actor, work.id, other, 3);
+    await drain();
+    await prisma.mediaJob.updateMany({
+      where: {
+        action: 'CLEANUP',
+        state: 'PENDING',
+        object: { assetId: other },
+      },
+      data: { nextAttemptAt: new Date(0) },
+    });
+    await drain();
+    expect(
+      await prisma.mediaJob.count({
+        where: {
+          action: 'CLEANUP',
+          state: { not: 'DONE' },
+          object: { assetId: other },
+        },
+      }),
+    ).toBe(0);
+    await prisma.mediaObject.updateMany({
+      where: { assetId: other, state: 'DELETED' },
+      data: { updatedAt: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000) },
+    });
+    await lifecycle.deliverPending(1);
+    expect(
+      await prisma.mediaObject.findFirst({
+        where: { assetId: other, variant: 'PREVIEW', tier: 'PRIVATE' },
+      }),
+    ).toBeNull();
+    expect(
+      await prisma.mediaObject.findFirst({
+        where: { assetId: other, variant: 'SOURCE', tier: 'PRIVATE' },
+      }),
+    ).toMatchObject({ state: 'DELETED' });
+    await rejectsStatus(
+      images.upload(
+        actor,
+        uploadInput(work.id, 1, 'other'),
+        await file('green'),
+      ),
+      409,
+    );
+    expect((await images.get(cover, buyerActor, {})).mimeType).toBe(
+      'image/webp',
+    );
   });
+
+  it('invalidates and re-approves a 150-work author with bounded SQL, drains the revoke backlog and exposes overdue jobs', async () => {
+    const { user, author, work } = await seed();
+    const admin = await testUser('ADMIN');
+    const sellers = http.app.get(SellersService);
+    await drain();
+    const now = new Date();
+    const works = Array.from({ length: 150 }, () => ({
+      id: randomUUID(),
+      publicId: publicId(),
+      authorId: author.id,
+      categoryId: work.categoryId,
+      title: 'Published work',
+      status: 'APPROVED' as const,
+      publishedAt: now,
+    }));
+    await prisma.work.createMany({ data: works });
+    const assets = works.map((work) => ({
+      id: randomUUID(),
+      authorId: author.id,
+      workId: work.id,
+      kind: 'WORK_PHOTO' as const,
+      position: 0,
+      state: 'READY' as const,
+      generation: 1,
+    }));
+    await prisma.mediaAsset.createMany({ data: assets });
+    const bytes = await sharp({
+      create: { width: 16, height: 16, channels: 3, background: 'orange' },
+    })
+      .webp()
+      .toBuffer();
+    const identity = {
+      sha256: mediaChecksum(bytes),
+      byteLength: bytes.length,
+      mimeType: 'image/webp',
+    };
+    const objects = assets.flatMap((asset) =>
+      [
+        {
+          tier: 'PRIVATE' as const,
+          variant: 'SOURCE' as const,
+          publicationGeneration: 0,
+          objectKey: `assets/${asset.id}/source.webp`,
+          publicUrl: null,
+        },
+        {
+          tier: 'PRIVATE' as const,
+          variant: 'PREVIEW' as const,
+          publicationGeneration: 0,
+          objectKey: `assets/${asset.id}/p2/preview.webp`,
+          publicUrl: null,
+        },
+        ...(['PREVIEW', 'FULL'] as const).map((variant) => ({
+          tier: 'PUBLIC' as const,
+          variant,
+          publicationGeneration: 1,
+          objectKey: `assets/${asset.id}/g1/p2/${variant.toLowerCase()}.webp`,
+          publicUrl: `/api/images/${asset.id}?variant=${variant}&generation=1`,
+        })),
+      ].map((object) => ({
+        ...object,
+        id: randomUUID(),
+        assetId: asset.id,
+        state: 'READY' as const,
+        pipelineVersion: 'p2',
+        width: 16,
+        height: 16,
+        ...identity,
+      })),
+    );
+    await prisma.mediaObject.createMany({ data: objects });
+    const publicObjects = objects.filter((object) => object.tier === 'PUBLIC');
+    await prisma.mediaJob.createMany({
+      data: publicObjects.map((object) => ({
+        objectId: object.id,
+        action: 'PUBLISH',
+        generation: 1,
+        dedupeKey: `publish:${object.assetId}:1:${object.variant}`,
+        state: 'DONE',
+        attemptCount: 1,
+      })),
+    });
+    for (let i = 0; i < objects.length; i += 16) {
+      await Promise.all(
+        objects
+          .slice(i, i + 16)
+          .map((object) =>
+            store.put(
+              object.tier,
+              object.objectKey,
+              { bytes, mimeType: identity.mimeType },
+              identity,
+            ),
+          ),
+      );
+    }
+    const running = publicObjects[0]!;
+    const leaseToken = randomUUID();
+    await prisma.mediaObject.update({
+      where: { id: running.id },
+      data: { state: 'DELETE_PENDING' },
+    });
+    await prisma.mediaJob.create({
+      data: {
+        objectId: running.id,
+        action: 'REVOKE',
+        generation: 1,
+        dedupeKey: 'REVOKE:' + running.id,
+        state: 'RUNNING',
+        leaseToken,
+        leaseUntil: new Date(Date.now() + 60_000),
+      },
+    });
+    const beforeQuota = PrismaService.queryCount;
+    const position = await runTradeMutation(prisma, (tx) =>
+      assertUploadCapacity(
+        tx,
+        uploadInput(work.id, 0, 'quota-scale'),
+        author.id,
+        bytes.length,
+        { authorBytes: 256 * 1024 * 1024, totalBytes: 2 * 1024 * 1024 * 1024 },
+      ),
+    );
+    const quotaQueries = PrismaService.queryCount - beforeQuota;
+    expect(position).toBe(0);
+    expect(quotaQueries).toBeLessThan(12);
+
+    const beforeBan = PrismaService.queryCount;
+    await runTradeMutation(prisma, async (tx) => {
+      await tx.user.update({
+        where: { id: user.id },
+        data: { status: 'BANNED', sessionVersion: { increment: 1 } },
+      });
+      await sellers.suspendForAccountBan(
+        tx,
+        user.id,
+        admin.id,
+        'synthetic bulk suspension',
+      );
+    });
+    const banQueries = PrismaService.queryCount - beforeBan;
+    expect(banQueries).toBeGreaterThan(0);
+    expect(banQueries).toBeLessThan(80);
+    expect(
+      await prisma.user.findUnique({ where: { id: user.id } }),
+    ).toMatchObject({ status: 'BANNED' });
+    expect(
+      await prisma.author.findUnique({ where: { id: author.id } }),
+    ).toMatchObject({ status: 'SUSPENDED' });
+    const target = { asset: { authorId: author.id }, tier: 'PUBLIC' as const };
+    expect(
+      await prisma.mediaObject.count({ where: { ...target, state: 'READY' } }),
+    ).toBe(0);
+    expect(
+      await prisma.mediaJob.findFirst({
+        where: { objectId: running.id, action: 'REVOKE' },
+      }),
+    ).toMatchObject({ state: 'RUNNING', leaseToken });
+    await prisma.mediaJob.updateMany({
+      where: { objectId: running.id, action: 'REVOKE' },
+      data: { state: 'PENDING', leaseToken: null, leaseUntil: null },
+    });
+    await prisma.mediaJob.updateMany({
+      where: { action: 'REVOKE', object: target },
+      data: {
+        createdAt: new Date(Date.now() - 6 * 60_000),
+        nextAttemptAt: new Date(0),
+      },
+    });
+    const health = await lifecycle.getRevocationHealth();
+    expect(health.overdue).toBeGreaterThanOrEqual(publicObjects.length);
+    expect(health.oldestAgeMs).toBeGreaterThanOrEqual(6 * 60_000 - 1000);
+    const processed = await lifecycle.drainPending(Date.now() + 20_000);
+    const deleted = await prisma.mediaObject.findMany({
+      where: { ...target, state: 'DELETED' },
+      select: { objectKey: true },
+    });
+    expect(processed).toBeGreaterThan(100);
+    expect(deleted.length).toBeGreaterThan(100);
+    for (const object of deleted.slice(0, 3))
+      expect(await store.head('PUBLIC', object.objectKey)).toBeNull();
+    expect((await lifecycle.getRevocationHealth()).overdue).toBeLessThan(
+      health.overdue,
+    );
+
+    const beforeRestore = PrismaService.queryCount;
+    await runTradeMutation(prisma, async (tx) => {
+      await tx.user.update({
+        where: { id: user.id },
+        data: { status: 'ACTIVE' },
+      });
+      await tx.author.update({
+        where: { id: author.id },
+        data: { status: 'APPROVED' },
+      });
+      await schedulePublication(tx, { kind: 'author', authorId: author.id });
+    });
+    const restoreQueries = PrismaService.queryCount - beforeRestore;
+    expect(restoreQueries).toBeLessThan(80);
+    const planned = await prisma.mediaObject.count({
+      where: { ...target, state: 'PLANNED', publicationGeneration: 3 },
+    });
+    expect(planned).toBeGreaterThanOrEqual(publicObjects.length);
+    await runTradeMutation(prisma, (tx) =>
+      schedulePublication(tx, { kind: 'author', authorId: author.id }),
+    );
+    expect(
+      await prisma.mediaObject.count({
+        where: { ...target, state: 'PLANNED', publicationGeneration: 3 },
+      }),
+    ).toBe(planned);
+  }, 60_000);
 });

@@ -76,7 +76,7 @@ describe('AuthController logout', () => {
     });
   });
 
-  it('invalidates a valid authenticated session before clearing its cookie', async () => {
+  it('invalidates a valid authenticated session without clearing a possibly newer browser cookie', async () => {
     const authService = {
       logout: vi.fn(),
     };
@@ -107,7 +107,7 @@ describe('AuthController logout', () => {
         sessionVersion: 2,
       }),
     );
-    expect(response.clearCookie).toHaveBeenCalledOnce();
+    expect(response.clearCookie).not.toHaveBeenCalled();
   });
 
   it('sets the secure cookie flag from the injected production profile', async () => {

@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ApiClientError } from '@bidplace/api-client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { flush } from '../testing/dom';
+import { flush, waitFor } from '../testing/dom';
 
 import {
   authKeys,
@@ -144,6 +144,52 @@ describe('AuthProvider.refreshSession identity', () => {
     view.unmount();
   });
 
+  it('retires private state when the cookie rotates to a new session of the same user', async () => {
+    const queryClient = client();
+    const old = '11111111-1111-4111-8111-111111111111';
+    const next = '22222222-2222-4222-8222-222222222222';
+    harness.me.mockResolvedValue({ user: userA, sessionBinding: old });
+    const view = mount(queryClient);
+    await settleInitialSession(view);
+    queryClient.setQueryData(['seller', 'profile'], { confidential: 'old-session' });
+    const epoch = currentAuthEpoch(queryClient);
+    harness.me.mockResolvedValue({ user: userA, sessionBinding: next });
+    await act(async () => { await refreshSession?.(); });
+    expect(currentAuthEpoch(queryClient)).toBeGreaterThan(epoch);
+    expect(queryClient.getQueryData(['seller', 'profile'])).toBeUndefined();
+    expect(queryClient.getQueryData(authKeys.session)).toMatchObject({ id: userA.id, sessionBinding: next });
+    view.unmount();
+  });
+  it('keeps a guarded refresh bound to the previously installed exact session', async () => {
+    const queryClient = client();
+    const binding = '11111111-1111-4111-8111-111111111111';
+    harness.me.mockResolvedValue({ user: userA, sessionBinding: binding });
+    const view = mount(queryClient);
+    await settleInitialSession(view);
+    const signal = new AbortController().signal;
+    await act(async () => { await refreshSession?.({ signal, expectedEmail: userA.email }); });
+    expect(harness.me).toHaveBeenLastCalledWith({ signal, sessionBinding: binding });
+    harness.me.mockResolvedValue({ user: userA, sessionBinding: '22222222-2222-4222-8222-222222222222' });
+    await act(async () => { expect(await refreshSession?.({ signal, expectedEmail: userA.email })).toBeNull(); });
+    expect(queryClient.getQueryData(authKeys.session)).toMatchObject({ id: userA.id, sessionBinding: binding });
+    view.unmount();
+  });
+  it('retires a changed-tab session before discovering a different cookie, even if discovery initially waits', async () => {
+    const queryClient = client();
+    harness.me.mockResolvedValue({ user: userA, sessionBinding: '11111111-1111-4111-8111-111111111111' });
+    const view = mount(queryClient);
+    await settleInitialSession(view);
+    queryClient.setQueryData(['seller', 'profile'], { confidential: 'old-tab' });
+    let complete!: (value: unknown) => void;
+    harness.me.mockReturnValue(new Promise(resolve => { complete = resolve; }));
+    act(() => window.dispatchEvent(new StorageEvent('storage', { key: 'bidplace:session-change', newValue: 'changed' })));
+    await waitFor(() => expect(view.container.textContent).not.toContain(userA.id));
+    expect(queryClient.getQueryData(['seller', 'profile'])).toBeUndefined();
+    await act(async () => complete({ user: userB, sessionBinding: '22222222-2222-4222-8222-222222222222' }));
+    await flush();
+    expect(view.container.textContent).toContain(userB.id);
+    view.unmount();
+  });
   it('discards a late verification recovery after abort or a different expected identity', async () => {
     const queryClient = client();
     harness.me.mockResolvedValue({ user: userA });

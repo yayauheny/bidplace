@@ -23,3 +23,14 @@ export function retryTransientPublicQuery(
 
   return failureCount < 2;
 }
+
+// A server denial is authoritative even when a previous public payload is cached.
+export function publicContentUnavailable(error: unknown): boolean {
+  return (
+    error instanceof ApiClientError &&
+    (error.status === 403 ||
+      error.status === 404 ||
+      error.kind === 'forbidden' ||
+      error.kind === 'not_found')
+  );
+}

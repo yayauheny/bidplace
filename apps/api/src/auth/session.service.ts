@@ -1,4 +1,5 @@
-import { ApiErrorCode, type AuthPrincipal } from '@bidplace/contracts';
+import { randomUUID } from 'node:crypto';
+import { ApiErrorCode, SESSION_BINDING_HEADER, type AuthPrincipal } from '@bidplace/contracts';
 import {
   Inject,
   Injectable,
@@ -28,6 +29,7 @@ declare module 'express-session' {
   interface SessionData {
     principal?: {
       userId: string;
+      binding: string;
       version: number;
       authenticatedAt: number;
       expiresAt: number;
@@ -77,6 +79,7 @@ export class SessionService implements OnModuleDestroy {
       schemaName: database.searchParams.get('schema') ?? 'public',
       tableName: 'auth_sessions',
       createTableIfMissing: false,
+      pruneSessionInterval: false,
       errorLog: () => this.logger.error('Session store unavailable'),
     });
     const handler = session({
@@ -105,23 +108,20 @@ export class SessionService implements OnModuleDestroy {
 
   async authenticate(
     request: SessionRequest,
-    optional = false,
+    mode: 'required' | 'optional' | 'discover' = 'required',
   ): Promise<boolean> {
     if (request.headers.authorization)
       throw new UnauthorizedException('Unsupported authentication transport');
     const principal = request.session?.principal;
+    const expected = request.headers[SESSION_BINDING_HEADER];
+    // Unbound optional reads are public-only; never infer private authority from a cookie.
+    if (mode === 'optional' && expected === undefined) return true;
+    this.assertBinding(request, mode !== 'discover');
     if (!principal) {
-      let supplied = false;
-      try {
-        supplied =
-          readCookie(request.headers.cookie, SESSION_COOKIE_NAME) !== null;
-      } catch {
-        throw new UnauthorizedException('Invalid session cookie');
-      }
-      if (optional && (request.session?.authFlow || !supplied)) return true;
       throw new UnauthorizedException('Authentication required');
     }
     if (
+      !principal.binding ||
       !Number.isSafeInteger(principal.expiresAt) ||
       !Number.isSafeInteger(principal.authenticatedAt) ||
       !Number.isSafeInteger(principal.version) ||
@@ -153,7 +153,26 @@ export class SessionService implements OnModuleDestroy {
       role: parseUserRole(user.role, user.id),
       sessionVersion: user.sessionVersion,
     };
+    if (mode === 'discover') this.publishBinding(request);
     return true;
+  }
+
+  private assertBinding(request: SessionRequest, required: boolean): void {
+    const expected = request.headers[SESSION_BINDING_HEADER];
+    const current = request.session?.principal?.binding;
+    if ((expected !== undefined && expected !== current) ||
+        (required && current !== undefined && expected === undefined)) {
+      throw new AppException({
+        status: 401,
+        code: ApiErrorCode.SESSION_CHANGED,
+        message: 'Session changed; refresh before retrying',
+      });
+    }
+  }
+
+  private publishBinding(request: SessionRequest): void {
+    const binding = request.session.principal?.binding;
+    if (binding) request.res?.setHeader(SESSION_BINDING_HEADER, binding);
   }
 
   async login(
@@ -173,6 +192,8 @@ export class SessionService implements OnModuleDestroy {
     version: number,
     expectedFlowBinding?: string,
   ): Promise<void> {
+    // Recheck the actor under the lease before rotating the cookie.
+    this.assertBinding(request, true);
     const flow = request.session.authFlow;
     if (
       expectedFlowBinding &&
@@ -208,12 +229,14 @@ export class SessionService implements OnModuleDestroy {
     const now = Date.now();
     request.session.principal = {
       userId,
+      binding: randomUUID(),
       version,
       authenticatedAt: now,
       expiresAt: now + SESSION_TTL_MS,
     };
     try {
       await this.save(request);
+      this.publishBinding(request);
     } catch (error) {
       delete request.session.principal;
       if (pending) {
@@ -272,6 +295,8 @@ export class SessionService implements OnModuleDestroy {
           }),
         );
       }
+      // A stale bound tab may not mutate a newer anonymous continuation either.
+      this.assertBinding(request, false);
       const result = await operation();
       // Persist continuations before releasing the lease; prevent the response middleware
       // from writing an old snapshot after a newer request has acquired the same lease.

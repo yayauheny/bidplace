@@ -343,7 +343,7 @@ export function useEmailVerification(input: {
     if (!readAuthEpoch(queryClient).writesOpen) return false;
     const cached = queryClient.getQueryData<User | null>(authKeys.session) ?? null;
     if (cached?.id !== scope.userId || next.id !== scope.userId) return false;
-    queryClient.setQueryData(authKeys.session, next);
+    queryClient.setQueryData(authKeys.session, { ...cached, ...next });
     return true;
   }, [isCurrent, queryClient]);
 
@@ -774,7 +774,7 @@ export function useEmailVerification(input: {
       const cached = queryClient.getQueryData<User | null>(authKeys.session) ?? null;
       if (cached?.id !== scope.userId || !readAuthEpoch(queryClient).writesOpen) return;
       installedEmail.current = { ownerId: scope.userId, email: nextEmail, epoch: scope.authEpoch };
-      queryClient.setQueryData(authKeys.session, response.user);
+      queryClient.setQueryData(authKeys.session, { ...cached, ...response.user });
       sendTicket.current = sendTicket.current
         ? { ...sendTicket.current, rotate: true, uncertain: false }
         : null;

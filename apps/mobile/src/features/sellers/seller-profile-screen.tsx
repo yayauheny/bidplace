@@ -34,9 +34,14 @@ import {
   profileFieldsToWrite,
   sellerProfileQueryKey,
 } from './seller-profile-data';
-import { profileDraftFieldsSchema } from './profile-validation';
+import {
+  profileDraftFieldsSchema,
+  profileDraftSchema,
+} from './profile-validation';
+import { useDraftAutosave } from './use-draft-autosave';
 import { useLocalFormRestore } from './local-form-restore';
 import {
+  type ProfileFields,
   ProfileFieldWriteGuard,
   ProfileRequirementScope,
   ProfileBasicsFields,
@@ -97,10 +102,8 @@ function SellerProfileEditor() {
     hydrationToken: profile ? draftBase(profile) : undefined,
   });
   const { form } = profileForm;
-  const [fullName, country, slug] = useWatch({
-    control: form.control,
-    name: ['fullName', 'country', 'slug'],
-  });
+  const fieldValues = useWatch({ control: form.control });
+  const { fullName = '', country = '', slug = '' } = fieldValues;
   const photo = useProfilePhoto({
     queryClient,
     guard,
@@ -153,31 +156,82 @@ function SellerProfileEditor() {
   }
 
   async function run(action: (owns: () => boolean) => Promise<void>) {
-    if (busy || !guard.beginLockedTransition()) return;
+    if (busy || !guard.beginLockedTransition()) return false;
     const attempt = guard.captureAttempt();
     const owns = attempt.stillOwnsScreen;
     profileForm.setFormAlert(null);
     try {
       await queryClient.cancelQueries({ queryKey: sellerProfileQueryKey });
       if (owns()) await action(owns);
+      return owns();
     } catch (error) {
       if (owns()) profileForm.reportError(error, 'seller-profile-save');
+      return false;
     } finally {
       if (guard.sessionStillOwns(attempt.operation, attempt.epoch))
         guard.endLockedTransition();
     }
   }
 
-  async function persist(owns: () => boolean) {
+  async function persistAvatar(
+    saved: SellerProfileResponse,
+    blob: Blob,
+    owns: () => boolean,
+    submitted: ProfileFields,
+  ) {
+    const intent = photo.uploadIntent(blob, saved.sellerProfile.contentVersion);
+    const result = await api.images.uploadAvatar(blob, {
+      authorId: saved.sellerProfile.id,
+      expectedVersion: intent.expectedVersion,
+      idempotencyKey: intent.key,
+    });
+    if (!owns()) return null;
+    const current = await api.sellers.getMyProfile();
+    if (!owns()) return null;
+    if (
+      current.sellerProfile.avatar?.id !== result.asset?.id ||
+      current.sellerProfile.contentVersion !== result.contentVersion
+    ) {
+      profileForm.setFormAlert(
+        'Профиль изменился. Обновите данные и выберите нужное фото заново.',
+      );
+      setRefreshOpen(true);
+      return null;
+    }
+    remember(current, submitted);
+    photo.clearIfCurrent(blob);
+    return current;
+  }
+
+  async function persist(owns: () => boolean, includePhoto = true) {
     const input = form.getValues();
     if (!(await form.trigger()) || !owns()) return null;
     let saved = queryClient.getQueryData<SellerProfileResponse>(
       sellerProfileQueryKey,
     );
-    const existing = saved?.sellerProfile;
+    let existing = saved?.sellerProfile;
+    let needsWrite = form.formState.isDirty;
+    const pendingBlob =
+      includePhoto && photo.hasUploadIntent ? photo.photoBlobRef.current : null;
+    if (pendingBlob && saved && existing) {
+      // Resolve an uncertain upload at its original CAS before a text edit can
+      // advance the version. Reconcile against the old server fields, not the dirty input.
+      const uploaded = await persistAvatar(
+        saved,
+        pendingBlob,
+        owns,
+        toFields(existing),
+      );
+      if (!uploaded) return null;
+      saved = uploaded;
+      existing = uploaded.sellerProfile;
+      needsWrite =
+        JSON.stringify(profileFieldsToWrite(input)) !==
+        JSON.stringify(profileFieldsToWrite(toFields(existing)));
+    }
     if (
       existing &&
-      form.formState.isDirty &&
+      needsWrite &&
       !sameContentVersion(existing, profileForm.hydratedToken())
     ) {
       profileForm.setFormAlert(
@@ -186,7 +240,7 @@ function SellerProfileEditor() {
       setRefreshOpen(true);
       return null;
     }
-    if (!existing || form.formState.isDirty) {
+    if (!existing || needsWrite) {
       const fields = profileFieldsToWrite(input);
       saved = existing
         ? await api.sellers.updateProfile({
@@ -218,30 +272,11 @@ function SellerProfileEditor() {
       remember(saved, input);
     }
     if (!saved) return null;
-    const blob = photo.photoBlobRef.current;
+    const blob = includePhoto ? photo.photoBlobRef.current : null;
     if (blob) {
-      const intent = photo.uploadIntent(
-        blob,
-        saved.sellerProfile.contentVersion,
-      );
-      const result = await api.images.uploadAvatar(blob, {
-        authorId: saved.sellerProfile.id,
-        expectedVersion: intent.expectedVersion,
-        idempotencyKey: intent.key,
-      });
-      if (!owns()) return null;
-      const current = await api.sellers.getMyProfile();
-      if (!owns()) return null;
-      if (current.sellerProfile.avatar?.id !== result.asset?.id) {
-        profileForm.setFormAlert(
-          'Фото в профиле изменилось. Обновите данные и выберите нужное фото заново.',
-        );
-        setRefreshOpen(true);
-        return null;
-      }
-      saved = current;
-      remember(saved, input);
-      photo.clearIfCurrent(blob);
+      const uploaded = await persistAvatar(saved, blob, owns, input);
+      if (!uploaded) return null;
+      saved = uploaded;
     }
     restore.clearDraft();
     return saved;
@@ -327,6 +362,37 @@ function SellerProfileEditor() {
     });
   }
 
+  const validatedDraft = profileDraftSchema.safeParse(fieldValues);
+  const draftFields = validatedDraft.success
+    ? profileFieldsToWrite(validatedDraft.data)
+    : null;
+  const autosaveMessage = useDraftAutosave({
+    dirty: form.formState.isDirty,
+    enabled:
+      editable &&
+      guard.isFocused &&
+      !busy &&
+      !photo.editor &&
+      !photo.hasUploadIntent &&
+      !refreshOpen &&
+      !exitIntent &&
+      !withdrawOpen &&
+      !introOpen &&
+      !query.isLoading &&
+      !availability.isError,
+    snapshot:
+      draftFields &&
+      (profile || Object.values(draftFields).some((value) => value !== null))
+        ? JSON.stringify(draftFields)
+        : null,
+    save: async () => {
+      let saved = false;
+      const completed = await run(async (owns) => {
+        saved = Boolean(await persist(owns, false));
+      });
+      return completed && saved;
+    },
+  });
   if (query.isLoading || availability.isError)
     return (
       <AppShell>
@@ -403,6 +469,15 @@ function SellerProfileEditor() {
               bottomAction={wizard && !introOpen ? action : undefined}
             >
               <View style={{ gap: designTokens.space.x5 }}>
+                {autosaveMessage ? (
+                  <AppText
+                    role="caption"
+                    tone="secondary"
+                    accessibilityLiveRegion="polite"
+                  >
+                    {autosaveMessage}
+                  </AppText>
+                ) : null}
                 {profile?.lastModerationReason ? (
                   <AppText role="bodySmall" tone="danger">
                     {profile.lastModerationReason}

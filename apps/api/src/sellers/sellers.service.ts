@@ -9,6 +9,7 @@ import { PrismaService, runTradeMutation } from '../core/database';
 import { assertActiveAdmin } from '../admin/admin-authorization';
 import {
   assertReadyMedia,
+  retireStagingAssets,
   schedulePublication,
   scheduleRevocation,
 } from '../core/media/publication';
@@ -133,12 +134,6 @@ export class SellersService {
       !author.user.emailVerifiedAt
     )
       stateConflict();
-    if (
-      await tx.mediaAsset.count({
-        where: { authorId, kind: 'AVATAR', state: 'STAGING' },
-      })
-    )
-      stateConflict();
     await assertReadyMedia(tx, { kind: 'author', authorId });
   }
   async submit(actor: MutationActor, expectedVersion: number) {
@@ -150,6 +145,7 @@ export class SellersService {
         actor.sessionVersion,
       );
       await this.assertRequirements(tx, author.id);
+      await retireStagingAssets(tx, { kind: 'author', authorId: author.id });
       await tx.author.update({
         where: { id: author.id },
         data: { status: 'PENDING_REVIEW', contentVersion: { increment: 1 } },

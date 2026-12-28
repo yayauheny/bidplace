@@ -9,6 +9,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { createSellerFixture } from './support/e2e-fixtures';
 import { e2eDatabaseURL } from './support/e2e-env';
 import { authenticatedPage } from './support/auth-session';
+import { mockSessionHeaders } from './support/mock-session';
 import { fillControl } from './support/fill-control';
 import { productWizardStepOneIncompleteMessage } from '../src/features/sellers/product-draft-wizard';
 
@@ -761,6 +762,7 @@ test('photo grid keeps Figma geometry, actions and continuation across viewport 
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/auth/me')
       return route.fulfill({
+        headers: mockSessionHeaders,
         json: {
           user: {
             id: workId,

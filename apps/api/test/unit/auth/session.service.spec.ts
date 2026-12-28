@@ -31,17 +31,18 @@ function fixture(overrides: Record<string, unknown> = {}) {
   const service = new SessionService(syntheticServerEnv(), prisma as never);
   services.push(service);
   const request = {
-    headers: {},
+    headers: { 'x-bidplace-session': '11111111-1111-4111-8111-111111111111' },
     sessionID: 'synthetic-session-id',
     session: {
       principal: {
         userId: user.id,
+        binding: '11111111-1111-4111-8111-111111111111',
         version: 2,
         authenticatedAt: Date.now(),
         expiresAt: Date.now() + 100_000,
       },
     },
-  } as SessionRequest;
+  } as unknown as SessionRequest;
   return { service, request, prisma, user };
 }
 
@@ -71,35 +72,36 @@ describe('server session authentication', () => {
     expect(prisma.user.findUnique).not.toHaveBeenCalled();
   });
 
-  it('keeps anonymous public reads but rejects supplied invalid credentials', async () => {
-    const { service, request } = fixture();
+  it('unbound optional reads remain public, but explicit stale credentials are rejected', async () => {
+    const { service, request, prisma } = fixture();
+    delete request.headers['x-bidplace-session'];
+    await expect(service.authenticate(request, 'optional')).resolves.toBe(true);
+    expect(request.auth).toBeUndefined();
+    expect(prisma.user.findUnique).not.toHaveBeenCalled();
     delete request.session.principal;
-    await expect(service.authenticate(request, true)).resolves.toBe(true);
-    request.headers.cookie = 'bidplace_session=invalid';
-    await expect(service.authenticate(request, true)).rejects.toBeInstanceOf(
-      UnauthorizedException,
-    );
-    request.headers.cookie = 'bidplace_session=%E0%A4%A';
-    await expect(service.authenticate(request, true)).rejects.toBeInstanceOf(
-      UnauthorizedException,
-    );
-    request.headers.cookie = undefined;
+    for (const cookie of ['bidplace_session=invalid', 'bidplace_session=%E0%A4%A']) {
+      request.headers.cookie = cookie;
+      await expect(service.authenticate(request, 'optional')).resolves.toBe(true);
+      expect(request.auth).toBeUndefined();
+    }
+    request.headers['x-bidplace-session'] = '11111111-1111-4111-8111-111111111111';
+    await expect(service.authenticate(request, 'optional')).rejects.toMatchObject({ apiCode: 'SESSION_CHANGED', status: 401 });
+    delete request.headers['x-bidplace-session'];
     request.headers.authorization = 'Bearer legacy';
-    await expect(service.authenticate(request, true)).rejects.toBeInstanceOf(
-      UnauthorizedException,
-    );
+    await expect(service.authenticate(request, 'optional')).rejects.toBeInstanceOf(UnauthorizedException);
   });
 
   it('does not authenticate pending onboarding', async () => {
     const { service, request } = fixture();
     delete request.session.principal;
+    delete request.headers['x-bidplace-session'];
     request.session.authFlow = {
       kind: 'registration',
       email: 'pending@example.test',
       bindingHash: 'a'.repeat(64),
       expiresAt: Date.now() + 10000,
     };
-    await expect(service.authenticate(request, true)).resolves.toBe(true);
+    await expect(service.authenticate(request, 'optional')).resolves.toBe(true);
     await expect(service.authenticate(request)).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
@@ -142,6 +144,7 @@ describe('server session authentication', () => {
       new SessionAuthGuard(service).canActivate(context as never),
     ).rejects.toBeInstanceOf(UnauthorizedException);
     delete request.session.principal;
+    delete request.headers['x-bidplace-session'];
     await expect(
       new OptionalSessionAuthGuard(service).canActivate(context as never),
     ).resolves.toBe(true);
