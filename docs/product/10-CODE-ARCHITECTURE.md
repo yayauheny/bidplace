@@ -16,6 +16,21 @@
 - **Совместимость:** сначала чистый локальный baseline, потом API/контракты/jobs,
   mobile UI и проверки; перенос существующих данных и production — отдельный этап.
 
+## Identity owner (Wave 1, implemented locally)
+
+The `auth` module owns session continuations, proof consumption, account and
+legal-evidence transactions. `AuthAbuseModule` owns typed ENV policy, issuance,
+verification and per-scope persistent limits; `RateLimitModule` owns the
+atomic counter store. No persistent auth-flow/operation ledger. For mutations
+that affect trade/publication eligibility, acquire the single
+`runTradeMutation` gate before `revokeAccountChallenges` and the user write.
+The session store uses a separate bounded transaction-scoped lease connection;
+external SMTP/OIDC work occurs outside it. Operational details and retry
+semantics live in the [auth](../../apps/api/src/auth/README.md) and
+[auth-abuse](../../apps/api/src/antifraud/auth/README.md) module docs.
+Admin and commerce migration must reuse these owners rather than copy checks.
+Current scope verification is recorded in [project status](11-PROJECT-STATUS.md).
+
 ## История технической реализации до DB-first
 
 Срез: 2026-10-31 и последующие записи до новой модели. Описания ниже сохраняют

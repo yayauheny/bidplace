@@ -71,7 +71,14 @@
 | `SERVICE_RULES_OWNER`, `SERVICE_RULES_CONTACT`, `SERVICE_RULES_TEXT` | ★ | Владелец, контакт и текст правил сервиса (`core/rules.ts`) | — | Деплой и API не стартуют |
 | `TURNSTILE_HOSTNAME` | ★ | Домен, для которого принимается токен Turnstile | — | Регистрация не проходит |
 | `TEST_EMAIL_BYPASS` | ★ | Должно быть `false` в облаке | false | Деплой отказывает при `true` |
-| `AUTH_MAIL_DAILY_BUDGET`, `AUTH_MAIL_MONTHLY_BUDGET` | | Потолок писем входа | 200 / 3000 | При превышении коды не отправляются |
+| `AUTH_MAIL_DAILY_BUDGET`, `AUTH_MAIL_MONTHLY_BUDGET` | | Total SMTP attempts per UTC day/month | 200 / 3000 | Shared across auth purposes; unknown and rejected attempts count; replay never spends twice |
+| `AUTH_MAIL_ADDRESS_DAILY_LIMIT`, `AUTH_MAIL_IP_HOURLY_LIMIT` | | Address / IP admission per 24h / 1h window | 10 / 20 | Rate-limit even neutral nonexistent-account requests |
+| `AUTH_MAIL_RESEND_DELAYS_SECONDS` | | Resend delay sequence, seconds | 60,120,300 | Persists across new browser flows, final delay repeats |
+| `AUTH_MAIL_BUDGET_ALERT_PERCENT` | | Operator warning threshold | 80 | 1–99%, safe aggregate warning only |
+| `AUTH_OTP_TTL_SECONDS`, `AUTH_OTP_MAX_ATTEMPTS` | | Email code life / failure limit | 600 / 5 | TTL ≤900 seconds; attempts ≤10 |
+| `AUTH_OTP_INPUT_DELAYS_SECONDS`, `AUTH_OTP_PAUSE_SECONDS` | | OTP delay sequence / hard pause, seconds | 0,2,10,30 / 300 | Retry deadlines, no server-side sleep |
+| `AUTH_LOGIN_WINDOW_SECONDS`, `AUTH_LOGIN_INPUT_DELAYS_SECONDS` | | Password failure window / delay sequence, seconds | 900 / 0,0,5,15,30 | Initial zero delays allowed, sequence nondecreasing |
+| `AUTH_LOGIN_TURNSTILE_AFTER`, `AUTH_LOGIN_PAUSE_AFTER`, `AUTH_LOGIN_PAUSE_SECONDS` | | CAPTCHA threshold / pair pause threshold / pause seconds | 5 / 10 / 300 | Counts at most 30; pause only email/IP pair |
 | `ANALYTICS_INGEST_ENABLED` | | Приём событий аналитики сервером | true вне тестов | — |
 | `MEDIA_STORAGE_PROVIDER` | ★ | `s3` в проде | postgres | API не стартует |
 | `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_PUBLIC_BUCKET` | ★ | R2: приватный и публичный бакеты (разные) | — | Фото |

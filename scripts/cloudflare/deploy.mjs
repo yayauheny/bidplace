@@ -11,6 +11,8 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  authMailBudgets,
+  optionalAuthPolicySettings,
   workerSecrets,
   optionalContainerSettings,
 } from '../../deploy/cloudflare/src/environment.ts';
@@ -32,6 +34,8 @@ const PRODUCTION_SESSION_SECRET_MIN_LENGTH = 32;
 const GATE_ONLY_ENV = [
   ...workerSecrets,
   ...optionalContainerSettings,
+  ...authMailBudgets,
+  ...optionalAuthPolicySettings,
   'DATABASE_URL_UNPOOLED',
   'NEON_DIRECT_URL',
   'CLOUDFLARE_API_TOKEN',
@@ -154,7 +158,7 @@ export function assertSecretsFile(file, checkoutRoot) {
   }
 }
 
-export function writeProductionConfig(rules, tickCron = process.env.TICK_CRON) {
+export function writeProductionConfig(rules, env = process.env) {
   const owner = assertRuleValue('SERVICE_RULES_OWNER', rules?.owner);
   const contact = assertRuleValue('SERVICE_RULES_CONTACT', rules?.contact);
   const text = assertRulesText(rules?.text);
@@ -162,7 +166,12 @@ export function writeProductionConfig(rules, tickCron = process.env.TICK_CRON) {
   full.env.production.vars.SERVICE_RULES_OWNER = owner;
   full.env.production.vars.SERVICE_RULES_CONTACT = contact;
   full.env.production.vars.SERVICE_RULES_TEXT = text;
-  configureTickSchedule(full.env.production, tickCron);
+  const { vars } = full.env.production;
+  for (const name of [...authMailBudgets, ...optionalAuthPolicySettings]) {
+    // --keep-vars preserves omitted bindings. Explicitly clear removed overrides.
+    vars[name] = env[name] || vars[name] || '';
+  }
+  configureTickSchedule(full.env.production, env.TICK_CRON);
   // Wrangler preserves deployed schedules when triggers are omitted.
   full.env.production.triggers ??= { crons: [] };
   validateConfig(full.env.production);

@@ -1,183 +1,95 @@
+import { createHash } from 'node:crypto';
 import { ApiErrorCode } from '@bidplace/contracts';
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
-import { createHash } from 'node:crypto';
-
 import {
-  AntifraudService,
+  AUTH_HTTP_GUARDS,
+  AuthAbuseService,
   resolveClientIp,
   type ClientIpRequest,
+  RateLimitService,
 } from '../antifraud';
+
 import { PasswordHasherService } from '../auth/password-hasher.service';
 import { SERVER_ENV, type ServerEnv } from '../core/config';
-import { PrismaService } from '../core/database';
+import { PrismaService, runTradeMutation } from '../core/database';
 import { AppException } from '../core/errors';
-
 export type PasswordResetRequestContext = ClientIpRequest & {
   turnstileToken: string;
   idempotencyKey: string;
 };
-
-function hashToken(token: string): string {
-  return createHash('sha256').update(token).digest('hex');
-}
-
+const invalid = () =>
+  new AppException({
+    status: HttpStatus.BAD_REQUEST,
+    code: ApiErrorCode.PASSWORD_RESET_INVALID,
+    message: 'Password reset link is invalid or expired',
+  });
 @Injectable()
 export class PasswordResetService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly passwordHasher: PasswordHasherService,
     @Inject(SERVER_ENV) private readonly env: ServerEnv,
-    private readonly abuse: AntifraudService,
+    private readonly abuse: AuthAbuseService,
+    private readonly rate: RateLimitService,
   ) {}
-
   async requestReset(
     email: string,
     context: PasswordResetRequestContext,
   ): Promise<void> {
     const ip = resolveClientIp(context, this.env.TRUST_PROXY);
-    if (!await this.consumeForgotIpLimit(ip)) return;
-
-    await this.abuse.sendPasswordReset({
-      email,
+    if (
+      !(await this.rate.consume(
+        'password-reset:request:ip',
+        createHash('sha256').update(ip).digest('hex'),
+        AUTH_HTTP_GUARDS.proofRequest.limit,
+        AUTH_HTTP_GUARDS.proofRequest.windowMs,
+      ))
+    )
+      return;
+    await this.abuse.issueChallenge({
+      purpose: 'RESET_PASSWORD',
+      email: email.trim().toLowerCase(),
       turnstileToken: context.turnstileToken,
       idempotencyKey: context.idempotencyKey,
       ip,
     });
   }
-
   async resetPassword(
     token: string,
     password: string,
     context?: ClientIpRequest,
   ): Promise<void> {
     const ip = resolveClientIp(context, this.env.TRUST_PROXY);
-    await this.consumeResetLimits(ip);
-
-    const tokenHash = hashToken(token.trim());
-    const now = new Date();
-
-    const record = await this.prisma.passwordResetToken.findUnique({
-      where: { tokenHash },
-      include: {
-        user: {
-          select: {
-            id: true,
-            status: true,
-          },
-        },
-      },
-    });
-
-    if (!record || record.usedAt || record.expiresAt <= now) {
-      throw new AppException({
-        status: HttpStatus.BAD_REQUEST,
-        code: ApiErrorCode.PASSWORD_RESET_INVALID,
-        message: 'Password reset link is invalid or expired',
-      });
-    }
-
-    if (record.user.status !== 'active') {
-      throw new AppException({
-        status: HttpStatus.BAD_REQUEST,
-        code: ApiErrorCode.PASSWORD_RESET_INVALID,
-        message: 'Password reset link is invalid or expired',
-      });
-    }
-
-    const passwordHash = await this.passwordHasher.hash(password);
-
-    const updated = await this.prisma.$transaction(async (tx) => {
-      await this.abuse.lockAbuseUser(tx, record.userId);
-      const current = await tx.passwordResetToken.findUnique({
-        where: { id: record.id },
-        select: {
-          id: true,
-          usedAt: true,
-          expiresAt: true,
-          user: { select: { status: true } },
-        },
-      });
-      const consumedAt = new Date();
-      if (
-        !current ||
-        current.usedAt ||
-        current.expiresAt <= consumedAt ||
-        current.user.status !== 'active'
-      ) {
-        return false;
-      }
-
-      const consumed = await tx.passwordResetToken.updateMany({
-        where: {
-          id: current.id,
-          usedAt: null,
-          expiresAt: { gt: consumedAt },
-        },
-        data: { usedAt: consumedAt },
-      });
-
-      if (consumed.count !== 1) {
-        return false;
-      }
-
-      await tx.passwordResetToken.updateMany({
-        where: {
-          userId: record.userId,
-          usedAt: null,
-          id: { not: record.id },
-        },
-        data: { usedAt: consumedAt },
-      });
-
-      await tx.emailVerificationCode.updateMany({
-        where: { userId: record.userId, usedAt: null },
-        data: { usedAt: consumedAt },
-      });
-      await tx.authFlow.updateMany({
-        where: {
-          userId: record.userId,
-          stage: { notIn: ['complete', 'cancelled', 'failed'] },
-        },
-        data: { stage: 'cancelled', verifier: null, nonce: null },
-      });
-      await tx.externalIdentity.deleteMany({
-        where: { userId: record.userId, activatedAt: null },
-      });
-      await tx.user.update({
-        where: { id: record.userId },
-        data: {
-          passwordHash,
-          sessionVersion: { increment: 1 },
-        },
-      });
-
-      return true;
-    });
-
-    if (!updated) {
-      throw new AppException({
-        status: HttpStatus.BAD_REQUEST,
-        code: ApiErrorCode.PASSWORD_RESET_INVALID,
-        message: 'Password reset link is invalid or expired',
-      });
-    }
-  }
-
-  private consumeForgotIpLimit(ip: string): Promise<boolean> {
-    return this.abuse.consumeRateLimit(
-      `password-reset:request:ip:${ip}`,
-      10,
-      60_000,
-    );
-  }
-
-  private async consumeResetLimits(ip: string): Promise<void> {
-    if (!await this.abuse.consumeRateLimit(`password-reset:reset:ip:${ip}`, 20, 60_000)) {
+    if (
+      !(await this.rate.consume(
+        'password-reset:reset:ip',
+        createHash('sha256').update(ip).digest('hex'),
+        AUTH_HTTP_GUARDS.passwordLogin.limit,
+        AUTH_HTTP_GUARDS.passwordLogin.windowMs,
+      ))
+    )
       throw new AppException({
         status: HttpStatus.TOO_MANY_REQUESTS,
         code: ApiErrorCode.RATE_LIMITED,
         message: 'Too many requests',
       });
-    }
+    const raw = token.trim();
+    if (!/^[a-f0-9]{64}$/.test(raw)) throw invalid();
+    await this.abuse.assertPasswordResetToken(raw);
+    const passwordHash = await this.passwordHasher.hash(password);
+    await runTradeMutation(this.prisma, async (tx) => {
+      const proof = await this.abuse.consumePasswordReset(tx, raw);
+      const user = await tx.user.findUnique({
+        where: { id: proof.userId },
+        select: { id: true, status: true, email: true },
+      });
+      if (!user || user.status !== 'ACTIVE' || user.email !== proof.email)
+        throw invalid();
+      await this.abuse.revokeAccountChallenges(tx, user.id);
+      await tx.user.update({
+        where: { id: user.id },
+        data: { passwordHash, sessionVersion: { increment: 1 } },
+      });
+    });
   }
 }

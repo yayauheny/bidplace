@@ -62,7 +62,7 @@ const userB = {
   displayName: 'Author B',
 };
 
-let refreshSession: (() => Promise<unknown>) | null = null;
+let refreshSession: ((options?: { signal?: AbortSignal; expectedEmail?: string }) => Promise<unknown>) | null = null;
 let login: ((
   input: { email: string; password: string },
   options?: { signal?: AbortSignal },
@@ -141,6 +141,45 @@ describe('AuthProvider.refreshSession identity', () => {
 
     expect(queryClient.getQueryData(authKeys.session)).toMatchObject({ id: userA.id });
     expect(queryClient.getQueryData(['products', 'list'])).toEqual({ page: 1 });
+    view.unmount();
+  });
+
+  it('discards a late verification recovery after abort or a different expected identity', async () => {
+    const queryClient = client();
+    harness.me.mockResolvedValue({ user: userA });
+    const view = mount(queryClient);
+    await settleInitialSession(view);
+    const epoch = currentAuthEpoch(queryClient);
+    const controller = new AbortController();
+    const late = deferred<{ user: typeof userB }>(controller.signal, false);
+    harness.me.mockReturnValueOnce(late.promise);
+    const recovery = refreshSession?.({ signal: controller.signal, expectedEmail: userB.email });
+    controller.abort();
+    await act(async () => {
+      late.resolve({ user: userB });
+      await expect(recovery).resolves.toBeNull();
+    });
+    harness.me.mockResolvedValueOnce({ user: userB });
+    await act(async () => {
+      await expect(refreshSession?.({ expectedEmail: userA.email })).resolves.toBeNull();
+    });
+    expect(currentAuthEpoch(queryClient)).toBe(epoch);
+    expect(queryClient.getQueryData(authKeys.session)).toMatchObject({ id: userA.id });
+    view.unmount();
+  });
+
+  it('does not rotate an already anonymous epoch when the recovered session does not exist', async () => {
+    const queryClient = client();
+    queryClient.setQueryData(authKeys.session, null);
+    harness.me.mockRejectedValue(new ApiClientError('No session', { kind: 'unauthorized', status: 401 }));
+    const view = mount(queryClient);
+    await flush();
+    const epoch = currentAuthEpoch(queryClient);
+    await act(async () => {
+      await expect(refreshSession?.({ expectedEmail: userA.email })).resolves.toBeNull();
+    });
+    expect(currentAuthEpoch(queryClient)).toBe(epoch);
+    expect(queryClient.getQueryData(authKeys.session)).toBeNull();
     view.unmount();
   });
 

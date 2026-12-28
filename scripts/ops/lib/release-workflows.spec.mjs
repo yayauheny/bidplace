@@ -26,6 +26,30 @@ test('Verify retains general pull request coverage and release branch pushes', a
   assert.match(workflow, /cancel-in-progress: true/);
 });
 
+test('auth CI selectors cover the migrated suites and use an explicit isolated database', async () => {
+  const workflow = await readFile(resolve(root, '.github/workflows/verify.yml'), 'utf8');
+  const release = await readFile(resolve(root, '.github/workflows/portfolio-release-gate.yml'), 'utf8');
+  for (const config of [workflow, release]) {
+    assert.match(config, /INTEGRATION_DATABASE_URL: postgresql:\/\/auction:auction@(?:127\.0\.0\.1|localhost):5432\/bidplace_integration\?schema=public/);
+    assert.doesNotMatch(config, /AUTH_ABUSE_TEST_DATABASE_URL|bidplace_auth_abuse_test/);
+  }
+  for (const file of [
+    'test/unit/auth/auth.service.spec.ts',
+    'test/unit/auth/auth.controller.spec.ts',
+    'test/unit/auth/legal-documents.spec.ts',
+    'test/integration/auth-abuse.integration.spec.ts',
+    'test/integration/rate-limit.integration.spec.ts',
+    'test/integration/identity-http-wave1.integration.spec.ts',
+    'test/integration/identity-recovery-wave1.integration.spec.ts',
+  ]) {
+    assert.ok(workflow.includes(file), `Missing auth CI selector: ${file}`);
+    await readFile(resolve(root, 'apps/api', file));
+  }
+  assert.doesNotMatch(workflow, /src\/auth\/.*\.spec\.ts|(?:auth-transport|social-auth|password-reset)\.integration\.spec\.ts/);
+  assert.doesNotMatch(workflow, /test\/manual\/identity-browser-harness\.spec\.ts/);
+  assert.match(workflow, /github\.head_ref == 'feature\/mvp-schema-simplification'/);
+});
+
 test('manual production deploy accepts main and configures the same Workers CI branch', async () => {
   const workflow = await readFile(resolve(root, '.github/workflows/production-deploy.yml'), 'utf8');
   assert.match(workflow, /workflow_dispatch:/);

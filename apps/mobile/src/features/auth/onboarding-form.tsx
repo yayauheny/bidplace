@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { View } from 'react-native';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import { ApiClientError } from '@bidplace/api-client';
 import { designTokens } from '@bidplace/design-tokens';
@@ -8,7 +8,7 @@ import {
   ApiErrorCode,
   onboardingRequestSchema,
   type LegalDocumentId,
-  type LegalDocumentsResponse,
+  type User,
 } from '@bidplace/contracts';
 import {
   AppText,
@@ -27,6 +27,8 @@ import {
 } from './auth-legal-text';
 import { LegalDocumentViewer } from './legal-document-viewer';
 import { createOperationKey } from './recovery-operation';
+import { registrationLegalConfirmation } from './auth-dismissal';
+import { legalVersionStale, retainMailRequestKey, uncertainAuthOutcome, useAuthCooldown } from './auth-cooldown';
 import { useAuthFlowAction } from './use-auth-flow-action';
 import { useAuthSheetComplete, useAuthSheetGuard } from './auth-sheet-context';
 import { useInvisibleTurnstile } from './turnstile-widget';
@@ -35,6 +37,7 @@ import { getSafeRedirect } from './auth-redirect';
 
 export function OnboardingForm() {
   const api = useApiClient();
+  const queryClient = useQueryClient();
   const { getToken } = useInvisibleTurnstile('email_verification');
   const auth = useAuth();
   const router = useRouter();
@@ -43,14 +46,15 @@ export function OnboardingForm() {
   const queueCompletion = useAuthFlowCompletion(action.busy);
   const [email, setEmail] = useState('');
   const [slug, setSlug] = useState('');
-  const [consent, setConsent] = useState(false);
+  const [consentedVersion, setConsentedVersion] = useState<string | null>(null);
+  const [rejectedLegalVersion, setRejectedLegalVersion] = useState<string | null>(null);
+  const [retryKnownReservation, setRetryKnownReservation] = useState(false);
   const [code, setCode] = useState('');
 
   const [now, setNow] = useState(Date.now());
   const [legalOpen, setLegalOpen] = useState<LegalDocumentId | null>(null);
-  const [documents, setDocuments] = useState<LegalDocumentsResponse | null>(
-    null,
-  );
+  const sendCooldown = useAuthCooldown(email.trim().toLowerCase());
+  const verifyCooldown = useAuthCooldown(email.trim().toLowerCase());
   const emailEdited = useRef(false);
   const sendKey = useRef<string | null>(null);
   const verifyKey = useRef<string | null>(null);
@@ -69,6 +73,16 @@ export function OnboardingForm() {
     retry: false,
     gcTime: 0,
   });
+  const legal = useQuery({
+    queryKey: [...authKeys.onboarding, 'legal'],
+    queryFn: ({ signal }) => api.auth.getLegalDocuments({ signal }),
+    enabled: state.data?.stage === 'profile',
+    retry: false,
+    gcTime: 0,
+  });
+  const documents = !legal.isError && legal.data?.version !== rejectedLegalVersion ? legal.data ?? null : null;
+  const legalConfirmation = registrationLegalConfirmation(documents);
+  const consent = documents !== null && consentedVersion === documents.version;
   const verification = useQuery({
     queryKey: authKeys.onboardingEmail,
     queryFn: ({ signal }) => api.auth.onboardingEmailState({ signal }),
@@ -90,30 +104,28 @@ export function OnboardingForm() {
   const finish = async (
     result: Awaited<ReturnType<typeof api.auth.completeOnboarding>>,
     isCurrent: () => boolean,
+    signal: AbortSignal,
   ) => {
     if (result.next === 'email') {
       await state.refetch();
       return;
     }
-    const installed = await auth.refreshSession();
+    const current = queryClient.getQueryData<User | null>(authKeys.session);
+    const installed = current?.id === result.user.id ? current :
+      await auth.refreshSession({ signal, expectedEmail: result.user.email });
     if (!isCurrent() || installed?.id !== result.user.id) return;
     const destination = getSafeRedirect(result.returnPath);
     queueCompletion(result.user.id, destination);
   };
   const submit = () => {
-    if (!consent) {
+    if (!consent || !legalConfirmation || legal.isFetching) {
       action.setError('Подтвердите документы и возраст 18+.');
       return;
     }
     const parsed = onboardingRequestSchema.safeParse({
       email,
       slug,
-      legal: {
-        agreement: { confirmed: true },
-        privacy: { confirmed: true },
-        dataConsent: { confirmed: true },
-        age18Confirmed: true,
-      },
+      legal: legalConfirmation,
     });
     if (!parsed.success) {
       action.setError(
@@ -124,9 +136,24 @@ export function OnboardingForm() {
     void action.run(
       (signal) => api.auth.completeOnboarding(parsed.data, { signal }),
       finish,
+      (error) => {
+        if (legalVersionStale(error)) {
+          setConsentedVersion(null);
+          setRejectedLegalVersion(documents?.version ?? null);
+          void legal.refetch();
+          return 'Условия обновились. Ознакомьтесь с новой редакцией и подтвердите её.';
+        }
+      },
     );
   };
-  const send = () => {
+  const send = (newIntent = false) => {
+    const replay = retryKnownReservation && !newIntent && sendKey.current !== null;
+    if (action.busy || sendCooldown.pending() || (!replay && resendSeconds > 0)) return;
+    if (newIntent && retryKnownReservation) {
+      if (!server || verification.isError || verification.isFetching) return;
+      sendKey.current = null;
+      setRetryKnownReservation(false);
+    }
     sendKey.current ??= createOperationKey();
     void action.run(
       async (signal, isCurrent) => {
@@ -148,52 +175,61 @@ export function OnboardingForm() {
             failure.code === ApiErrorCode.MAIL_REJECTED
           ) {
             sendKey.current = null;
+            setRetryKnownReservation(false);
             await verification.refetch();
           }
-          if (
-            failure instanceof ApiClientError &&
-            failure.kind !== 'network' &&
-            failure.kind !== 'server'
-          )
+          if (isCurrent() && !retainMailRequestKey(failure)) {
             sendKey.current = null;
+            setRetryKnownReservation(false);
+          }
           throw failure;
         }
       },
       async (result) => {
         if (!result) return;
-        sendKey.current = null;
+        if (result.delivery === 'unknown') {
+          setRetryKnownReservation(true);
+        } else {
+          sendKey.current = null;
+          setRetryKnownReservation(false);
+        }
+        if (!replay) {
+          verifyKey.current = null;
+          setCode('');
+        }
         await verification.refetch();
       },
+      (error) => { sendCooldown.apply(error, offset); },
     );
   };
   const verify = () => {
+    if (verifyCooldown.pending() || paused || code.length !== 6) return;
     verifyKey.current ??= createOperationKey();
-    void action.run(async (signal) => {
+    void action.run(async (signal, isCurrent) => {
       try {
         return await api.auth.verifyOnboardingEmail(
           { code, idempotencyKey: verifyKey.current! },
           { signal },
         );
       } catch (failure) {
-        if (
-          failure instanceof ApiClientError &&
-          failure.kind !== 'network' &&
-          failure.kind !== 'server'
-        ) {
+        if (isCurrent()) {
           verifyKey.current = null;
-          void verification.refetch();
+          if (uncertainAuthOutcome(failure)) {
+            const recovered = await auth.refreshSession({ signal, expectedEmail: email }).catch(() => null);
+            if (recovered && !signal.aborted) {
+              return { next: 'authenticated' as const, user: recovered, returnPath: state.data?.returnPath ?? '/' };
+            }
+            if (isCurrent()) void state.refetch();
+          }
+          if (isCurrent()) void verification.refetch();
         }
         throw failure;
       }
-    }, finish);
+    }, finish, (error) => { verifyCooldown.apply(error, offset); });
   };
   const openLegal = (id: LegalDocumentId) => {
     setLegalOpen(id);
-    if (!documents)
-      void action.run(
-        (signal) => api.auth.getLegalDocuments({ signal }),
-        (result) => setDocuments(result),
-      );
+    if (!documents && !legal.isFetching) void legal.refetch();
   };
   const server = verification.data;
   const offset = useMemo(
@@ -205,12 +241,14 @@ export function OnboardingForm() {
     Date.parse(server?.quotaResetsAt ?? '') || 0,
   );
   const resendSeconds = Math.max(
-    0,
+    0, sendCooldown.seconds,
     Math.ceil((resendAt + offset - now) / 1000),
   );
-  const paused = Boolean(
-    server?.pausedUntil && Date.parse(server.pausedUntil) + offset > now,
+  const pauseSeconds = Math.max(
+    verifyCooldown.seconds,
+    Math.ceil(((Date.parse(server?.pausedUntil ?? '') || 0) + offset - now) / 1000),
   );
+  const paused = pauseSeconds > 0;
   if (state.isPending)
     return <AppText role="bodySmall">Загружаем регистрацию…</AppText>;
   if (state.isError || state.data === null)
@@ -253,17 +291,21 @@ export function OnboardingForm() {
           />
           <AuthConsentCheckbox
             checked={consent}
+            disabled={!legalConfirmation || legal.isFetching}
             label={registrationConsentLabel}
-            onChange={setConsent}
+            onChange={(checked) => setConsentedVersion(checked ? documents?.version ?? null : null)}
           >
             <RegistrationLegalText onOpenDocument={openLegal} />
           </AuthConsentCheckbox>
+          {!legalConfirmation && !legal.isFetching ? (
+            <TextButton label="Загрузить условия ещё раз" onPress={() => void legal.refetch()} />
+          ) : null}
           <PrimaryButton
             label="Завершить регистрацию"
             size="auth"
             width="full"
             loading={action.busy}
-            disabled={!consent || action.busy}
+            disabled={!consent || !legalConfirmation || legal.isFetching || action.busy}
             onPress={submit}
           />
         </>
@@ -301,31 +343,39 @@ export function OnboardingForm() {
             }}
           />
           <PrimaryButton
-            label="Подтвердить и войти"
+            label={paused ? `Повторить через ${pauseSeconds} с` : 'Подтвердить и войти'}
             size="auth"
             width="full"
             loading={action.busy}
             disabled={code.length !== 6 || paused || action.busy}
             onPress={verify}
           />
+          {retryKnownReservation ? (
+            <TextButton
+              label="Повторить тот же запрос"
+              disabled={action.busy || sendCooldown.seconds > 0}
+              onPress={() => send()}
+            />
+          ) : null}
           <TextButton
             label={
               resendSeconds > 0
-                ? `Запросить код через ${resendSeconds} с`
-                : 'Запросить код'
+                ? `Запросить ${retryKnownReservation ? 'новый ' : ''}код через ${resendSeconds} с`
+                : retryKnownReservation ? 'Запросить новый код' : 'Запросить код'
             }
             disabled={
               action.busy ||
               resendSeconds > 0 ||
-              !server
+              !server ||
+              (retryKnownReservation && (verification.isError || verification.isFetching))
             }
-            onPress={send}
+            onPress={() => send(retryKnownReservation)}
           />
           <AppText role="bodySmall" tone="secondary">
             {server?.sendStatus === 'accepted'
               ? 'Почтовый сервер принял письмо. Проверьте почту и «Спам».'
               : server?.sendStatus === 'unknown'
-                ? 'Результат отправки неизвестен. Проверьте почту перед повтором.'
+                ? 'Результат отправки неизвестен. Повтор того же запроса не отправит ещё одно письмо. Проверьте почту.'
                 : server?.sendStatus === 'rejected'
                   ? 'Запрос отклонён. Код не отправлялся.'
                   : 'Нажмите «Запросить код», чтобы получить письмо.'}
@@ -335,7 +385,7 @@ export function OnboardingForm() {
       {action.error ? (
         <AppText
           role="bodySmall"
-          tone="danger"
+          tone={paused || resendSeconds > 0 ? "secondary" : "danger"}
           accessibilityLiveRegion="polite"
         >
           {action.error}
@@ -357,7 +407,7 @@ export function OnboardingForm() {
       <LegalDocumentViewer
         selected={legalOpen}
         documents={documents}
-        loading={action.busy && legalOpen !== null}
+        loading={legal.isFetching && legalOpen !== null}
         onClose={() => setLegalOpen(null)}
       />
     </View>

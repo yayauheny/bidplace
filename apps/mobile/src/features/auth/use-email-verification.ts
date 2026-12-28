@@ -12,6 +12,7 @@ import { authKeys, currentAuthEpoch, readAuthEpoch, subscribeAuthEpoch } from '.
 import { useApiClient } from '../../providers/api-provider';
 import { useAuth } from '../../providers/auth-provider';
 import { createOperationKey } from './recovery-operation';
+import { authRetryDeadline, uncertainAuthOutcome } from './auth-cooldown';
 
 export type VerificationReason =
   | { kind: 'proof-failed' }
@@ -82,13 +83,6 @@ function localInstant(instant: string | null, offsetMs: number) {
   return parsed + offsetMs;
 }
 
-function detailInstant(details: unknown, key: 'retryAt' | 'pausedUntil') {
-  if (typeof details !== 'object' || details === null) return null;
-  if (!Object.prototype.hasOwnProperty.call(details, key)) return null;
-  const value = Reflect.get(details, key);
-  if (typeof value !== 'string' || Number.isNaN(Date.parse(value))) return null;
-  return value;
-}
 
 function isAbort(error: unknown): boolean {
   return (
@@ -145,8 +139,7 @@ function reasonFor(error: unknown): VerificationReason {
 }
 
 function uncertainSendFailure(error: unknown) {
-  if (!(error instanceof ApiClientError)) return true;
-  return error.kind === 'network';
+  return uncertainAuthOutcome(error);
 }
 
 function keepsKey(error: unknown) {
@@ -668,17 +661,11 @@ export function useEmailVerification(input: {
         uncertain: retainUncertain || (keep && uncertainSendFailure(error)),
       };
       setReason(reasonFor(error));
-      const instant = error instanceof ApiClientError
-        ? detailInstant(error.details, 'retryAt')
-        : null;
-      if (instant && error instanceof ApiClientError) {
-        const local = localInstant(instant, offsetMs.current);
-        if (error.code === ApiErrorCode.MAIL_COOLDOWN) {
-          setDeadlines((prev) => ({ ...prev, resendAvailableAt: local }));
-        }
-        if (error.code === ApiErrorCode.MAIL_QUOTA) {
-          setDeadlines((prev) => ({ ...prev, quotaResetsAt: local }));
-        }
+      const local = authRetryDeadline(error, Date.now(), offsetMs.current);
+      if (local !== null && error instanceof ApiClientError) {
+        setDeadlines((prev) => error.code === ApiErrorCode.MAIL_QUOTA
+          ? { ...prev, quotaResetsAt: Math.max(local, prev.quotaResetsAt ?? 0) }
+          : { ...prev, resendAvailableAt: Math.max(local, prev.resendAvailableAt ?? 0) });
       }
     } finally {
       releaseAction(controller);
@@ -733,20 +720,29 @@ export function useEmailVerification(input: {
         rejectedRef.current = entered;
         setRejectedCode(entered);
       }
-      const paused = error instanceof ApiClientError
-        ? detailInstant(error.details, 'pausedUntil')
-        : null;
-      if (paused && error instanceof ApiClientError && error.code === ApiErrorCode.OTP_PAUSED) {
+      const paused = authRetryDeadline(error, Date.now(), offsetMs.current);
+      if (paused !== null) {
         setDeadlines((prev) => ({
           ...prev,
-          pausedUntil: localInstant(paused, offsetMs.current),
+          pausedUntil: Math.max(paused, prev.pausedUntil ?? 0),
         }));
       }
       setReason(reasonFor(error));
+      if (uncertainAuthOutcome(error)) {
+        // A failed transport does not say whether verification succeeded.
+        try {
+          const state = await apiRef.current.auth.emailVerificationState({ signal: controller.signal });
+          if (!isCurrent(token, scope, controller.signal) || logicalEmail(state.email) !== scope.email) return;
+          applyState(state, Date.now());
+          if (state.verified) await finishVerified(token, scope, controller.signal);
+        } catch {
+          // The original uncertainty is already visible. Never auto-submit the code.
+        }
+      }
     } finally {
       releaseAction(controller);
     }
-  }, [finishVerified, isCurrent, openAction, readyScope, releaseAction]);
+  }, [applyState, finishVerified, isCurrent, openAction, readyScope, releaseAction]);
 
   const correct = useCallback(async () => {
     const draft = editingRef.current;

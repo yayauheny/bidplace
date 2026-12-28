@@ -21,6 +21,25 @@ const optionalNonEmptyStringEnvSchema = z.preprocess(
   z.string().min(1).optional(),
 );
 
+// Empty deployment variables retain safe defaults; explicit malformed values fail startup.
+const positiveAuthEnv = (fallback: number, max: number) => z.preprocess(
+  (value) => value === '' ? undefined : value,
+  z.coerce.number().int().positive().max(max).default(fallback),
+);
+
+const authDelayEnv = (defaults: number[], allowInitialZero: boolean) => z.preprocess(
+  (value) => value === '' || value === undefined
+    ? undefined
+    : typeof value === 'string' && /^\d+(?:,\d+)*$/.test(value)
+      ? value.split(',').map(Number)
+      : value,
+  z.array(z.number().int().min(allowInitialZero ? 0 : 1).max(3600))
+    .min(1).max(12)
+    .refine((values) => values.every((value, index) => index === 0 || value >= values[index - 1]!), 'Delay list must be nondecreasing')
+    .refine((values) => values.some((value) => value > 0), 'Delay list must include a positive delay')
+    .default(defaults),
+);
+
 const serverEnvSchema = z
   .object({
     NODE_ENV: z
@@ -80,14 +99,21 @@ const serverEnvSchema = z
       (value) => (value === '' ? undefined : value),
       z.enum(['cloudflare', 'test']).optional(),
     ),
-    AUTH_MAIL_DAILY_BUDGET: z.preprocess(
-      (value) => (value === '' || value === undefined ? undefined : value),
-      z.coerce.number().int().positive().default(200),
-    ),
-    AUTH_MAIL_MONTHLY_BUDGET: z.preprocess(
-      (value) => (value === '' || value === undefined ? undefined : value),
-      z.coerce.number().int().positive().default(3000),
-    ),
+    AUTH_MAIL_DAILY_BUDGET: positiveAuthEnv(200, 1_000_000),
+    AUTH_MAIL_MONTHLY_BUDGET: positiveAuthEnv(3000, 10_000_000),
+    AUTH_MAIL_ADDRESS_DAILY_LIMIT: positiveAuthEnv(10, 1000),
+    AUTH_MAIL_IP_HOURLY_LIMIT: positiveAuthEnv(20, 10_000),
+    AUTH_MAIL_RESEND_DELAYS_SECONDS: authDelayEnv([60, 120, 300], false),
+    AUTH_MAIL_BUDGET_ALERT_PERCENT: positiveAuthEnv(80, 99),
+    AUTH_OTP_TTL_SECONDS: positiveAuthEnv(600, 900),
+    AUTH_OTP_MAX_ATTEMPTS: positiveAuthEnv(5, 10),
+    AUTH_OTP_INPUT_DELAYS_SECONDS: authDelayEnv([0, 2, 10, 30], true),
+    AUTH_OTP_PAUSE_SECONDS: positiveAuthEnv(300, 3600),
+    AUTH_LOGIN_WINDOW_SECONDS: positiveAuthEnv(900, 86400),
+    AUTH_LOGIN_INPUT_DELAYS_SECONDS: authDelayEnv([0, 0, 5, 15, 30], true),
+    AUTH_LOGIN_TURNSTILE_AFTER: positiveAuthEnv(5, 30),
+    AUTH_LOGIN_PAUSE_AFTER: positiveAuthEnv(10, 30),
+    AUTH_LOGIN_PAUSE_SECONDS: positiveAuthEnv(300, 3600),
     TELEGRAM_BOT_TOKEN: z.string().optional(),
     TELEGRAM_WEBAPP_URL: z.string().url().optional(),
     ANALYTICS_WEB_ENABLED: z.enum(['true', 'false']).optional(),
@@ -119,6 +145,18 @@ const serverEnvSchema = z
     },
   )
   .superRefine((env, context) => {
+    if (env.AUTH_MAIL_DAILY_BUDGET > env.AUTH_MAIL_MONTHLY_BUDGET) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['AUTH_MAIL_DAILY_BUDGET'], message: 'Daily mail budget must not exceed monthly budget' });
+    }
+    if (env.AUTH_LOGIN_TURNSTILE_AFTER > env.AUTH_LOGIN_PAUSE_AFTER) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['AUTH_LOGIN_TURNSTILE_AFTER'], message: 'Turnstile threshold must not exceed login pause threshold' });
+    }
+    if (env.AUTH_OTP_PAUSE_SECONDS < Math.max(...env.AUTH_OTP_INPUT_DELAYS_SECONDS)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['AUTH_OTP_PAUSE_SECONDS'], message: 'OTP pause must not be shorter than its input delays' });
+    }
+    if (env.AUTH_LOGIN_PAUSE_SECONDS < Math.max(...env.AUTH_LOGIN_INPUT_DELAYS_SECONDS)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['AUTH_LOGIN_PAUSE_SECONDS'], message: 'Login pause must not be shorter than its input delays' });
+    }
     for (const provider of ['GOOGLE', 'TELEGRAM'] as const) {
       const values = [
         env[`${provider}_CLIENT_ID`],

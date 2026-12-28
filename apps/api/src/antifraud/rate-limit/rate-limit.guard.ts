@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { AuthPrincipal } from '@bidplace/contracts';
 import {
   CanActivate,
@@ -14,7 +15,7 @@ import {
   RATE_LIMIT_METADATA_KEY,
   type RateLimitOptions,
 } from './rate-limit.decorator';
-import { AntifraudService } from '../antifraud.service';
+import { RateLimitService } from './rate-limit.service';
 
 type RateLimitedRequest = {
   auth?: AuthPrincipal;
@@ -30,7 +31,7 @@ export class RateLimitGuard implements CanActivate {
   constructor(
     @Inject(Reflector)
     private readonly reflector: Pick<Reflector, 'getAllAndOverride'>,
-    @Inject(AntifraudService) private readonly antifraud: Pick<AntifraudService, 'consumeRateLimit'>,
+    @Inject(RateLimitService) private readonly limiter: Pick<RateLimitService, 'consume'>,
     @Optional() @Inject('RATE_LIMIT_TRUST_PROXY') trustProxy?: boolean,
   ) {
     this.trustProxy = trustProxy ?? false;
@@ -51,7 +52,8 @@ export class RateLimitGuard implements CanActivate {
 
     const request = context.switchToHttp().getRequest<RateLimitedRequest>();
     const key = this.buildKey(request, options);
-    const allowed = await this.antifraud.consumeRateLimit(
+    const allowed = await this.limiter.consume(
+      options.keyPrefix,
       key,
       options.limit,
       options.windowMs,
@@ -81,7 +83,7 @@ export class RateLimitGuard implements CanActivate {
         ? (request.params[options.resourceParam] ?? 'unknown')
         : 'global';
 
-    return `${options.keyPrefix}:${principal}:${resource}`;
+    return createHash('sha256').update(JSON.stringify([principal, resource])).digest('hex');
   }
 
   private resolveIp(request: RateLimitedRequest): string {

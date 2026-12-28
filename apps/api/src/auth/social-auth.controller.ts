@@ -30,7 +30,12 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { Response } from 'express';
-import { resolveClientIp, RateLimit, RateLimitGuard } from '../antifraud';
+import {
+  AUTH_HTTP_GUARDS,
+  resolveClientIp,
+  RateLimit,
+  RateLimitGuard,
+} from '../antifraud';
 import { SERVER_ENV, type ServerEnv } from '../core/config';
 import { parseBody } from '../core/validation';
 import { AuthFlowService, authFailureRedirect } from './auth-flow.service';
@@ -39,7 +44,11 @@ import { type SessionRequest } from './session.service';
 
 @Controller('auth')
 @UseGuards(RateLimitGuard)
-@RateLimit({ keyPrefix: 'auth:flow', limit: 60, windowMs: 60_000, scope: 'ip' })
+@RateLimit({
+  keyPrefix: 'auth:flow',
+  ...AUTH_HTTP_GUARDS.socialFlow,
+  scope: 'ip',
+})
 export class SocialAuthController {
   private readonly logger = new Logger(SocialAuthController.name);
   constructor(
@@ -122,6 +131,11 @@ export class SocialAuthController {
     );
   }
 
+  @RateLimit({
+    keyPrefix: 'auth:onboarding-email',
+    ...AUTH_HTTP_GUARDS.proofRequest,
+    scope: 'ip',
+  })
   @Post('onboarding/email/request')
   async requestEmail(@Body() body: unknown, @Req() request: SessionRequest) {
     return emailOtpRequestResponseSchema.parse({
@@ -134,14 +148,16 @@ export class SocialAuthController {
     });
   }
 
+  @RateLimit({
+    keyPrefix: 'auth:onboarding-verify',
+    ...AUTH_HTTP_GUARDS.proofVerify,
+    scope: 'ip',
+  })
   @Post('onboarding/email/verify')
   async verifyEmail(@Body() body: unknown, @Req() request: SessionRequest) {
     const input = parseBody(emailOtpVerifyRequestSchema, body);
     return onboardingResultSchema.parse(
-      await this.flows.verifyOnboarding(
-        request,
-        input.code,
-      ),
+      await this.flows.verifyOnboarding(request, input.code),
     );
   }
 
@@ -158,6 +174,11 @@ export class SocialAuthController {
     );
   }
 
+  @RateLimit({
+    keyPrefix: 'auth:login-email',
+    ...AUTH_HTTP_GUARDS.proofRequest,
+    scope: 'ip',
+  })
   @Post('email-login/request')
   async requestCode(@Body() body: unknown, @Req() request: SessionRequest) {
     return emailLoginRequestResponseSchema.parse(
@@ -169,11 +190,16 @@ export class SocialAuthController {
     );
   }
 
+  @RateLimit({
+    keyPrefix: 'auth:login-email-verify',
+    ...AUTH_HTTP_GUARDS.proofVerify,
+    scope: 'ip',
+  })
   @Post('email-login/verify')
   async verifyCode(@Body() body: unknown, @Req() request: SessionRequest) {
     const input = parseBody(emailOtpVerifyRequestSchema, body);
     return authResponseSchema.parse(
-      await this.flows.verifyLogin(request, input.code, input.idempotencyKey),
+      await this.flows.verifyLogin(request, input.code),
     );
   }
 }

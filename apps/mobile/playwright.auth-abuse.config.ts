@@ -47,6 +47,7 @@ export default defineConfig({
     'auth-lifecycle.spec.ts',
     'auth-layout.spec.ts',
     'auth-abuse.spec.ts',
+    'auth-wave1-live.spec.ts',
   ],
   timeout: 60_000,
   workers: 1,

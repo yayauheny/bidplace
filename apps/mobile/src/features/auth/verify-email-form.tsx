@@ -137,13 +137,13 @@ export function VerifyEmailForm({ redirectTo }: VerifyEmailFormProps) {
         />
       ) : null}
       {banner ? (
-        <AppText role="bodySmall" tone="danger" accessibilityLiveRegion="polite">
+        <AppText role="bodySmall" tone={paused || waitSeconds > 0 ? "secondary" : "danger"} accessibilityLiveRegion="polite">
           {banner}
         </AppText>
       ) : null}
       {ready ? (
         <PrimaryButton
-          label="Завершить"
+          label={paused ? `Повторить через ${verification.remaining.pause} с` : 'Завершить'}
           size="auth"
           width="full"
           loading={verification.verifying}

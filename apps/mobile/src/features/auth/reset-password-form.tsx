@@ -17,6 +17,7 @@ import {
 import { useApiClient } from '../../providers/api-provider';
 import { AuthPasswordField } from './auth-password-field';
 import { useAuthSheetGuard } from './auth-sheet-context';
+import { useAuthCooldown } from './auth-cooldown';
 import { resetPasswordFormSchema, type ResetPasswordFormValues } from './schemas';
 import { RESET_PASSWORD_SUCCESS_DESCRIPTION } from '../../lib/portfolio-copy';
 
@@ -30,6 +31,7 @@ export function ResetPasswordForm({ token }: { token: string | null }) {
     defaultValues: { password: '', confirmPassword: '' },
   });
   const watched = form.watch();
+  const cooldown = useAuthCooldown('reset-password');
   useAuthSheetGuard({
     dirty: Boolean(watched.password || watched.confirmPassword) && !submitted,
     busy: form.formState.isSubmitting,
@@ -53,6 +55,7 @@ export function ResetPasswordForm({ token }: { token: string | null }) {
   }
 
   const submit = form.handleSubmit(async (values) => {
+    if (cooldown.pending()) return;
     setSubmitError(null);
     try {
       await api.auth.resetPassword({
@@ -61,6 +64,10 @@ export function ResetPasswordForm({ token }: { token: string | null }) {
       });
       setSubmitted(true);
     } catch (error) {
+      if (cooldown.apply(error)) {
+        setSubmitError('Повторите попытку после короткой паузы.');
+        return;
+      }
       const code = getErrorCode(error);
       if (code === ApiErrorCode.PASSWORD_RESET_INVALID) {
         setSubmitError('Ссылка недействительна или устарела. Запросите новую.');
@@ -126,12 +133,13 @@ export function ResetPasswordForm({ token }: { token: string | null }) {
           )}
         />
         {submitError ? (
-          <AppText role="bodySmall" tone="danger" accessibilityLiveRegion="polite">
+          <AppText role="bodySmall" tone={cooldown.seconds > 0 ? "secondary" : "danger"} accessibilityLiveRegion="polite">
             {submitError}
           </AppText>
         ) : null}
         <PrimaryButton
-          label="Сохранить пароль"
+          label={cooldown.seconds > 0 ? `Повторить через ${cooldown.seconds} с` : 'Сохранить пароль'}
+          disabled={cooldown.seconds > 0}
           size="auth"
           width="full"
           loading={form.formState.isSubmitting}

@@ -1,4 +1,4 @@
-import type { RegisterRequest } from '@bidplace/contracts';
+import type { LegalDocumentsResponse, RegisterRequest } from '@bidplace/contracts';
 
 import { getSafeRedirect, type SafeRedirect } from './auth-redirect';
 
@@ -119,6 +119,22 @@ export function authLeaveDestination(redirectTo: SafeRedirect): SafeRedirect {
   return '/';
 }
 
+export function registrationLegalConfirmation(documents: LegalDocumentsResponse | null): RegisterRequest['legal'] | null {
+  if (!documents) return null;
+  const version = (id: 'agreement' | 'privacy' | 'data-consent') =>
+    documents.documents.find((document) => document.id === id)?.version;
+  const agreement = version('agreement');
+  const privacy = version('privacy');
+  const dataConsent = version('data-consent');
+  if (!agreement || !privacy || !dataConsent) return null;
+  return {
+    agreement: { confirmed: true, version: agreement },
+    privacy: { confirmed: true, version: privacy },
+    dataConsent: { confirmed: true, version: dataConsent },
+    age18Confirmed: true,
+  };
+}
+
 export function registerSubmission(values: {
   email: string;
   password: string;
@@ -128,7 +144,7 @@ export function registerSubmission(values: {
   privacyAcknowledged: boolean;
   dataConsentGiven: boolean;
   age18Confirmed: boolean;
-}): RegisterRequest {
+}, documents: LegalDocumentsResponse): RegisterRequest {
   if (
     !values.agreementAccepted ||
     !values.privacyAcknowledged ||
@@ -137,16 +153,12 @@ export function registerSubmission(values: {
   ) {
     throw new Error('Registration requires all legal confirmations');
   }
-  const request: RegisterRequest = {
+  const legal = registrationLegalConfirmation(documents);
+  if (!legal) throw new Error('Registration requires published legal document versions');
+  return {
     email: values.email,
     password: values.password,
     slug: values.slug,
-    legal: {
-      agreement: { confirmed: true },
-      privacy: { confirmed: true },
-      dataConsent: { confirmed: true },
-      age18Confirmed: true,
-    },
+    legal,
   };
-  return request;
 }

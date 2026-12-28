@@ -4,9 +4,7 @@ import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
 import { View } from 'react-native';
-import { ApiErrorCode } from '@bidplace/contracts';
 import { designTokens } from '@bidplace/design-tokens';
-import { ApiClientError } from '@bidplace/api-client';
 
 import { AppText, PrimaryButton, TextButton, TextField } from '../../components/ui';
 import { FigmaButton } from '../../components/figma/FigmaButton';
@@ -30,6 +28,7 @@ import {
   type RecoveryAttempt,
 } from './recovery-operation';
 import { useInvisibleTurnstile } from './turnstile-widget';
+import { retainMailRequestKey, useAuthCooldown } from './auth-cooldown';
 import { forgotPasswordFormSchema, type ForgotPasswordFormValues } from './schemas';
 
 type ForgotPasswordFormProps = { redirectTo?: SafeRedirect };
@@ -51,17 +50,7 @@ function aborted(error: unknown): boolean {
 }
 
 function recoveryAttempt(error: unknown): RecoveryAttempt {
-  if (!(error instanceof ApiClientError)) return 'uncertain';
-  if (
-    error.kind === 'network' ||
-    error.kind === 'server' ||
-    error.kind === 'unexpected_response' ||
-    error.code === ApiErrorCode.TURNSTILE_UNAVAILABLE ||
-    error.code === ApiErrorCode.TURNSTILE_FAILED
-  ) {
-    return 'uncertain';
-  }
-  return 'refused';
+  return retainMailRequestKey(error) ? 'uncertain' : 'refused';
 }
 
 export function ForgotPasswordForm({ redirectTo = '/' }: ForgotPasswordFormProps) {
@@ -86,6 +75,7 @@ export function ForgotPasswordForm({ redirectTo = '/' }: ForgotPasswordFormProps
     defaultValues: { email: '' },
   });
   const emailValue = form.watch('email');
+  const cooldown = useAuthCooldown(emailValue.trim().toLowerCase());
   useAuthSheetGuard({
     dirty: Boolean(emailValue) && !submitted,
     busy: form.formState.isSubmitting,
@@ -129,6 +119,7 @@ export function ForgotPasswordForm({ redirectTo = '/' }: ForgotPasswordFormProps
   }, [queryClient]);
 
   const submitRecovery = form.handleSubmit(async (values) => {
+    if (cooldown.pending()) return;
     setSubmitError(null);
     const startedSession =
       queryClient.getQueryData<{ id: string } | null>(authKeys.session)?.id ?? null;
@@ -185,6 +176,7 @@ export function ForgotPasswordForm({ redirectTo = '/' }: ForgotPasswordFormProps
       setSubmitted(true);
     } catch (error) {
       if (!owns(error)) return;
+      cooldown.apply(error);
       operation.current = recoveryAfter(issued, recoveryAttempt(error));
       const message = authRequestMessage(error);
       if (message) {
@@ -206,7 +198,7 @@ export function ForgotPasswordForm({ redirectTo = '/' }: ForgotPasswordFormProps
     }
   });
   const submit = () => {
-    if (submitting.current) return;
+    if (submitting.current || cooldown.pending()) return;
     submitting.current = true;
     void Promise.resolve(submitRecovery()).finally(() => {
       submitting.current = false;
@@ -255,12 +247,13 @@ export function ForgotPasswordForm({ redirectTo = '/' }: ForgotPasswordFormProps
           )}
         />
         {submitError ? (
-          <AppText role="bodySmall" tone="danger" accessibilityLiveRegion="polite">
+          <AppText role="bodySmall" tone={cooldown.seconds > 0 ? "secondary" : "danger"} accessibilityLiveRegion="polite">
             {submitError}
           </AppText>
         ) : null}
         <PrimaryButton
-          label="Отправить ссылку"
+          label={cooldown.seconds > 0 ? `Повторить через ${cooldown.seconds} с` : 'Отправить ссылку'}
+          disabled={cooldown.seconds > 0}
           size="auth"
           width="full"
           loading={form.formState.isSubmitting}

@@ -19,6 +19,28 @@ export const workerSecrets = [
   ...workerOnlySecrets,
 ] as const;
 
+export const authMailBudgets = [
+  'AUTH_MAIL_DAILY_BUDGET',
+  'AUTH_MAIL_MONTHLY_BUDGET',
+] as const;
+
+// Missing overrides use the API's validated policy defaults.
+export const optionalAuthPolicySettings = [
+  'AUTH_MAIL_ADDRESS_DAILY_LIMIT',
+  'AUTH_MAIL_IP_HOURLY_LIMIT',
+  'AUTH_MAIL_RESEND_DELAYS_SECONDS',
+  'AUTH_MAIL_BUDGET_ALERT_PERCENT',
+  'AUTH_OTP_TTL_SECONDS',
+  'AUTH_OTP_MAX_ATTEMPTS',
+  'AUTH_OTP_INPUT_DELAYS_SECONDS',
+  'AUTH_OTP_PAUSE_SECONDS',
+  'AUTH_LOGIN_WINDOW_SECONDS',
+  'AUTH_LOGIN_INPUT_DELAYS_SECONDS',
+  'AUTH_LOGIN_TURNSTILE_AFTER',
+  'AUTH_LOGIN_PAUSE_AFTER',
+  'AUTH_LOGIN_PAUSE_SECONDS',
+] as const;
+
 export const containerVariables = [
   'NODE_ENV',
   'APP_ENV',
@@ -40,8 +62,7 @@ export const containerVariables = [
   'PASSWORD_RESET_URL_BASE',
   'TURNSTILE_HOSTNAME',
   'TEST_EMAIL_BYPASS',
-  'AUTH_MAIL_DAILY_BUDGET',
-  'AUTH_MAIL_MONTHLY_BUDGET',
+  ...authMailBudgets,
   'ANALYTICS_INGEST_ENABLED',
   'MEDIA_STORAGE_PROVIDER',
   'S3_ENDPOINT',
@@ -63,8 +84,10 @@ export const optionalContainerSettings = [
   'TELEGRAM_REDIRECT_URI',
 ] as const;
 
+const optionalRuntimeSettings = [...optionalContainerSettings, ...optionalAuthPolicySettings] as const;
+
 export type RuntimeEnvironment = Partial<
-  Record<(typeof optionalContainerSettings)[number], string>
+  Record<(typeof optionalRuntimeSettings)[number], string>
 > &
   Record<
     (typeof requiredSecrets)[number] | (typeof containerVariables)[number],
@@ -81,7 +104,7 @@ export function containerEnvironment(
     }
     result[name] = env[name];
   }
-  for (const name of optionalContainerSettings) {
+  for (const name of optionalRuntimeSettings) {
     if (env[name]) result[name] = env[name];
   }
   return result;

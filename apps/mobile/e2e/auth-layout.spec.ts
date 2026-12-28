@@ -1500,41 +1500,32 @@ test('registration email stays centered with one inline legal confirmation', asy
   await expect(page.getByText('Выберите имя пользователя', { exact: true })).toBeVisible();
 });
 
-test('registration continues when document reading is unavailable', async ({ page }, info) => {
-  await installTurnstileFixture(page);
-  const unique = Date.now().toString();
-  const registrationEmail = `register-${unique}-${info.project.name}@example.com`;
-  let documentReads = 0;
-  await page.route('**/api/auth/legal', (route) => {
-    documentReads += 1;
-    return route.fulfill({ status: 503, json: { message: 'legal not published' } });
-  });
+test('registration waits for published document versions and preserves entered email', async ({ page }) => {
+  await page.route('**/api/auth/legal', (route) =>
+    route.fulfill({ status: 503, json: { message: 'legal not published' } }),
+  );
   await page.setViewportSize({ width: 390, height: 874 });
   await page.goto('/register');
   const next = page.getByRole('button', { name: 'Дальше', exact: true });
-  await expect(next).toBeVisible();
-  expect(documentReads).toBe(0);
-  await expect(page.getByRole('checkbox')).toBeEnabled();
+  const consent = page.getByRole('checkbox');
   const email = page.getByRole('textbox', { name: 'Электронная почта' });
-  await email.fill(registrationEmail);
-  await page.getByRole('checkbox').check();
+  await expect(page.getByRole('button', { name: 'Загрузить условия ещё раз' })).toBeVisible();
+  await expect(next).toBeDisabled();
+  await expect(consent).toBeDisabled();
+  await email.fill('layout@example.com');
   await page.getByRole('link', { name: 'пользовательское соглашение', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Юридический документ', exact: true });
   await expect(dialog.getByText('Не удалось открыть документ. Попробуйте позже.', { exact: true })).toBeVisible();
-  expect(documentReads).toBe(1);
   await dialog.getByRole('button', { name: 'Закрыть окно', exact: true }).click();
-  await expect(email).toHaveValue(registrationEmail);
-  await expect(page.getByRole('checkbox')).toBeChecked();
-  await expect(page.getByRole('button', { name: /Повторить/ })).toHaveCount(0);
+  await expect(email).toHaveValue('layout@example.com');
+  await expect(consent).not.toBeChecked();
+  await page.unroute('**/api/auth/legal');
+  await installLegalDocumentsFixture(page);
+  await page.getByRole('button', { name: 'Загрузить условия ещё раз' }).click();
+  await expect(consent).toBeEnabled();
+  await consent.check();
   await next.click();
   await expect(page.getByText('Выберите имя пользователя', { exact: true })).toBeVisible();
-  await page.getByLabel('Никнейм', { exact: true }).fill(`ui${info.project.name[0]}${unique}`);
-  await next.click();
-  await page.getByLabel('Введите пароль', { exact: true }).fill('browser-registration-test-2026');
-  await page.getByLabel('Подтвердите пароль', { exact: true }).fill('browser-registration-test-2026');
-  expect((await finishRegistrationEmailProof(page, registrationEmail)).status()).toBe(201);
-  await expect(page).toHaveURL(/\/$/);
-
 });
 
 test('invisible registration at 390 preserves values on proof failure and retries on submit', async ({ page }) => {

@@ -1,11 +1,9 @@
-import { randomUUID } from 'node:crypto';
-
 import type { AuthPrincipal } from '@bidplace/contracts';
 import {
   userContactsRequestSchema,
   userContactsResponseSchema,
 } from '@bidplace/contracts';
-import { Prisma } from '@bidplace/database';
+import type { Prisma } from '@bidplace/database';
 import {
   BadRequestException,
   Body,
@@ -17,11 +15,9 @@ import {
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
-
-import { AntifraudService, RateLimit, RateLimitGuard } from '../antifraud';
-import { PrismaService, runReadCommittedTransaction } from '../core/database';
+import { RateLimit, RateLimitGuard } from '../antifraud';
+import { PrismaService, runTradeMutation } from '../core/database';
 import { parseBody } from '../core/validation';
-import { enqueueNotification } from '../notifications/notification-outbox';
 import { CurrentUser } from './current-user.decorator';
 import { SessionAuthGuard } from './session-auth.guard';
 import type { SessionRequest } from './session.service';
@@ -29,50 +25,75 @@ import { VerifiedEmailGuard } from './verified-email.guard';
 
 const CONTACT_FRESHNESS_MS = 5 * 60_000;
 
-async function readOwnContacts(db: Prisma.TransactionClient, userId: string) {
-  const user = await db.user.findUniqueOrThrow({
-    where: { id: userId },
+async function readOwnContacts(
+  db: Prisma.TransactionClient,
+  auth: AuthPrincipal,
+) {
+  const user = await db.user.findUnique({
+    where: { id: auth.sub },
     select: {
+      status: true,
+      sessionVersion: true,
+      emailVerifiedAt: true,
       contactPhone: true,
       contactTelegram: true,
       contactInstagram: true,
       contactVk: true,
+      author: { select: { showContactsToBuyer: true } },
     },
   });
-  const seller = await db.sellerProfile.findUnique({
-    where: { userId },
-    select: { showContactsToBuyer: true },
-  });
+  if (
+    !user ||
+    user.status !== 'ACTIVE' ||
+    user.sessionVersion !== auth.sessionVersion ||
+    !user.emailVerifiedAt
+  )
+    throw new UnauthorizedException('Session revoked');
   return {
     phone: user.contactPhone,
     telegram: user.contactTelegram,
     instagram: user.contactInstagram,
     vk: user.contactVk,
-    showToBuyer: seller ? seller.showContactsToBuyer : null,
+    showToBuyer: user.author?.showContactsToBuyer ?? null,
   };
+}
+
+function assertFreshSession(
+  request: SessionRequest,
+  auth: AuthPrincipal,
+): void {
+  const principal = request.session.principal;
+  if (
+    !principal ||
+    principal.userId !== auth.sub ||
+    principal.version !== auth.sessionVersion ||
+    !Number.isSafeInteger(principal.authenticatedAt) ||
+    principal.authenticatedAt > Date.now() ||
+    Date.now() - principal.authenticatedAt > CONTACT_FRESHNESS_MS ||
+    principal.expiresAt <= Date.now()
+  ) {
+    throw new UnauthorizedException(
+      'Для смены контактов войдите в аккаунт заново',
+    );
+  }
 }
 
 function storedTelegram(value: string): string {
   const link = /^https:\/\/t\.me\/([A-Za-z0-9_]{5,32})$/.exec(value);
-  if (link?.[1]) return `@${link[1]}`;
-  return value;
+  return link?.[1] ? `@${link[1]}` : value;
 }
 
 @Controller('me')
 @UseGuards(SessionAuthGuard, VerifiedEmailGuard)
 export class ContactsController {
-  constructor(
-    private readonly prisma: PrismaService,
-    private readonly antifraud: AntifraudService,
-  ) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   @Get('contacts')
   @Header('Cache-Control', 'private, no-store')
   async read(@CurrentUser() auth: AuthPrincipal) {
-    const stored = await runReadCommittedTransaction(this.prisma, (tx) =>
-      readOwnContacts(tx, auth.sub),
+    return userContactsResponseSchema.parse(
+      await readOwnContacts(this.prisma, auth),
     );
-    return userContactsResponseSchema.parse(stored);
   }
 
   @Put('contacts')
@@ -89,58 +110,40 @@ export class ContactsController {
     @Body() body: unknown,
     @Req() request: SessionRequest,
   ) {
-    const authenticatedAt = request.session.principal?.authenticatedAt;
-    if (
-      !Number.isSafeInteger(authenticatedAt) ||
-      Date.now() - authenticatedAt! > CONTACT_FRESHNESS_MS
-    ) {
-      throw new UnauthorizedException('Для смены контактов войдите в аккаунт заново');
-    }
+    assertFreshSession(request, auth);
     const input = parseBody(userContactsRequestSchema, body);
-    if (Object.keys(input).length === 0) {
+    if (Object.keys(input).length === 0)
       throw new BadRequestException('Contact change is empty');
-    }
-    const stored = await runReadCommittedTransaction(this.prisma, async (tx) => {
-      await this.antifraud.lockUsers(tx, [auth.sub]);
-      const profile = await tx.sellerProfile.findUnique({
-        where: { userId: auth.sub },
-        select: { userId: true },
-      });
-      if (input.showToBuyer !== undefined && !profile) {
+    const stored = await runTradeMutation(this.prisma, async (tx) => {
+      assertFreshSession(request, auth);
+      // Re-check the account even if only the author visibility flag is changed.
+      const previous = await readOwnContacts(tx, auth);
+      if (input.showToBuyer !== undefined && previous.showToBuyer === null)
         throw new BadRequestException('Seller profile is required');
-      }
       const data: Prisma.UserUpdateInput = {};
       if (input.phone !== undefined) data.contactPhone = input.phone;
-      if (input.telegram !== undefined) {
+      if (input.telegram !== undefined)
         data.contactTelegram =
           input.telegram === null ? null : storedTelegram(input.telegram);
-      }
-      if (input.instagram !== undefined) data.contactInstagram = input.instagram;
+      if (input.instagram !== undefined)
+        data.contactInstagram = input.instagram;
       if (input.vk !== undefined) data.contactVk = input.vk;
-      if (Object.keys(data).length > 0) {
-        const updated = await tx.user.updateMany({
-          where: { id: auth.sub, status: 'active' },
-          data,
-        });
-        if (updated.count !== 1) {
-          throw new UnauthorizedException('Session revoked');
-        }
-      }
-      if (input.showToBuyer !== undefined) {
-        const shown = await tx.sellerProfile.updateMany({
+      if (Object.keys(data).length > 0)
+        await tx.user.update({ where: { id: auth.sub }, data });
+      if (input.showToBuyer !== undefined)
+        await tx.author.update({
           where: { userId: auth.sub },
           data: { showContactsToBuyer: input.showToBuyer },
         });
-        if (shown.count !== 1) {
-          throw new BadRequestException('Seller profile is required');
-        }
-      }
-      await enqueueNotification(tx, {
-        userId: auth.sub,
-        kind: 'CONTACTS_CHANGED',
-        payload: { eventId: randomUUID() },
+      await tx.auditEvent.create({
+        data: {
+          actorUserId: auth.sub,
+          targetType: 'USER',
+          targetId: auth.sub,
+          action: 'CONTACTS_CHANGED',
+        },
       });
-      return readOwnContacts(tx, auth.sub);
+      return readOwnContacts(tx, auth);
     });
     return userContactsResponseSchema.parse(stored);
   }

@@ -1,5 +1,4 @@
-import { createHash } from 'node:crypto';
-import type { AuthPrincipal } from '@bidplace/contracts';
+import { ApiErrorCode, type AuthPrincipal } from '@bidplace/contracts';
 import {
   Inject,
   Injectable,
@@ -20,8 +19,10 @@ import {
 } from '../core/config';
 import { parseUserRole, parseUserStatus } from '../core/contracts';
 import { PrismaService } from '../core/database';
+import { AppException } from '../core/errors';
 import { readCookie } from './auth.helpers';
 import { SESSION_COOKIE_NAME, SESSION_TTL_MS } from './auth.constants';
+import type { AuthFlowState } from './auth-flow-state';
 
 declare module 'express-session' {
   interface SessionData {
@@ -31,7 +32,7 @@ declare module 'express-session' {
       authenticatedAt: number;
       expiresAt: number;
     };
-    flowId?: string;
+    authFlow?: AuthFlowState;
     commerceBidTurnstileChecked?: boolean;
   }
 }
@@ -45,6 +46,7 @@ export type SessionRequest = Request & {
 export class SessionService implements OnModuleDestroy {
   readonly middleware: RequestHandler;
   private readonly pool: Pool;
+  private readonly leasePool: Pool;
   private readonly store: session.Store & { close?: () => void };
   private readonly logger = new Logger(SessionService.name);
 
@@ -53,7 +55,19 @@ export class SessionService implements OnModuleDestroy {
     private readonly prisma: PrismaService,
   ) {
     const database = new URL(env.DATABASE_URL);
-    this.pool = new Pool({ connectionString: env.DATABASE_URL, max: 3 });
+    const connection = {
+      connectionString: env.DATABASE_URL,
+      max: 3,
+      connectionTimeoutMillis: 4_000,
+      idleTimeoutMillis: 10_000,
+      allowExitOnIdle: true,
+    };
+    this.pool = new Pool(connection);
+    // Lease transactions and express-session storage must never exhaust one shared pool.
+    this.leasePool = new Pool(connection);
+    this.leasePool.on('error', () =>
+      this.logger.error('Session lease database unavailable'),
+    );
     this.pool.on('error', () =>
       this.logger.error('Session database unavailable'),
     );
@@ -104,7 +118,7 @@ export class SessionService implements OnModuleDestroy {
       } catch {
         throw new UnauthorizedException('Invalid session cookie');
       }
-      if (optional && (request.session?.flowId || !supplied)) return true;
+      if (optional && (request.session?.authFlow || !supplied)) return true;
       throw new UnauthorizedException('Authentication required');
     }
     if (
@@ -142,30 +156,14 @@ export class SessionService implements OnModuleDestroy {
     return true;
   }
 
-  private async cancelFlows(
-    request: SessionRequest,
-    completingFlowId?: string,
-  ): Promise<void> {
-    await this.prisma.authFlow.updateMany({
-      where: {
-        browserHash: createHash('sha256')
-          .update(request.sessionID)
-          .digest('hex'),
-        stage: { notIn: ['complete', 'cancelled', 'failed'] },
-        ...(completingFlowId ? { id: { not: completingFlowId } } : {}),
-      },
-      data: { stage: 'cancelled', verifier: null, nonce: null },
-    });
-  }
-
   async login(
     request: SessionRequest,
     userId: string,
     version: number,
-    completingFlowId?: string,
+    expectedFlowBinding?: string,
   ): Promise<void> {
     return this.withLease(request, () =>
-      this.installLogin(request, userId, version, completingFlowId),
+      this.installLogin(request, userId, version, expectedFlowBinding),
     );
   }
 
@@ -173,11 +171,31 @@ export class SessionService implements OnModuleDestroy {
     request: SessionRequest,
     userId: string,
     version: number,
-    completingFlowId?: string,
+    expectedFlowBinding?: string,
   ): Promise<void> {
-    await this.cancelFlows(request, completingFlowId);
+    const flow = request.session.authFlow;
+    if (
+      expectedFlowBinding &&
+      (flow?.kind !== 'ready' ||
+        flow.bindingHash !== expectedFlowBinding ||
+        flow.userId !== userId ||
+        flow.version !== version ||
+        flow.expiresAt <= Date.now())
+    ) {
+      throw new UnauthorizedException('Authentication flow expired');
+    }
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { status: true, sessionVersion: true, emailVerifiedAt: true },
+    });
+    if (
+      !user ||
+      parseUserStatus(user.status, userId) !== 'active' ||
+      user.sessionVersion !== version
+    )
+      throw new UnauthorizedException('Session revoked');
     const pending =
-      !request.session.principal && request.session.flowId
+      !request.session.principal && flow?.kind === 'ready'
         ? { id: request.sessionID, session: request.session }
         : null;
     await new Promise<void>((resolve, reject) =>
@@ -211,44 +229,100 @@ export class SessionService implements OnModuleDestroy {
     request: SessionRequest,
     operation: () => Promise<T>,
   ): Promise<T> {
-    const client = await this.pool.connect();
-    const key = `auth-session:${request.sessionID}`;
-    let locked = false;
+    const client = await this.leasePool.connect().catch(() => {
+      throw new ServiceUnavailableException('Session storage unavailable');
+    });
+    const originalSid = request.sessionID;
+    let inTransaction = false;
+    let unsafe = false;
     try {
-      await client.query('SELECT pg_advisory_lock(hashtextextended($1, 0))', [
-        key,
-      ]);
-      locked = true;
+      await client.query('BEGIN');
+      inTransaction = true;
+      await client.query("SET LOCAL lock_timeout = '4s'");
+      // Transaction-scoped lock also works through transaction-pooled PostgreSQL.
+      await client.query(
+        'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+        [`auth-session:${originalSid}`],
+      );
       let suppliedSid: string | null;
       try {
         suppliedSid = readCookie(request.headers.cookie, SESSION_COOKIE_NAME);
       } catch {
         suppliedSid = null;
       }
-      if (
+      const existing = Boolean(
         request.session.principal ||
-        request.session.flowId ||
-        suppliedSid?.startsWith(`s:${request.sessionID}.`)
-      ) {
-        const stored = await new Promise<session.SessionData | null>(
-          (resolve, reject) =>
-            this.store.get(request.sessionID, (error, value) =>
-              error ? reject(error) : resolve(value ?? null),
-            ),
+        request.session.authFlow ||
+        suppliedSid?.startsWith(`s:${originalSid}.`),
+      );
+      if (existing) {
+        // Reload via express-session so its wrapped save method tracks the latest state.
+        await new Promise<void>((resolve, reject) =>
+          request.session.reload((error: unknown) => {
+            if (!error) resolve();
+            else if (
+              error instanceof Error &&
+              error.message === 'failed to load session'
+            )
+              reject(new UnauthorizedException('Session replaced'));
+            else
+              reject(
+                new ServiceUnavailableException('Session storage unavailable'),
+              );
+          }),
         );
-        if (!stored) throw new UnauthorizedException('Session replaced');
       }
-      return await operation();
+      const result = await operation();
+      // Persist continuations before releasing the lease; prevent the response middleware
+      // from writing an old snapshot after a newer request has acquired the same lease.
+      if (
+        request.session &&
+        request.sessionID === originalSid &&
+        (existing || request.session.principal || request.session.authFlow)
+      )
+        await this.save(request);
+      await client.query('COMMIT');
+      inTransaction = false;
+      return result;
+    } catch (error) {
+      // Do not let express-session automatically persist a partially changed context after an error.
+      Reflect.deleteProperty(request, 'session');
+      if (inTransaction) {
+        try {
+          await client.query('ROLLBACK');
+        } catch {
+          unsafe = true;
+        }
+      }
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        error.code === '55P03'
+      )
+        throw new AppException({
+          status: 409,
+          code: ApiErrorCode.CONFLICT,
+          message: 'Please retry this action',
+        });
+      throw error;
     } finally {
-      try {
-        if (locked)
-          await client.query(
-            'SELECT pg_advisory_unlock(hashtextextended($1, 0))',
-            [key],
-          );
-      } finally {
-        client.release();
+      client.release(unsafe);
+    }
+  }
+
+  // A long-running mail request has persisted its entire continuation under the lease.
+  // Existing browsers already have this SID. Detach the response's snapshot so a late
+  // response cannot reissue an older cookie after another request rotates the session.
+  // New sessions still need express-session to deliver the initial cookie.
+  finishLeasedMailResponse(request: SessionRequest): void {
+    try {
+      const cookie = readCookie(request.headers.cookie, SESSION_COOKIE_NAME);
+      if (cookie?.startsWith(`s:${request.sessionID}.`)) {
+        Reflect.deleteProperty(request, 'session');
       }
+    } catch {
+      // A malformed cookie cannot represent the already-loaded session.
     }
   }
 
@@ -267,7 +341,6 @@ export class SessionService implements OnModuleDestroy {
   }
 
   private async removeSession(request: SessionRequest): Promise<void> {
-    await this.cancelFlows(request);
     return new Promise((resolve, reject) =>
       request.session.destroy((error: unknown) =>
         error
@@ -279,6 +352,6 @@ export class SessionService implements OnModuleDestroy {
 
   async onModuleDestroy(): Promise<void> {
     this.store.close?.();
-    await this.pool.end();
+    await Promise.all([this.pool.end(), this.leasePool.end()]);
   }
 }

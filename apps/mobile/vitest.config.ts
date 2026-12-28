@@ -59,7 +59,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     setupFiles: ['./vitest/worklets.ts'],
-    include: ['src/**/*.spec.{ts,tsx}'],
+    include: ['src/**/*.spec.{ts,tsx}', 'test/unit/**/*.spec.{ts,tsx}'],
     server: {
       deps: {
         inline: [/@rn-primitives\//],

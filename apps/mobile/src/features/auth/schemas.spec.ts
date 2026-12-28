@@ -84,7 +84,14 @@ describe('registration form validation', () => {
       dataConsentGiven: true,
       age18Confirmed: true,
     });
-    const submission = registerSubmission(registration);
+    const submission = registerSubmission(registration, {
+      version: 'v1',
+      documents: [
+        { id: 'agreement', version: 'v1', title: 'Agreement', markdown: 'Text' },
+        { id: 'privacy', version: 'v1', title: 'Privacy', markdown: 'Text' },
+        { id: 'data-consent', version: 'v1', title: 'Consent', markdown: 'Text' },
+      ],
+    });
     expect(submission).not.toHaveProperty('confirmPassword');
     expect(submission).not.toHaveProperty('turnstileToken');
     expect(submission).not.toHaveProperty('phone');

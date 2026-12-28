@@ -10,3 +10,5 @@ export {
   runReadCommittedTransaction,
   runSerializableTransaction,
 } from './transaction';
+
+export { lockTradeMutationGate, runTradeMutation } from './trade-mutation-gate';

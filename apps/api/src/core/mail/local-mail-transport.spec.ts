@@ -20,7 +20,10 @@ describe('LocalMailTransport', () => {
     ).rejects.toThrow('Local mail transport cannot run in production');
   });
 
-  it('captures the pre-registration email code in the local test mailbox', async () => {
+  it.each([
+    'Код подтверждения почты bidplace',
+    'Код для входа в bidplace',
+  ])('captures the %s code only in the local test mailbox', async (subject) => {
     const path = join(tmpdir(), `bidplace-mail-${randomUUID()}.jsonl`);
     const transport = new LocalMailTransport({
       ...syntheticServerEnv(),
@@ -29,11 +32,22 @@ describe('LocalMailTransport', () => {
     try {
       await transport.send({
         to: 'synthetic@example.test',
-        subject: 'Код подтверждения почты bidplace',
-        text: 'Код подтверждения почты bidplace: 123456.',
+        subject,
+        text: `${subject}: 123456.`,
       });
       const payload = JSON.parse(await readFile(path, 'utf8')) as { email?: string; code?: string };
       expect(payload).toMatchObject({ email: 'synthetic@example.test', code: '123456' });
+    } finally {
+      await rm(path, { force: true });
+    }
+  });
+
+  it('refuses a mailbox file outside the local test profile', async () => {
+    const path = join(tmpdir(), `bidplace-mail-${randomUUID()}.jsonl`);
+    const transport = new LocalMailTransport({ ...syntheticServerEnv(), NODE_ENV: 'development', TEST_EMAIL_FILE: path });
+    try {
+      await expect(transport.send({ to: 'synthetic@example.test', subject: 'Код для входа в bidplace', text: 'Код для входа в bidplace: 123456.' })).rejects.toThrow('Local test mailbox requires NODE_ENV=test and APP_ENV=local');
+      await expect(readFile(path, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
     } finally {
       await rm(path, { force: true });
     }

@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 // Copy canonical source files into the compiled API artifact.
@@ -14,4 +14,12 @@ for (const filename of [
   '06-prohibited.md',
 ]) {
   copyFileSync(resolve(from, filename), resolve(to, filename));
+}
+
+// The commercial edition is deferred until launch. Keep the build fail-closed if the canonical rules are absent.
+const dealRules = '05-deal-rules.md';
+if (existsSync(resolve(from, dealRules))) {
+  copyFileSync(resolve(from, dealRules), resolve(to, dealRules));
+} else {
+  rmSync(resolve(to, dealRules), { force: true });
 }

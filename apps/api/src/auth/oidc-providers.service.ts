@@ -28,8 +28,16 @@ export class OidcProvidersService {
 
   options() {
     return {
-      google: Boolean(this.env.GOOGLE_CLIENT_ID),
-      telegram: Boolean(this.env.TELEGRAM_CLIENT_ID),
+      google: Boolean(
+        this.env.GOOGLE_CLIENT_ID &&
+        this.env.GOOGLE_CLIENT_SECRET &&
+        this.env.GOOGLE_REDIRECT_URI,
+      ),
+      telegram: Boolean(
+        this.env.TELEGRAM_CLIENT_ID &&
+        this.env.TELEGRAM_CLIENT_SECRET &&
+        this.env.TELEGRAM_REDIRECT_URI,
+      ),
       emailCode: true,
     };
   }

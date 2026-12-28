@@ -42,7 +42,12 @@ import {
   type ServerEnv,
   requiresProductionSecurity,
 } from '../core/config';
-import { resolveClientIp, RateLimit, RateLimitGuard } from '../antifraud';
+import {
+  AUTH_HTTP_GUARDS,
+  resolveClientIp,
+  RateLimit,
+  RateLimitGuard,
+} from '../antifraud';
 import { parseBody } from '../core/validation';
 
 type AuthCookieResponse = {
@@ -82,23 +87,13 @@ export class AuthController {
   @UseGuards(RateLimitGuard)
   @RateLimit({
     keyPrefix: 'auth:register',
-    limit: 5,
-    windowMs: 60_000,
+    ...AUTH_HTTP_GUARDS.registrationFinalize,
     scope: 'ip',
   })
   @Post('register')
   async register(@Body() body: unknown, @Req() request: SessionRequest) {
     const parsed = parseBody(registerRequestSchema, body);
-    await this.emailProof.assertRegistrationReady(request, parsed.email);
-    const session = await this.authService.register(
-      {
-        ...parsed,
-        ip: resolveClientIp(request, this.env.TRUST_PROXY),
-      },
-      request.headers.cookie,
-    );
-    await this.emailProof.completeRegistration(request);
-    await this.sessions.login(request, session.user.id, session.sessionVersion);
+    const session = await this.emailProof.register(request, parsed);
 
     return authResponseSchema.parse({
       user: session.user,
@@ -106,23 +101,37 @@ export class AuthController {
   }
 
   @UseGuards(RateLimitGuard)
-  @RateLimit({ keyPrefix: 'auth:register-email', limit: 5, windowMs: 60_000, scope: 'ip' })
+  @RateLimit({
+    keyPrefix: 'auth:register-email',
+    ...AUTH_HTTP_GUARDS.proofRequest,
+    scope: 'ip',
+  })
   @Post('register/email/request')
-  async requestRegistrationEmail(@Body() body: unknown, @Req() request: SessionRequest) {
+  async requestRegistrationEmail(
+    @Body() body: unknown,
+    @Req() request: SessionRequest,
+  ) {
     const input = parseBody(registrationEmailRequestSchema, body);
-    await this.emailProof.startRegistration(request, input.email);
-    const { ok, serverNow, resendAvailableAt } = await this.emailProof.request(request, {
-        ...input,
-        intent: 'register',
-        ip: resolveClientIp(request, this.env.TRUST_PROXY),
-      });
-    return registrationEmailResponseSchema.parse({ ok, serverNow, resendAvailableAt });
+    return registrationEmailResponseSchema.parse(
+      await this.emailProof.requestRegistration(
+        request,
+        input,
+        resolveClientIp(request, this.env.TRUST_PROXY),
+      ),
+    );
   }
 
   @UseGuards(RateLimitGuard)
-  @RateLimit({ keyPrefix: 'auth:register-email-verify', limit: 20, windowMs: 60_000, scope: 'ip' })
+  @RateLimit({
+    keyPrefix: 'auth:register-email-verify',
+    ...AUTH_HTTP_GUARDS.proofVerify,
+    scope: 'ip',
+  })
   @Post('register/email/verify')
-  async verifyRegistrationEmail(@Body() body: unknown, @Req() request: SessionRequest) {
+  async verifyRegistrationEmail(
+    @Body() body: unknown,
+    @Req() request: SessionRequest,
+  ) {
     const input = parseBody(emailOtpVerifyRequestSchema, body);
     await this.emailProof.verify(request, input.code);
     return { ok: true as const };
@@ -131,8 +140,7 @@ export class AuthController {
   @UseGuards(RateLimitGuard)
   @RateLimit({
     keyPrefix: 'auth:login',
-    limit: 10,
-    windowMs: 60_000,
+    ...AUTH_HTTP_GUARDS.passwordLogin,
     scope: 'ip',
   })
   @Post('login')
@@ -180,7 +188,7 @@ export class AuthController {
 
     const input = parseBody(claimSlugRequestSchema, body);
     return claimSlugResponseSchema.parse(
-      await this.authService.claimSlug(auth.sub, input.slug),
+      await this.authService.claimSlug(auth, input.slug),
     );
   }
 
@@ -197,7 +205,7 @@ export class AuthController {
     const input = parseBody(acceptRulesRequestSchema, body);
 
     return acceptRulesResponseSchema.parse(
-      await this.authService.acceptRules(auth.sub, input),
+      await this.authService.acceptRules(auth, input),
     );
   }
 
@@ -221,7 +229,7 @@ export class AuthController {
     @Res({ passthrough: true }) response: AuthCookieResponse,
   ) {
     if (auth) {
-      await this.authService.logout(auth.sub);
+      await this.authService.logout(auth);
     }
 
     await this.sessions.destroy(request);

@@ -2,13 +2,13 @@ import { Module } from '@nestjs/common';
 
 import { AuthModule } from '../auth';
 import { DatabaseModule } from '../core/database';
-import { MailModule } from '../core/mail';
-import { RateLimitModule } from '../antifraud';
+import { RateLimitModule, AuthAbuseModule } from '../antifraud';
+
 import { OtpController } from './otp.controller';
 import { OtpService } from './otp.service';
 
 @Module({
-  imports: [AuthModule, DatabaseModule, MailModule, RateLimitModule],
+  imports: [AuthModule, DatabaseModule, AuthAbuseModule, RateLimitModule],
   controllers: [OtpController],
   providers: [OtpService],
   exports: [OtpService],

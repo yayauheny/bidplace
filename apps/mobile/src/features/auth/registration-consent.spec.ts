@@ -26,6 +26,9 @@ const harness = vi.hoisted(() => ({
   legalReads: 0,
   registers: 0,
   emailRequests: 0,
+  emailRequestKeys: [] as string[],
+  emailRequestError: null as unknown,
+  legalVersion: 'portfolio-legal-2026-10-12',
   proofRequest: null as (() => Promise<string | null>) | null,
   renderedUserId: null as string | null,
   lastRegister: null as null | { turnstileToken?: string; legal?: { agreement: {version: string}; privacy: {version: string}; dataConsent: {version: string}; age18Confirmed: boolean } },
@@ -218,8 +221,10 @@ vi.mock('../../providers/api-provider', () => ({
         }
         return Promise.resolve({ user });
       },
-      requestRegistrationEmail: async () => {
+      requestRegistrationEmail: async (input: { idempotencyKey: string }) => {
         harness.emailRequests += 1;
+        harness.emailRequestKeys.push(input.idempotencyKey);
+        if (harness.emailRequestError) throw harness.emailRequestError;
         return {
           ok: true,
           serverNow: new Date().toISOString(),
@@ -233,7 +238,7 @@ vi.mock('../../providers/api-provider', () => ({
         if (harness.failLegalOnce && harness.legalReads === 1) {
           throw new Error('legal unavailable');
         }
-        const version = 'portfolio-legal-2026-10-12';
+        const version = harness.legalVersion;
         return {
           version,
           documents: [
@@ -489,6 +494,9 @@ afterEach(() => {
   harness.legalReads = 0;
   harness.registers = 0;
   harness.emailRequests = 0;
+  harness.emailRequestKeys = [];
+  harness.emailRequestError = null;
+  harness.legalVersion = 'portfolio-legal-2026-10-12';
   harness.proofRequest = null;
   harness.lastRegister = null;
   harness.proof = 'widget-token';
@@ -504,10 +512,10 @@ afterEach(() => {
 describe('registration consent attempt', () => {
   it('keeps Next disabled until confirmation and preserves email validation', async () => {
     const view = mount();
-    await until(view.container, () => view.container.querySelector('[role="checkbox"]') instanceof HTMLButtonElement);
+    await until(view.container, () => { const box = view.container.querySelector('[role="checkbox"]'); return box instanceof HTMLButtonElement && !box.disabled; });
     const next = [...view.container.querySelectorAll('button')].find((node) => node.textContent === 'Дальше') as HTMLButtonElement;
     expect(next.disabled).toBe(true);
-    expect(harness.legalReads).toBe(0);
+    expect(harness.legalReads).toBe(1);
     const checkbox = view.container.querySelector('[role="checkbox"]') as HTMLButtonElement;
     act(() => checkbox.click());
     await flush();
@@ -520,15 +528,15 @@ describe('registration consent attempt', () => {
     view.unmount();
   });
 
-  it('renders one unchecked confirmation without fetching document text', async () => {
+  it('loads published versions and renders one unchecked confirmation', async () => {
     const view = mount();
-    // Reading documents is independent of confirming registration.
+    // Read the actual published versions before allowing confirmation.
     await until(view.container, () => { const box = view.container.querySelector('[role="checkbox"]'); return box instanceof HTMLButtonElement && !box.disabled; });
     expect([...view.container.querySelectorAll('[role="checkbox"]')]).toHaveLength(1);
     expect([...view.container.querySelectorAll('[role="checkbox"]')].every(
       (node) => node.getAttribute('aria-checked') === 'false',
     )).toBe(true);
-    expect(harness.legalReads).toBe(0);
+    expect(harness.legalReads).toBe(1);
     const links = [...view.container.querySelectorAll('[role="link"]')];
     expect(links).toHaveLength(3);
     expect(links.map((node) => node.textContent)).toEqual([
@@ -815,20 +823,59 @@ describe('registration consent attempt', () => {
     view.unmount();
   });
 
-  it('registers immediately even after a document read fails', async () => {
+  it('does not allow consent or registration until actual documents are loaded', async () => {
     harness.failLegalOnce = true;
     const view = mount();
-    expect(harness.legalReads).toBe(0);
-    clickLegalLink(view.container, 'пользовательское соглашение');
-    await until(view.container, 'Не удалось открыть документ.');
-    expect(view.container.querySelector('[role="checkbox"]')).toHaveProperty('disabled', false);
+    await until(view.container, 'Загрузить условия ещё раз');
+    expect(view.container.querySelector('[role="checkbox"]')).toHaveProperty('disabled', true);
+    expect(harness.registers).toBe(0);
+    clickButton(view.container, 'Загрузить условия ещё раз');
     await reachPassword(view.container);
     await completeEmailProof(view.container);
     await until(view.container, () => harness.registers === 1);
     expect(harness.lastRegister?.legal).toEqual({
-      agreement: { confirmed: true }, privacy: { confirmed: true },
-      dataConsent: { confirmed: true }, age18Confirmed: true,
+      agreement: { confirmed: true, version: harness.legalVersion },
+      privacy: { confirmed: true, version: harness.legalVersion },
+      dataConsent: { confirmed: true, version: harness.legalVersion },
+      age18Confirmed: true,
     });
+    view.unmount();
+  });
+
+  it('replays the same code-send key after an uncertain transport response', async () => {
+    const view = mount();
+    await reachPassword(view.container);
+    harness.emailRequestError = new ApiClientError('offline', { kind: 'network', status: 0 });
+    clickButton(view.container, 'Дальше');
+    await until(view.container, () => harness.emailRequests === 1);
+    await flush();
+    harness.emailRequestError = null;
+    clickButton(view.container, 'Дальше');
+    await until(view.container, 'Подтвердите почту');
+    expect(harness.emailRequestKeys).toHaveLength(2);
+    expect(harness.emailRequestKeys[1]).toBe(harness.emailRequestKeys[0]);
+    view.unmount();
+  });
+
+  it('requires a new confirmation after the server rejects an old document version', async () => {
+    const view = mount();
+    await reachPassword(view.container);
+    harness.registerError = new ApiClientError('stale version', {
+      kind: 'conflict', status: 409, code: ApiErrorCode.CONFLICT,
+      details: { reason: 'legal_version_stale' },
+    });
+    harness.legalVersion = 'published-next-version';
+    await completeEmailProof(view.container);
+    await until(view.container, 'Условия обновились.');
+    expect(harness.registers).toBe(1);
+    expect(view.container.querySelector('[role="checkbox"]')?.getAttribute('aria-checked')).toBe('false');
+    expect(harness.lastRegister?.legal?.agreement.version).toBe('portfolio-legal-2026-10-12');
+    harness.registerError = null;
+    await reachPassword(view.container);
+    clickButton(view.container, 'Дальше');
+    await until(view.container, () => harness.registers === 2);
+    expect(harness.lastRegister?.legal?.agreement.version).toBe('published-next-version');
+    expect(harness.emailRequests).toBe(1);
     view.unmount();
   });
 
@@ -967,9 +1014,9 @@ describe('registration consent attempt', () => {
     expect(harness.registers).toBe(1);
     expect(harness.lastRegister).toMatchObject({
       legal: {
-        agreement: { confirmed: true },
-        privacy: { confirmed: true },
-        dataConsent: { confirmed: true },
+        agreement: { confirmed: true, version: harness.legalVersion },
+        privacy: { confirmed: true, version: harness.legalVersion },
+        dataConsent: { confirmed: true, version: harness.legalVersion },
         age18Confirmed: true,
       },
     });

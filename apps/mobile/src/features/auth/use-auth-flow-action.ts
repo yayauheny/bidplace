@@ -42,7 +42,8 @@ export function useAuthFlowAction() {
   }, [focused]);
   async function run<T>(
     work: (signal: AbortSignal, isCurrent: () => boolean) => Promise<T>,
-    accept: (result: T, isCurrent: () => boolean) => void | Promise<void>,
+    accept: (result: T, isCurrent: () => boolean, signal: AbortSignal) => void | Promise<void>,
+    onFailure?: (error: unknown) => string | void,
   ) {
     if (flight.current && !flight.current.signal.aborted) return;
     if (!active.current) return;
@@ -74,16 +75,18 @@ export function useAuthFlowAction() {
         return now.id === epoch || Boolean(installedOwnLogin);
       };
       if (!canAccept()) return;
-      await accept(result, canAccept);
+      await accept(result, canAccept, controller.signal);
     } catch (failure) {
-      if (owns() && currentAuthEpoch(queryClient) === epoch)
+      if (owns() && currentAuthEpoch(queryClient) === epoch) {
+        const message = onFailure?.(failure);
         setError(
-          authRequestMessage(failure) ??
+          message ?? authRequestMessage(failure) ??
             getUserFacingErrorMessage(
               failure,
               'Не удалось завершить действие. Повторите попытку.',
             ),
         );
+      }
     } finally {
       if (flight.current === controller) {
         flight.current = null;

@@ -10,10 +10,8 @@ import {
 import { Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
 
 import { AuthService, SessionAuthGuard, CurrentUser } from '../auth';
-import {
-  readClientIpContext,
-  type ClientIpRequest,
-} from '../antifraud';
+import { readClientIpContext } from '../antifraud';
+import type { SessionRequest } from '../auth/session.service';
 import { parseBody } from '../core/validation';
 import { OtpService } from './otp.service';
 
@@ -26,18 +24,24 @@ export class OtpController {
   ) {}
 
   @Get('state')
-  async state(@CurrentUser() auth: AuthPrincipal) {
-    return emailVerificationStateSchema.parse(await this.otp.state(auth.sub));
+  async state(
+    @CurrentUser() auth: AuthPrincipal,
+    @Req() request: SessionRequest,
+  ) {
+    return emailVerificationStateSchema.parse(
+      await this.otp.state(auth, request.sessionID),
+    );
   }
 
   @Post('request')
   async request(
     @CurrentUser() auth: AuthPrincipal,
-    @Req() request: ClientIpRequest,
+    @Req() request: SessionRequest,
     @Body() body: unknown,
   ) {
     const parsed = parseBody(emailOtpRequestSchema, body);
-    const result = await this.otp.request(auth.sub, {
+    const result = await this.otp.request(auth, {
+      sessionID: request.sessionID,
       ...readClientIpContext(request),
       idempotencyKey: parsed.idempotencyKey,
       turnstileToken: parsed.turnstileToken,
@@ -51,11 +55,12 @@ export class OtpController {
   @Post('verify')
   async verify(
     @CurrentUser() auth: AuthPrincipal,
-    @Req() request: ClientIpRequest,
+    @Req() request: SessionRequest,
     @Body() body: unknown,
   ) {
     const parsed = parseBody(emailOtpVerifyRequestSchema, body);
-    await this.otp.verify(auth.sub, parsed.code, {
+    await this.otp.verify(auth, parsed.code, {
+      sessionID: request.sessionID,
       ...readClientIpContext(request),
       idempotencyKey: parsed.idempotencyKey,
     });
@@ -68,7 +73,7 @@ export class OtpController {
     @Body() body: unknown,
   ) {
     const parsed = parseBody(changeUnverifiedEmailRequestSchema, body);
-    await this.otp.changeAddress(authUser.sub, parsed.email);
+    await this.otp.changeAddress(authUser, parsed.email);
     return meResponseSchema.parse({ user: await this.auth.me(authUser.sub) });
   }
 }

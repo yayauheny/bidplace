@@ -46,6 +46,8 @@ function parseEnumValue<T extends readonly string[]>(options: {
 }
 
 export function parseUserRole(value: string, recordId?: string): UserRole {
+  if (value === 'USER') return 'user';
+  if (value === 'ADMIN') return 'admin';
   return parseEnumValue({
     entity: 'User',
     field: 'role',
@@ -56,6 +58,8 @@ export function parseUserRole(value: string, recordId?: string): UserRole {
 }
 
 export function parseUserStatus(value: string, recordId?: string): UserStatus {
+  if (value === 'ACTIVE') return 'active';
+  if (value === 'BANNED') return 'banned';
   return parseEnumValue({
     entity: 'User',
     field: 'status',
@@ -65,10 +69,7 @@ export function parseUserStatus(value: string, recordId?: string): UserStatus {
   });
 }
 
-export function parseSellerType(
-  value: string,
-  recordId?: string,
-): SellerType {
+export function parseSellerType(value: string, recordId?: string): SellerType {
   return parseEnumValue({
     entity: 'SellerProfile',
     field: 'sellerType',
@@ -91,7 +92,10 @@ export function parseSellerStatus(
   });
 }
 
-export function parseProductStatus(value: string, recordId?: string): ProductStatus {
+export function parseProductStatus(
+  value: string,
+  recordId?: string,
+): ProductStatus {
   return parseEnumValue({
     entity: 'Product',
     field: 'status',

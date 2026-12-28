@@ -210,14 +210,21 @@ describe('registration request', () => {
       privacyAcknowledged: true,
       dataConsentGiven: true,
       age18Confirmed: true,
+    }, {
+      version: 'v1',
+      documents: [
+        { id: 'agreement', version: 'v1', title: 'Agreement', markdown: 'Text' },
+        { id: 'privacy', version: 'v1', title: 'Privacy', markdown: 'Text' },
+        { id: 'data-consent', version: 'v1', title: 'Consent', markdown: 'Text' },
+      ],
     })).toEqual({
       email: 'author@example.com',
       password: 'password123',
       slug: 'author',
       legal: {
-        agreement: { confirmed: true },
-        privacy: { confirmed: true },
-        dataConsent: { confirmed: true },
+        agreement: { confirmed: true, version: 'v1' },
+        privacy: { confirmed: true, version: 'v1' },
+        dataConsent: { confirmed: true, version: 'v1' },
         age18Confirmed: true,
       },
     });

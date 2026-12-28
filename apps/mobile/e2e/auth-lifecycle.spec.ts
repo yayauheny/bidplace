@@ -71,6 +71,7 @@ test('registration proves email, creates a session and unlocks the author profil
   const emailField = page.getByRole('textbox', { name: 'Электронная почта', exact: true });
   await emailField.fill(email);
   const consent = page.getByRole('checkbox', { name: /принимаю/ });
+  await expect(consent).toBeEnabled();
   await consent.focus();
   await expect(consent).toBeFocused();
   await page.keyboard.press('Space');

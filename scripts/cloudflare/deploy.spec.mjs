@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import {
+  containerEnvironment,
   workerSecrets,
   optionalContainerSettings,
 } from '../../deploy/cloudflare/src/environment.ts';
@@ -545,11 +546,45 @@ test('production workflow validation and secrets payload stay aligned with worke
 });
 
 test('production config sends an enabled tick schedule to Wrangler', () => {
-  const created = writeProductionConfig({ owner: 'test', contact: 'ops@example.invalid', text: 'rules' }, '*/5 * * * *');
+  const created = writeProductionConfig({ owner: 'test', contact: 'ops@example.invalid', text: 'rules' }, { TICK_CRON: '*/5 * * * *' });
   try {
     const config = JSON.parse(readFileSync(created.file, 'utf8')).env.production;
     assert.deepEqual(config.triggers, { crons: ['*/5 * * * *'] });
     assert.equal(config.vars.TICK_CRON, '*/5 * * * *');
+  } finally {
+    rmSync(created.directory, { recursive: true, force: true });
+  }
+});
+
+test('only approved auth policy overrides reach the production API; removing one restores the API default', () => {
+  const overrides = {
+    AUTH_MAIL_DAILY_BUDGET: '81',
+    AUTH_OTP_INPUT_DELAYS_SECONDS: '0,3,12',
+    AUTH_LOGIN_PAUSE_SECONDS: '',
+    AUTH_UNRELATED_SETTING: 'must-not-forward',
+    RELEASE_CONTROL: 'worker-only',
+  };
+  const created = writeProductionConfig({ owner: 'test', contact: 'ops@example.invalid', text: 'rules' }, overrides);
+  try {
+    const { vars } = JSON.parse(readFileSync(created.file, 'utf8')).env.production;
+    const env = containerEnvironment({ ...vars, ...secrets() });
+    const workflow = readFileSync(resolve(root, '.github/workflows/production-deploy.yml'), 'utf8');
+    const deployStep = workflowStep(workflow, 'Deploy production');
+    for (const name of Object.keys(vars).filter((key) => key.startsWith('AUTH_'))) {
+      assert.ok(deployStep.includes(`${name}: \${{ vars.${name} }}`), `Missing workflow variable: ${name}`);
+    }
+    assert.equal(env.AUTH_MAIL_DAILY_BUDGET, '81');
+    assert.equal(env.AUTH_MAIL_MONTHLY_BUDGET, '3000');
+    assert.equal(env.AUTH_OTP_INPUT_DELAYS_SECONDS, '0,3,12');
+    // --keep-vars preserves unmentioned bindings. An explicit empty binding clears a prior override.
+    assert.equal(vars.AUTH_LOGIN_PAUSE_SECONDS, '');
+    assert.equal(vars.AUTH_OTP_TTL_SECONDS, '');
+    assert.ok(!Object.hasOwn(env, 'AUTH_LOGIN_PAUSE_SECONDS'));
+    assert.ok(!Object.hasOwn(env, 'AUTH_OTP_TTL_SECONDS'));
+    for (const name of ['AUTH_UNRELATED_SETTING', 'RELEASE_CONTROL']) {
+      assert.ok(!Object.hasOwn(vars, name));
+      assert.ok(!Object.hasOwn(env, name));
+    }
   } finally {
     rmSync(created.directory, { recursive: true, force: true });
   }

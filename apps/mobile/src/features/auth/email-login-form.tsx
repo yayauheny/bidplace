@@ -15,6 +15,7 @@ import { useApiClient } from '../../providers/api-provider';
 import { useAuth } from '../../providers/auth-provider';
 import { AuthCodeField } from './auth-code-field';
 import { createOperationKey } from './recovery-operation';
+import { retainMailRequestKey, uncertainAuthOutcome, useAuthCooldown } from './auth-cooldown';
 import { useAuthFlowCompletion } from './use-auth-flow-completion';
 import { useAuthFlowAction } from './use-auth-flow-action';
 import { useAuthSheetGuard } from './auth-sheet-context';
@@ -30,6 +31,9 @@ export function EmailLoginForm({ redirectTo }: { redirectTo: SafeRedirect }) {
   const [email, setEmail] = useState('');
   const [requested, setRequested] = useState(false);
   const [code, setCode] = useState('');
+  const scope = email.trim().toLowerCase();
+  const sendCooldown = useAuthCooldown(scope);
+  const verifyCooldown = useAuthCooldown(scope);
 
   const [deadline, setDeadline] = useState(0);
   const [now, setNow] = useState(Date.now());
@@ -71,6 +75,7 @@ export function EmailLoginForm({ redirectTo }: { redirectTo: SafeRedirect }) {
   }, []);
   useAuthSheetGuard({ busy: action.busy, dirty: Boolean(email || code) });
   const send = () => {
+    if (sendCooldown.pending() || Date.now() < deadline) return;
     const parsed = emailAddressSchema.safeParse(email);
     if (!parsed.success) {
       action.setError('Введите корректную электронную почту.');
@@ -95,18 +100,15 @@ export function EmailLoginForm({ redirectTo }: { redirectTo: SafeRedirect }) {
             { signal },
           );
         } catch (failure) {
-          if (
-            failure instanceof ApiClientError &&
-            failure.kind !== 'network' &&
-            failure.kind !== 'server'
-          )
-            sendKey.current = null;
+          if (isCurrent() && !retainMailRequestKey(failure)) sendKey.current = null;
           throw failure;
         }
       },
       (result) => {
         if (!result) return;
         setRequested(true);
+        setCode('');
+        verifyKey.current = null;
         setDeadline(
           Date.now() +
             Math.max(
@@ -117,31 +119,38 @@ export function EmailLoginForm({ redirectTo }: { redirectTo: SafeRedirect }) {
         );
         sendKey.current = null;
       },
+      (error) => { sendCooldown.apply(error); },
     );
   };
   const verify = () => {
+    if (verifyCooldown.pending() || code.length !== 6) return;
     verifyKey.current ??= createOperationKey();
     void action.run(
-      async (signal) => {
+      async (signal, isCurrent) => {
         try {
           return await auth.verifyLoginCode(
             { code, idempotencyKey: verifyKey.current! },
             { signal },
           );
         } catch (failure) {
-          if (
-            failure instanceof ApiClientError &&
-            failure.kind !== 'network' &&
-            failure.kind !== 'server'
-          )
+          if (isCurrent()) {
             verifyKey.current = null;
+            if (uncertainAuthOutcome(failure)) {
+              // The server may have installed the cookie even if the response
+              // was lost. Read the bound session; never submit the code again.
+              const recovered = await auth.refreshSession({ signal, expectedEmail: email }).catch(() => null);
+              if (recovered && !signal.aborted) return { user: recovered };
+              if (isCurrent()) void state.refetch();
+            }
+          }
           throw failure;
         }
       },
       (result) => queueCompletion(result.user.id, redirectTo),
+      (error) => { verifyCooldown.apply(error); },
     );
   };
-  const remaining = Math.max(0, Math.ceil((deadline - now) / 1000));
+  const remaining = Math.max(sendCooldown.seconds, Math.ceil((deadline - now) / 1000));
   const readFailed =
     state.isError &&
     (!(state.error instanceof ApiClientError) || state.error.status !== 401);
@@ -178,7 +187,7 @@ export function EmailLoginForm({ redirectTo }: { redirectTo: SafeRedirect }) {
       {requested ? (
         <>
           <AppText role="bodySmall">
-            Если аккаунт с этой почтой готов к входу, мы отправили код. Новый
+            Запрос принят. Если аккаунт с этой почтой готов к входу, мы попытаемся отправить код. Новый
             аккаунт не создаётся. Проверьте также папку «Спам».
           </AppText>
           <AuthCodeField
@@ -190,11 +199,11 @@ export function EmailLoginForm({ redirectTo }: { redirectTo: SafeRedirect }) {
             }}
           />
           <PrimaryButton
-            label="Войти"
+            label={verifyCooldown.seconds > 0 ? `Повторить через ${verifyCooldown.seconds} с` : 'Войти'}
             width="full"
             size="auth"
             loading={action.busy}
-            disabled={code.length !== 6 || action.busy}
+            disabled={code.length !== 6 || action.busy || verifyCooldown.seconds > 0}
             onPress={verify}
           />
         </>
@@ -215,7 +224,7 @@ export function EmailLoginForm({ redirectTo }: { redirectTo: SafeRedirect }) {
       {action.error ? (
         <AppText
           role="bodySmall"
-          tone="danger"
+          tone={remaining > 0 || verifyCooldown.seconds > 0 ? "secondary" : "danger"}
           accessibilityLiveRegion="polite"
         >
           {action.error}

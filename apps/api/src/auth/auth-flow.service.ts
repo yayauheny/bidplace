@@ -1,42 +1,60 @@
-import { recordAnalyticsRegistration } from '../analytics/browser-attribution';
-import {
-  ApiErrorCode,
-  type AuthProvider,
-  type EmailLoginRequest,
-  type OnboardingRequest,
+import { createHash } from 'node:crypto';
+import type {
+  AuthProvider,
+  EmailLoginRequest,
+  EmailOtpRequest,
+  OnboardingRequest,
 } from '@bidplace/contracts';
-import { type AuthFlow, type Prisma } from '@bidplace/database';
 import {
   ConflictException,
-  Inject,
   Injectable,
-  HttpException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { createHash } from 'node:crypto';
 import * as oidc from 'openid-client';
-import { AntifraudService } from '../antifraud';
-import { SERVER_ENV, type ServerEnv } from '../core/config';
+import { AuthAbuseService, type ChallengeState } from '../antifraud';
 import { PrismaService, isPrismaUniqueConstraintError } from '../core/database';
-import { AppException } from '../core/errors';
-import { EmailProofService } from './email-proof.service';
-import { AuthService } from './auth.service';
-import { readRegistrationLegalVersion } from './legal-documents';
+import {
+  AuthService,
+  normalizeAuthEmail,
+  type AuthSessionResult,
+} from './auth.service';
+import {
+  newFlowContext,
+  type AuthFlowState,
+  type ProviderFlow,
+  type OnboardingFlow,
+  type LoginCodeFlow,
+  type ProviderIdentity,
+  type ReadyFlow,
+} from './auth-flow-state';
+import { requireRegistrationVersion } from './legal-acceptance';
 import { OidcProvidersService } from './oidc-providers.service';
 import { SessionService, type SessionRequest } from './session.service';
 
-const FLOW_TTL_MS = 10 * 60_000;
 const LINK_FRESHNESS_MS = 5 * 60_000;
-const terminalStages = ['complete', 'cancelled', 'failed'];
 const digest = (value: string) =>
   createHash('sha256').update(value).digest('hex');
+const purpose = (intent: ProviderFlow['intent']) =>
+  intent === 'link' ? ('OAUTH_LINK' as const) : ('OAUTH_SIGN_IN' as const);
 
 export function safeAuthReturnPath(value: string): string {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(value);
+  } catch {
+    throw new ConflictException('Invalid return path');
+  }
   if (
     !value.startsWith('/') ||
-    value.startsWith('//') ||
-    value.includes('\\') ||
-    [...value].some((character) => character.charCodeAt(0) < 32)
+    [value, decoded].some(
+      (path) =>
+        path.startsWith('//') ||
+        path.includes('\\') ||
+        Array.from(path).some((char) => {
+          const code = char.charCodeAt(0);
+          return code < 32 || code === 127;
+        }),
+    )
   )
     throw new ConflictException('Invalid return path');
   return value;
@@ -51,6 +69,24 @@ export function authFailureRedirect(
   return '/login?' + query.toString();
 }
 
+function flowOf<K extends AuthFlowState['kind']>(
+  request: SessionRequest,
+  kind: K,
+): Extract<AuthFlowState, { kind: K }> {
+  const flow = request.session.authFlow;
+  if (!flow || flow.kind !== kind || flow.expiresAt <= Date.now())
+    throw new UnauthorizedException('Попытка входа завершена. Начните снова');
+  return flow as Extract<AuthFlowState, { kind: K }>;
+}
+
+function toDelivery(
+  state: ChallengeState,
+): 'accepted' | 'unknown' | 'already_verified' {
+  return state.delivery === 'accepted' || state.delivery === 'already_verified'
+    ? state.delivery
+    : 'unknown';
+}
+
 @Injectable()
 export class AuthFlowService {
   constructor(
@@ -58,177 +94,78 @@ export class AuthFlowService {
     private readonly providers: OidcProvidersService,
     private readonly sessions: SessionService,
     private readonly auth: AuthService,
-    private readonly abuse: AntifraudService,
-    private readonly emailProof: EmailProofService,
-    @Inject(SERVER_ENV) private readonly env: ServerEnv,
+    private readonly abuse: AuthAbuseService,
   ) {}
 
-  private async begin(
+  private async linkPrincipal(
     request: SessionRequest,
-    data: Pick<Prisma.AuthFlowCreateInput, 'intent' | 'stage' | 'returnPath'> &
-      Partial<Prisma.AuthFlowCreateInput>,
-  ): Promise<AuthFlow> {
-    return this.sessions.withLease(request, () =>
-      this.createFlow(request, data),
-    );
-  }
-
-  private async createFlow(
-    request: SessionRequest,
-    data: Pick<Prisma.AuthFlowCreateInput, 'intent' | 'stage' | 'returnPath'> &
-      Partial<Prisma.AuthFlowCreateInput>,
-  ): Promise<AuthFlow> {
-    const browserHash = digest(request.sessionID);
-    const now = new Date();
-    const flow = await this.prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`auth-flow:${browserHash}`}, 0))`;
-      await tx.authFlow.updateMany({
-        where: { browserHash, stage: { notIn: terminalStages } },
-        data: { stage: 'cancelled', verifier: null, nonce: null },
-      });
-      return tx.authFlow.create({
-        data: {
-          ...data,
-          browserHash,
-          expiresAt: new Date(now.getTime() + FLOW_TTL_MS),
-        },
-      });
-    });
-    request.session.flowId = flow.id;
-    await this.sessions.save(request);
-    const stale = await this.prisma.authFlow.findMany({
-      where: { expiresAt: { lt: new Date(now.getTime() - 86_400_000) } },
-      select: { id: true },
-      take: 50,
-    });
-    if (stale.length)
-      await this.prisma.authFlow.deleteMany({
-        where: { id: { in: stale.map((row) => row.id) } },
-      });
-    return flow;
-  }
-
-  private async flow(
-    request: SessionRequest,
-    stages: string[],
-    db: Pick<Prisma.TransactionClient, 'authFlow'> = this.prisma,
-  ): Promise<AuthFlow> {
-    const id = request.session.flowId;
-    if (!id)
-      throw new UnauthorizedException('Попытка входа завершена. Начните снова');
-    const flow = await db.authFlow.findFirst({
-      where: {
-        id,
-        browserHash: digest(request.sessionID),
-      },
-    });
-    if (flow) request.authReturnPath = safeAuthReturnPath(flow.returnPath);
-    if (!flow || !stages.includes(flow.stage) || flow.expiresAt <= new Date())
-      throw new UnauthorizedException('Попытка входа завершена. Начните снова');
-    return flow;
-  }
-
-  private async lockFlow(
-    tx: Prisma.TransactionClient,
-    flow: AuthFlow,
-    stages: string[],
-  ): Promise<AuthFlow> {
-    if (flow.userId) await this.abuse.lockAbuseUser(tx, flow.userId);
-    await tx.$queryRaw`SELECT id FROM auth_flows WHERE id = CAST(${flow.id} AS uuid) FOR UPDATE`;
-    const current = await tx.authFlow.findUniqueOrThrow({
-      where: { id: flow.id },
-    });
+    expected?: ProviderFlow['linkUser'],
+  ) {
+    await this.sessions.authenticate(request);
+    const principal = request.auth!;
     if (
-      !stages.includes(current.stage) ||
-      current.expiresAt <= new Date() ||
-      current.browserHash !== flow.browserHash
+      !request.session.principal ||
+      Date.now() - request.session.principal.authenticatedAt >
+        LINK_FRESHNESS_MS ||
+      (expected &&
+        (expected.userId !== principal.sub ||
+          expected.version !== principal.sessionVersion))
     )
-      throw new UnauthorizedException('Попытка входа завершена');
-    if (current.userId) {
-      const user = await tx.user.findUnique({
-        where: { id: current.userId },
-        select: { sessionVersion: true, status: true },
-      });
-      if (
-        !user ||
-        user.status !== 'active' ||
-        user.sessionVersion !== current.version
-      )
-        throw new UnauthorizedException('Доступ отозван');
-    }
-    return current;
-  }
-
-  private async finish(request: SessionRequest, flow: AuthFlow): Promise<void> {
-    await this.prisma.$transaction(async (tx) => {
-      const current = await this.lockFlow(tx, flow, ['ready']);
-      if (!current.userId || current.version === null)
-        throw new UnauthorizedException('Нет подтверждения входа');
-      await tx.authFlow.update({
-        where: { id: flow.id },
-        data: { stage: 'issuing' },
-      });
+      throw new UnauthorizedException('Войдите снова для привязки аккаунта');
+    const user = await this.prisma.user.findUnique({
+      where: { id: principal.sub },
+      select: { emailVerifiedAt: true },
     });
-    try {
-      await this.sessions.login(request, flow.userId!, flow.version!, flow.id);
-    } catch (error) {
-      await this.prisma.authFlow.updateMany({
-        where: { id: flow.id, stage: 'issuing' },
-        data: { stage: 'ready' },
-      });
-      throw error;
-    }
-    const completed = await this.prisma.authFlow.updateMany({
-      where: { id: flow.id, stage: 'issuing' },
-      data: { stage: 'complete' },
-    });
-    if (completed.count !== 1) {
-      await this.sessions.destroy(request);
-      throw new UnauthorizedException('Попытка отменена');
-    }
+    if (!user?.emailVerifiedAt)
+      throw new ConflictException('Сначала подтвердите почту аккаунта');
+    return { userId: principal.sub, version: principal.sessionVersion };
   }
 
   async start(
     request: SessionRequest,
     provider: AuthProvider,
-    intent: 'login' | 'link',
+    intent: ProviderFlow['intent'],
     returnPath: string,
   ) {
     this.providers.settings(provider);
-    if (intent === 'link') {
-      await this.sessions.authenticate(request);
-      if (
-        Date.now() - request.session.principal!.authenticatedAt >
-        LINK_FRESHNESS_MS
-      )
-        throw new UnauthorizedException(
-          'Для подключения войдите в аккаунт заново',
-        );
-    } else if (request.session.principal) {
-      throw new ConflictException(
-        'Выйдите из текущего аккаунта перед новым входом',
-      );
-    }
-    const state = oidc.randomState();
-    const nonce = oidc.randomNonce();
-    const verifier = oidc.randomPKCECodeVerifier();
+    const target = safeAuthReturnPath(returnPath);
+    const state = oidc.randomState(),
+      nonce = oidc.randomNonce(),
+      verifier = oidc.randomPKCECodeVerifier();
     const url = await this.providers.authorization(
       provider,
       state,
       nonce,
       verifier,
     );
-    await this.begin(request, {
-      provider,
-      intent,
-      stage: 'provider',
-      returnPath: safeAuthReturnPath(returnPath),
-      stateHash: digest(state),
-      nonce,
-      verifier,
-      ...(intent === 'link'
-        ? { userId: request.auth!.sub, version: request.auth!.sessionVersion }
-        : {}),
+    await this.sessions.withLease(request, async () => {
+      const linkUser =
+        intent === 'link' ? await this.linkPrincipal(request) : undefined;
+      if (intent === 'login' && request.session.principal)
+        throw new ConflictException('Сначала выйдите из аккаунта');
+      const context = newFlowContext();
+      const challenge = await this.prisma.authChallenge.create({
+        data: {
+          purpose: purpose(intent),
+          userId: linkUser?.userId ?? null,
+          flowBindingHash: context.bindingHash,
+          proofHash: digest(state),
+          provider,
+          nonce,
+          pkceVerifier: verifier,
+          expiresAt: new Date(context.expiresAt),
+        },
+        select: { id: true },
+      });
+      request.session.authFlow = {
+        kind: 'provider',
+        ...context,
+        provider,
+        intent,
+        returnPath: target,
+        challengeId: challenge.id,
+        ...(linkUser ? { linkUser } : {}),
+      };
     });
     return { url };
   }
@@ -237,473 +174,365 @@ export class AuthFlowService {
     request: SessionRequest,
     provider: AuthProvider,
   ): Promise<string> {
-    const flow = await this.flow(request, ['provider', 'ready']);
-    const query = new URL(request.originalUrl, 'http://local.invalid')
-      .searchParams;
+    const query = new URL(request.originalUrl, 'http://localhost').searchParams;
     const state = query.get('state');
-    if (
-      !state ||
-      state.length > 512 ||
-      flow.provider !== provider ||
-      !flow.stateHash ||
-      flow.stateHash !== digest(state)
-    )
-      throw new UnauthorizedException('Недействительная попытка входа');
-    if (flow.stage === 'ready' && flow.intent === 'login') {
-      await this.finish(request, flow);
-      return flow.returnPath;
-    }
-    if (!flow.nonce || !flow.verifier)
-      throw new UnauthorizedException('Попытка завершена');
+    if (!state || query.getAll('state').length !== 1)
+      throw new UnauthorizedException('Попытка входа завершена');
+    const claimed = await this.sessions.withLease(request, async () => {
+      const flow = flowOf(request, 'provider');
+      request.authReturnPath = flow.returnPath;
+      if (flow.provider !== provider)
+        throw new UnauthorizedException('Неверный провайдер');
+      if (flow.intent === 'link')
+        await this.linkPrincipal(request, flow.linkUser);
+      else if (request.session.principal)
+        throw new UnauthorizedException('Authentication context changed');
+      const challenge = await this.prisma.$transaction(async (tx) => {
+        const where = {
+          id: flow.challengeId,
+          purpose: purpose(flow.intent),
+          provider,
+          userId: flow.linkUser?.userId ?? null,
+          flowBindingHash: flow.bindingHash,
+          proofHash: digest(state),
+          consumedAt: null,
+          expiresAt: { gt: new Date() },
+        };
+        const found = await tx.authChallenge.findFirst({
+          where,
+          select: { nonce: true, pkceVerifier: true },
+        });
+        if (
+          !found?.nonce ||
+          !found.pkceVerifier ||
+          (
+            await tx.authChallenge.updateMany({
+              where,
+              data: { consumedAt: new Date() },
+            })
+          ).count !== 1
+        )
+          throw new UnauthorizedException('Попытка уже использована');
+        return { nonce: found.nonce, verifier: found.pkceVerifier };
+      });
+      return { flow, challenge };
+    });
+    const { flow, challenge } = claimed;
     if (query.has('error')) {
-      await this.cancel(request);
+      await this.prisma.authChallenge.deleteMany({
+        where: { id: flow.challengeId, consumedAt: { not: null } },
+      });
+      await this.clearMatchingFlow(request, flow.bindingHash);
       return authFailureRedirect(flow.returnPath, 'cancelled');
     }
-    if (flow.intent === 'link') {
-      await this.sessions.authenticate(request);
-      if (
-        request.auth!.sub !== flow.userId ||
-        request.auth!.sessionVersion !== flow.version ||
-        Date.now() - request.session.principal!.authenticatedAt >
-          LINK_FRESHNESS_MS
-      )
-        throw new UnauthorizedException('Повторите подключение после входа');
-    }
-    const claimed = await this.prisma.authFlow.updateMany({
-      where: { id: flow.id, stage: 'provider', expiresAt: { gt: new Date() } },
-      data: { stage: 'exchanging' },
-    });
-    if (claimed.count !== 1)
-      throw new UnauthorizedException('Попытка уже использована');
-    let proof;
+    let identity: ProviderIdentity;
     try {
-      proof = await this.providers.exchange(
+      const proof = await this.providers.exchange(
         provider,
         query.toString(),
         state,
-        flow.nonce,
-        flow.verifier,
+        challenge.nonce,
+        challenge.verifier,
       );
-    } catch (error) {
-      await this.prisma.authFlow.updateMany({
-        where: { id: flow.id, stage: 'exchanging' },
-        data: { stage: 'failed', verifier: null, nonce: null },
+      if (
+        !proof.issuer ||
+        !proof.subject ||
+        (proof.emailProof && proof.emailProof !== proof.email)
+      )
+        throw new UnauthorizedException('Invalid provider identity');
+      identity = { provider, ...proof };
+    } finally {
+      // A consumed OAuth state cannot authorize another callback; remove the ephemeral verifier.
+      await this.prisma.authChallenge.deleteMany({
+        where: { id: flow.challengeId, consumedAt: { not: null } },
       });
-      throw error;
     }
-    const result = await this.prisma.$transaction(async (tx) => {
-      const current = await this.lockFlow(tx, flow, ['exchanging']);
-      const identity = await tx.externalIdentity.findUnique({
-        where: {
-          issuer_subject: { issuer: proof.issuer, subject: proof.subject },
-        },
-        include: { user: true },
-      });
-      const proofData = {
-        issuer: proof.issuer,
-        subject: proof.subject,
-        email: proof.email,
-        emailProof: proof.emailProof,
-        verifier: null,
-        nonce: null,
-      };
+    const next = await this.sessions.withLease(request, async () => {
+      const current = flowOf(request, 'provider');
+      if (
+        current.bindingHash !== flow.bindingHash ||
+        current.challengeId !== flow.challengeId
+      )
+        throw new UnauthorizedException('Authentication context changed');
       if (flow.intent === 'link') {
-        const user = await tx.user.findUniqueOrThrow({
-          where: { id: current.userId! },
-        });
-        if (!user.emailVerifiedAt)
-          throw new ConflictException('Сначала подтвердите почту аккаунта');
-        if (identity && identity.userId !== user.id)
-          throw new ConflictException(
-            'Этот способ входа уже подключён к другому аккаунту',
-          );
-        if (!identity)
-          await tx.externalIdentity.create({
-            data: {
-              userId: user.id,
-              provider,
-              issuer: proof.issuer,
-              subject: proof.subject,
-              activatedAt: new Date(),
-              pendingVersion: user.sessionVersion,
-            },
-          });
-        else if (!identity.activatedAt)
-          await tx.externalIdentity.update({
-            where: { id: identity.id },
-            data: {
-              activatedAt: new Date(),
-              pendingVersion: user.sessionVersion,
-            },
-          });
-        await tx.authFlow.update({
-          where: { id: flow.id },
-          data: { ...proofData, stage: 'complete' },
-        });
-        return { userId: null, version: null, redirect: flow.returnPath };
+        const principal = await this.linkPrincipal(request, flow.linkUser);
+        await this.linkIdentity(principal, identity);
+        delete request.session.authFlow;
+        return { path: flow.returnPath, ready: null };
       }
-      if (identity) {
-        if (identity.user.status !== 'active')
-          throw new UnauthorizedException('Вход недоступен');
-        if (identity.activatedAt && identity.user.emailVerifiedAt) {
-          await tx.authFlow.update({
-            where: { id: flow.id },
-            data: {
-              ...proofData,
-              stage: 'ready',
-              userId: identity.userId,
-              version: identity.user.sessionVersion,
-            },
-          });
-          return {
-            userId: identity.userId,
-            version: identity.user.sessionVersion,
-            redirect: flow.returnPath,
-          };
-        }
-        if (identity.pendingVersion !== identity.user.sessionVersion)
-          throw new UnauthorizedException(
-            'Войдите прежним способом и подключите провайдера заново',
-          );
-        await tx.authFlow.update({
-          where: { id: flow.id },
-          data: {
-            ...proofData,
-            stage: 'email',
-            userId: identity.userId,
-            version: identity.user.sessionVersion,
-            email: identity.user.email,
+      if (request.session.principal)
+        throw new UnauthorizedException('Authentication context changed');
+      const existing = await this.prisma.externalIdentity.findUnique({
+        where: {
+          issuer_subject: {
+            issuer: identity.issuer,
+            subject: identity.subject,
           },
-        });
-        return { userId: null, version: null, redirect: '/auth/complete' };
+        },
+        select: {
+          provider: true,
+          user: {
+            select: {
+              id: true,
+              status: true,
+              sessionVersion: true,
+              emailVerifiedAt: true,
+            },
+          },
+        },
+      });
+      if (existing) {
+        if (
+          existing.provider !== provider ||
+          existing.user.status !== 'ACTIVE' ||
+          !existing.user.emailVerifiedAt
+        )
+          throw new UnauthorizedException('Вход недоступен');
+        const ready: ReadyFlow = {
+          kind: 'ready',
+          source: 'provider',
+          bindingHash: flow.bindingHash,
+          expiresAt: flow.expiresAt,
+          userId: existing.user.id,
+          version: existing.user.sessionVersion,
+          provider,
+          returnPath: flow.returnPath,
+        };
+        request.session.authFlow = ready;
+        return { path: flow.returnPath, ready };
       }
       if (
-        proof.emailProof &&
-        (await tx.user.findUnique({
-          where: { email: proof.emailProof },
+        identity.emailProof &&
+        (await this.prisma.user.findUnique({
+          where: { email: identity.emailProof },
           select: { id: true },
         }))
       ) {
-        await tx.authFlow.update({
-          where: { id: flow.id },
-          data: { verifier: null, nonce: null, stage: 'cancelled' },
-        });
+        delete request.session.authFlow;
         return {
-          userId: null,
-          version: null,
-          redirect: authFailureRedirect(flow.returnPath, 'link_required'),
+          path: authFailureRedirect(flow.returnPath, 'link_required'),
+          ready: null,
         };
       }
-      await tx.authFlow.update({
-        where: { id: flow.id },
-        data: { ...proofData, stage: 'profile' },
-      });
-      return { userId: null, version: null, redirect: '/auth/complete' };
+      request.session.authFlow = {
+        kind: 'onboarding',
+        bindingHash: flow.bindingHash,
+        expiresAt: flow.expiresAt,
+        identity,
+        returnPath: flow.returnPath,
+      };
+      return { path: '/auth/complete', ready: null };
     });
-    if (result.userId && result.version !== null)
-      await this.finish(request, {
-        ...flow,
-        userId: result.userId,
-        version: result.version,
+    if (next.ready) await this.finishReady(request, next.ready);
+    return next.path;
+  }
+
+  private async linkIdentity(
+    principal: { userId: string; version: number },
+    identity: ProviderIdentity,
+  ): Promise<void> {
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM users WHERE id = ${principal.userId}::uuid FOR UPDATE`;
+        const user = await tx.user.findUnique({
+          where: { id: principal.userId },
+          select: { status: true, sessionVersion: true, emailVerifiedAt: true },
+        });
+        if (
+          !user ||
+          user.status !== 'ACTIVE' ||
+          user.sessionVersion !== principal.version ||
+          !user.emailVerifiedAt
+        )
+          throw new UnauthorizedException('Session revoked');
+        const existing = await tx.externalIdentity.findUnique({
+          where: {
+            issuer_subject: {
+              issuer: identity.issuer,
+              subject: identity.subject,
+            },
+          },
+          select: { userId: true, provider: true },
+        });
+        if (existing) {
+          if (
+            existing.userId !== principal.userId ||
+            existing.provider !== identity.provider
+          )
+            throw new ConflictException(
+              'Провайдер уже связан с другим аккаунтом',
+            );
+          return;
+        }
+        await tx.externalIdentity.create({
+          data: {
+            userId: principal.userId,
+            provider: identity.provider,
+            issuer: identity.issuer,
+            subject: identity.subject,
+          },
+        });
       });
-    return result.redirect;
+    } catch (error) {
+      if (isPrismaUniqueConstraintError(error))
+        throw new ConflictException('Провайдер уже связан с аккаунтом');
+      throw error;
+    }
+  }
+
+  private async clearMatchingFlow(
+    request: SessionRequest,
+    bindingHash: string,
+  ) {
+    await this.sessions.withLease(request, async () => {
+      if (request.session.authFlow?.bindingHash === bindingHash) {
+        delete request.session.authFlow;
+      }
+    });
   }
 
   async state(request: SessionRequest) {
-    const flow = await this.flow(request, ['profile', 'email', 'ready']);
-    if (flow.userId) {
-      const user = await this.prisma.user.findUnique({
-        where: { id: flow.userId },
-        select: { email: true, sessionVersion: true, status: true },
-      });
+    return this.sessions.withLease(request, async () => {
+      const flow = request.session.authFlow;
       if (
-        !user ||
-        user.status !== 'active' ||
-        user.sessionVersion !== flow.version
-      )
-        throw new UnauthorizedException('Попытка завершена');
+        flow?.kind === 'ready' &&
+        flow.provider &&
+        flow.expiresAt > Date.now()
+      ) {
+        const session = await this.auth.currentSession(
+          flow.userId,
+          flow.version,
+        );
+        return {
+          stage: 'ready' as const,
+          email: session.user.email,
+          provider: flow.provider,
+          returnPath: flow.returnPath,
+        };
+      }
+      const onboarding = flowOf(request, 'onboarding');
       return {
-        stage: flow.stage,
-        provider: flow.provider,
-        email: user.email,
-        returnPath: flow.returnPath,
+        stage: onboarding.draft ? ('email' as const) : ('profile' as const),
+        email: onboarding.draft?.email ?? onboarding.identity.email,
+        provider: onboarding.identity.provider,
+        returnPath: onboarding.returnPath,
       };
-    }
-    return {
-      stage: flow.stage,
-      provider: flow.provider,
-      email: flow.email,
-      returnPath: flow.returnPath,
-    };
+    });
   }
 
   async resume(request: SessionRequest) {
-    const flow = await this.flow(request, ['ready']);
-    if (!flow.provider || flow.intent !== 'login')
-      throw new UnauthorizedException('Нет подтверждения провайдера');
-    await this.finish(request, flow);
-    return {
-      next: 'authenticated' as const,
-      user: await this.auth.me(flow.userId!),
-      returnPath: flow.returnPath,
-    };
+    const ready = await this.sessions.withLease(request, async () =>
+      flowOf(request, 'ready'),
+    );
+    if (!ready.provider)
+      throw new UnauthorizedException('Authentication flow expired');
+    return this.finishReady(request, ready);
   }
 
   async complete(request: SessionRequest, input: OnboardingRequest) {
-    const flow = await this.flow(request, ['profile', 'ready']);
-    if (flow.stage === 'ready') {
-      await this.finish(request, flow);
-      return {
-        next: 'authenticated' as const,
-        user: await this.auth.me(flow.userId!),
-        returnPath: flow.returnPath,
-      };
-    }
-    if (!flow.provider || !flow.issuer || !flow.subject)
-      throw new UnauthorizedException('Нет подтверждения провайдера');
-    const email = input.email.trim().toLowerCase();
-    const version = readRegistrationLegalVersion();
-    if (
-      [
-        input.legal.agreement,
-        input.legal.privacy,
-        input.legal.dataConsent,
-      ].some((item) => item.version !== undefined && item.version !== version)
-    )
-      throw new ConflictException('Версия документов обновилась');
+    requireRegistrationVersion(input.legal);
+    const email = normalizeAuthEmail(input.email);
     this.abuse.assertRegistrationEmail(email);
-    const verified = email === flow.emailProof;
-    if (!verified) {
-      await this.prisma.$transaction(async (tx) => {
-        await this.lockFlow(tx, flow, ['profile']);
-        await tx.authFlow.update({
-          where: { id: flow.id },
-          data: {
-            stage: 'email',
-            email,
-            profileSlug: input.slug,
-            legalVersion: version,
-            legalAcceptedAt: new Date(),
-          },
-        });
-      });
-      return { next: 'email' as const };
-    }
-    let result;
-    try {
-      result = await this.prisma.$transaction(async (tx) => {
-        await this.lockFlow(tx, flow, ['profile']);
-        const now = new Date();
-        const user = await tx.user.create({
-          data: {
-            email,
-            slug: input.slug,
-            passwordHash: null,
-            emailVerifiedAt: now,
-            registrationLegalEvidence: {
-              create: {
-                agreementVersion: version,
-                agreementAcceptedAt: now,
-                privacyVersion: version,
-                privacyAcknowledgedAt: now,
-                dataConsentVersion: version,
-                dataConsentedAt: now,
-                age18ConfirmedAt: now,
-              },
-            },
-          },
-        });
-        await tx.externalIdentity.create({
-          data: {
-            userId: user.id,
-            provider: flow.provider!,
-            issuer: flow.issuer!,
-            subject: flow.subject!,
-            activatedAt: now,
-            pendingVersion: user.sessionVersion,
-          },
-        });
-        await tx.authFlow.update({
-          where: { id: flow.id },
-          data: {
-            stage: 'ready',
-            userId: user.id,
-            email,
-            version: user.sessionVersion,
-          },
-        });
-        return user;
-      });
-    } catch (error) {
-      if (isPrismaUniqueConstraintError(error)) {
-        if (
-          await this.prisma.user.findUnique({
-            where: { email },
-            select: { id: true },
-          })
-        )
-          await this.cancel(request);
-        throw new ConflictException(
-          'Почта или ник уже используются. Войдите в существующий аккаунт и подключите провайдера в настройках',
+    const ready = await this.sessions.withLease(request, async () => {
+      const flow = flowOf(request, 'onboarding');
+      if (request.session.principal)
+        throw new UnauthorizedException('Authentication context changed');
+      const draft = { ...input, email };
+      if (flow.identity.emailProof === email) {
+        const result = await this.auth.registerFromProvider(
+          draft,
+          flow.identity,
         );
+        return this.setReady(request, flow, result);
       }
-      throw error;
-    }
-    await recordAnalyticsRegistration(
-      this.prisma,
-      this.env,
-      request.headers.cookie,
-      result.id,
-    );
-    await this.finish(request, {
-      ...flow,
-      userId: result.id,
-      version: result.sessionVersion,
+      if (flow.draft?.email === email) {
+        const context = this.onboardingProof(flow);
+        const state = await this.abuse.readChallengeState(context);
+        if (state.verifiedAt && state.challengeId) {
+          const result = await this.auth.registerFromProvider(
+            draft,
+            flow.identity,
+            { ...context, challengeId: state.challengeId },
+          );
+          return this.setReady(request, flow, result);
+        }
+      }
+      // Changing address invalidates the association with any old proof, without resetting quotas.
+      const bindingHash =
+        flow.draft && flow.draft.email !== email
+          ? newFlowContext().bindingHash
+          : flow.bindingHash;
+      request.session.authFlow = { ...flow, bindingHash, draft };
+      return null;
     });
+    return ready
+      ? this.finishReady(request, ready)
+      : { next: 'email' as const };
+  }
+
+  private onboardingProof(flow: OnboardingFlow) {
+    if (!flow.draft) throw new UnauthorizedException('Email proof required');
     return {
-      next: 'authenticated' as const,
-      user: await this.auth.me(result.id),
-      returnPath: flow.returnPath,
+      purpose: 'REGISTER_EMAIL' as const,
+      email: flow.draft.email,
+      flowBindingHash: flow.bindingHash,
     };
   }
 
   async requestVerification(
     request: SessionRequest,
-    input: { idempotencyKey: string; turnstileToken: string },
+    input: EmailOtpRequest,
     ip: string,
   ) {
-    const flow = await this.flow(request, ['email']);
-    if (!flow.email) throw new UnauthorizedException('Повторите вход');
-    const result = await this.emailProof.request(request, {
-      ...input,
-      email: flow.email,
-      ip,
-      intent: 'onboarding',
-    });
-    return { delivery: result.delivery };
+    const context = await this.sessions.withLease(request, async () =>
+      this.onboardingProof(flowOf(request, 'onboarding')),
+    );
+    this.sessions.finishLeasedMailResponse(request);
+    return {
+      delivery: toDelivery(
+        await this.abuse.issueChallenge({
+          ...context,
+          ...input,
+          ip,
+          turnstileAction: 'email_verification',
+        }),
+      ),
+    };
   }
 
   async verificationState(request: SessionRequest) {
-    return this.prisma.$transaction(
-      async (tx) => {
-        const flow = await this.flow(request, ['email'], tx);
-        return {
-          serverNow: new Date().toISOString(),
-          email: flow.email!,
-          verified: Boolean(flow.emailProvedAt),
-          sendStatus: await this.emailProof.deliveryState(
-            flow.id, flow.codeRequestKey, tx,
-          ),
-          codeExpiresAt: flow.codeExpiresAt?.toISOString() ?? null,
-          resendAvailableAt: flow.codeSentAt
-            ? new Date(flow.codeSentAt.getTime() + 60_000).toISOString()
-            : null,
-          pausedUntil: null,
-          quotaResetsAt: null,
-        };
-      },
-      { isolationLevel: 'RepeatableRead' },
+    const context = await this.sessions.withLease(request, async () =>
+      this.onboardingProof(flowOf(request, 'onboarding')),
     );
+    const state = await this.abuse.readChallengeState(context);
+    return {
+      serverNow: state.serverNow.toISOString(),
+      email: context.email,
+      verified: Boolean(state.verifiedAt),
+      sendStatus:
+        state.delivery === 'already_verified'
+          ? ('none' as const)
+          : state.delivery,
+      codeExpiresAt: state.codeExpiresAt?.toISOString() ?? null,
+      resendAvailableAt: state.resendAvailableAt?.toISOString() ?? null,
+      pausedUntil: state.pausedUntil?.toISOString() ?? null,
+      quotaResetsAt: state.quotaResetsAt?.toISOString() ?? null,
+    };
   }
 
-  async verifyOnboarding(
-    request: SessionRequest,
-    code: string,
-  ) {
-    const flow = await this.flow(request, ['email', 'ready']);
-    if (flow.stage === 'email') await this.emailProof.verify(request, code);
-    let user;
-    let registeredUserId: string | undefined;
-    try {
-      user = await this.prisma.$transaction(async (tx) => {
-        await this.lockFlow(tx, flow, ['email', 'ready']);
-        const current = await tx.authFlow.findUniqueOrThrow({ where: { id: flow.id } });
-        if (current.stage === 'ready' && current.userId)
-          return tx.user.findUniqueOrThrow({ where: { id: current.userId } });
-        if (!current.emailProvedAt) throw new UnauthorizedException('Нет подтверждения почты этой попытки');
-        if (current.userId) {
-          const existing = await tx.user.findUniqueOrThrow({ where: { id: current.userId } });
-          if (existing.status !== 'active' || existing.sessionVersion !== current.version || existing.email !== current.email)
-            throw new UnauthorizedException('Доступ отозван');
-          const activated = await tx.externalIdentity.updateMany({
-            where: { userId: existing.id, issuer: current.issuer!, subject: current.subject!, activatedAt: null, pendingVersion: existing.sessionVersion },
-            data: { activatedAt: new Date() },
-          });
-          if (activated.count !== 1) throw new UnauthorizedException('Подключение недоступно');
-          await tx.authFlow.update({ where: { id: current.id }, data: { stage: 'ready' } });
-          return tx.user.update({ where: { id: existing.id }, data: { emailVerifiedAt: new Date() } });
-        }
-        if (
-          !current.emailProvedAt ||
-          !current.email ||
-          !current.profileSlug ||
-          !current.legalVersion ||
-          !current.legalAcceptedAt ||
-          !current.provider ||
-          !current.issuer ||
-          !current.subject
-        ) throw new UnauthorizedException('Нет подтверждения почты этой попытки');
-        const now = new Date();
-        const created = await tx.user.create({
-          data: {
-            email: current.email,
-            slug: current.profileSlug,
-            passwordHash: null,
-            emailVerifiedAt: now,
-            registrationLegalEvidence: {
-              create: {
-                agreementVersion: current.legalVersion,
-                agreementAcceptedAt: current.legalAcceptedAt,
-                privacyVersion: current.legalVersion,
-                privacyAcknowledgedAt: current.legalAcceptedAt,
-                dataConsentVersion: current.legalVersion,
-                dataConsentedAt: current.legalAcceptedAt,
-                age18ConfirmedAt: current.legalAcceptedAt,
-              },
-            },
-          },
-        });
-        await tx.externalIdentity.create({
-          data: {
-            userId: created.id,
-            provider: current.provider,
-            issuer: current.issuer,
-            subject: current.subject,
-            activatedAt: now,
-            pendingVersion: created.sessionVersion,
-          },
-        });
-        await tx.authFlow.update({
-          where: { id: flow.id },
-          data: { stage: 'ready', userId: created.id, version: created.sessionVersion },
-        });
-        registeredUserId = created.id;
-        return created;
-      });
-    } catch (error) {
-      if (isPrismaUniqueConstraintError(error))
-        throw new ConflictException(
-          'Почта или ник уже используются. Войдите в существующий аккаунт и подключите провайдера в настройках',
-        );
-      throw error;
-    }
-    if (registeredUserId)
-      await recordAnalyticsRegistration(
-        this.prisma,
-        this.env,
-        request.headers.cookie,
-        registeredUserId,
+  async verifyOnboarding(request: SessionRequest, code: string) {
+    const ready = await this.sessions.withLease(request, async () => {
+      const flow = flowOf(request, 'onboarding');
+      const context = this.onboardingProof(flow);
+      const proof = await this.abuse.verifyChallenge({ ...context, code });
+      const result = await this.auth.registerFromProvider(
+        flow.draft!,
+        flow.identity,
+        { ...context, challengeId: proof.challengeId },
       );
-    await this.finish(request, {
-      ...flow,
-      userId: user.id,
-      version: user.sessionVersion,
+      return this.setReady(request, flow, result);
     });
-    return {
-      next: 'authenticated' as const,
-      user: await this.auth.me(user.id),
-      returnPath: flow.returnPath,
-    };
+    return this.finishReady(request, ready);
   }
 
   async requestLoginCode(
@@ -711,161 +540,168 @@ export class AuthFlowService {
     input: EmailLoginRequest,
     ip: string,
   ) {
-    const email = input.email.trim().toLowerCase();
-    if (request.session.principal) throw new ConflictException('Вы уже вошли');
-    const existing = request.session.flowId
-      ? await this.prisma.authFlow.findFirst({
-          where: {
-            id: request.session.flowId,
-            browserHash: digest(request.sessionID),
-            stage: 'email_login',
-            email,
-            expiresAt: { gt: new Date() },
-          },
-        })
-      : null;
-    const user = await this.prisma.user.findUnique({
-      where: { email },
-      select: {
-        id: true,
-        sessionVersion: true,
-        emailVerifiedAt: true,
-        status: true,
-      },
+    const email = normalizeAuthEmail(input.email);
+    const flow = await this.sessions.withLease(request, async () => {
+      if (request.session.principal)
+        throw new ConflictException('Сначала выйдите из аккаунта');
+      const previous = request.session.authFlow;
+      if (
+        previous?.kind !== 'email-login' ||
+        previous.email !== email ||
+        previous.expiresAt <= Date.now()
+      ) {
+        request.session.authFlow = {
+          kind: 'email-login',
+          email,
+          ...newFlowContext(),
+        };
+      }
+      return flowOf(request, 'email-login');
     });
-    const eligible = user?.emailVerifiedAt && user.status === 'active';
-    const flow =
-      (existing &&
-      (!eligible ||
-        (existing.userId === user.id &&
-          existing.version === user.sessionVersion))
-        ? existing
-        : null) ??
-      (await this.begin(request, {
-        intent: 'email_login',
-        stage: 'email_login',
-        returnPath: '/',
-        email,
-        userId: eligible ? user.id : null,
-        version: eligible ? user.sessionVersion : null,
-      }));
-    const retryAt = await this.abuse.sendEmailLogin({
-      ...input,
-      email,
-      flowId: flow.id,
+    this.sessions.finishLeasedMailResponse(request);
+    const state = await this.abuse.issueChallenge({
+      ...this.loginProof(flow),
+      idempotencyKey: input.idempotencyKey,
+      turnstileToken: input.turnstileToken,
       ip,
     });
     return {
       ok: true as const,
-      serverNow: new Date().toISOString(),
-      resendAvailableAt: retryAt.toISOString(),
+      serverNow: state.serverNow.toISOString(),
+      resendAvailableAt: (
+        state.resendAvailableAt ?? state.serverNow
+      ).toISOString(),
+    };
+  }
+
+  private loginProof(flow: LoginCodeFlow) {
+    return {
+      purpose: 'LOGIN_EMAIL' as const,
+      email: flow.email,
+      flowBindingHash: flow.bindingHash,
     };
   }
 
   async loginCodeState(request: SessionRequest) {
-    const flow = await this.flow(request, ['email_login', 'ready']);
-    return this.abuse.readEmailLoginState(flow.browserHash, flow.email!);
+    const flow = await this.sessions.withLease(request, async () =>
+      flowOf(request, 'email-login'),
+    );
+    const state = await this.abuse.readChallengeState(this.loginProof(flow));
+    return {
+      email: flow.email,
+      serverNow: state.serverNow.toISOString(),
+      resendAvailableAt: state.resendAvailableAt?.toISOString() ?? null,
+      codeExpiresAt: state.codeExpiresAt?.toISOString() ?? null,
+    };
   }
 
-  async verifyLogin(
-    request: SessionRequest,
-    code: string,
-    idempotencyKey: string,
-  ) {
-    try {
-      return await this.completeLoginCode(request, code, idempotencyKey);
-    } catch (error) {
-      if (
-        error instanceof HttpException &&
-        error.getStatus() >= 400 &&
-        error.getStatus() < 500
-      ) {
-        throw new AppException({
-          status: 403,
-          code: ApiErrorCode.EMAIL_LOGIN_REJECTED,
-          message: 'Email login could not be verified',
-        });
+  async verifyLogin(request: SessionRequest, code: string) {
+    const ready = await this.sessions.withLease(request, async () => {
+      if (request.session.principal)
+        throw new UnauthorizedException('Authentication context changed');
+      const current = request.session.authFlow;
+      if (current?.kind === 'ready' && current.source === 'email-login') {
+        // A prior proof was consumed and its ready state was durably stored.
+        // Only this browser's session may finish that login; the raw code is not replayed.
+        return flowOf(request, 'ready');
       }
-      throw error;
-    }
+      const flow = flowOf(request, 'email-login');
+      const context = this.loginProof(flow);
+      const proof = await this.abuse.verifyChallenge({ ...context, code });
+      const user = await this.prisma.$transaction(async (tx) => {
+        const consumed = await this.abuse.consumeVerifiedChallenge(tx, {
+          ...context,
+          challengeId: proof.challengeId,
+        });
+        if (!consumed.userId || consumed.email !== flow.email)
+          throw new UnauthorizedException('Invalid credentials');
+        const row = await tx.user.findUnique({
+          where: { id: consumed.userId },
+          select: {
+            id: true,
+            status: true,
+            sessionVersion: true,
+            emailVerifiedAt: true,
+            email: true,
+          },
+        });
+        if (
+          !row ||
+          row.status !== 'ACTIVE' ||
+          !row.emailVerifiedAt ||
+          row.email !== flow.email
+        )
+          throw new UnauthorizedException('Invalid credentials');
+        return row;
+      });
+      const result: ReadyFlow = {
+        kind: 'ready',
+        source: 'email-login',
+        bindingHash: flow.bindingHash,
+        expiresAt: flow.expiresAt,
+        userId: user.id,
+        version: user.sessionVersion,
+        returnPath: '/',
+      };
+      request.session.authFlow = result;
+      return result;
+    });
+    const authenticated = await this.finishReady(request, ready);
+    return { user: authenticated.user };
   }
 
-  private async completeLoginCode(
+  private async setReady(
     request: SessionRequest,
-    code: string,
-    idempotencyKey: string,
-  ) {
-    const flow = await this.flow(request, ['email_login', 'ready']);
-    await this.abuse.verifyEmailCode({
-      userId: flow.userId ?? flow.id,
-      ...(!flow.userId ? { unregisteredEmail: flow.email! } : {}),
-      purpose: 'email_login',
-      flowId: flow.id,
-      code,
-      idempotencyKey,
-    });
-    if (!flow.userId)
-      throw new UnauthorizedException('Код недействителен или истёк');
-    await this.prisma.$transaction(async (tx) => {
-      await this.lockFlow(tx, flow, ['email_login', 'ready']);
-      const user = await tx.user.findUniqueOrThrow({
-        where: { id: flow.userId! },
-      });
-      if (!user.emailVerifiedAt || user.email !== flow.email)
-        throw new UnauthorizedException('Почта аккаунта изменилась');
-      const consumed = await tx.emailVerificationCode.findFirst({
-        where: {
-          userId: user.id,
-          purpose: 'email_login',
-          flowId: flow.id,
-          version: user.sessionVersion,
-          codeHash: this.abuse.otpCodeHash(
-            this.env.OTP_HASH_SECRET,
-            user.id,
-            user.email,
-            code,
-            'email_login',
-            flow.id,
-          ),
-          usedAt: { not: null },
-          expiresAt: { gt: new Date() },
-        },
-      });
-      if (!consumed)
-        throw new UnauthorizedException('Код недействителен или истёк');
-      await tx.authFlow.update({
-        where: { id: flow.id },
-        data: { stage: 'ready' },
-      });
-    });
-    await this.finish(request, flow);
-    return { user: await this.auth.me(flow.userId) };
+    flow: OnboardingFlow,
+    result: AuthSessionResult,
+  ): Promise<ReadyFlow> {
+    const ready: ReadyFlow = {
+      kind: 'ready',
+      source: 'provider',
+      bindingHash: flow.bindingHash,
+      expiresAt: flow.expiresAt,
+      userId: result.user.id,
+      version: result.sessionVersion,
+      provider: flow.identity.provider,
+      returnPath: flow.returnPath,
+    };
+    request.session.authFlow = ready;
+    return ready;
+  }
+
+  private async finishReady(request: SessionRequest, ready: ReadyFlow) {
+    const result = await this.auth.currentSession(ready.userId, ready.version);
+    await this.sessions.login(
+      request,
+      ready.userId,
+      ready.version,
+      ready.bindingHash,
+    );
+    return {
+      next: 'authenticated' as const,
+      user: result.user,
+      returnPath: ready.returnPath,
+    };
   }
 
   async connections(request: SessionRequest) {
     await this.sessions.authenticate(request);
-    const rows = await this.prisma.externalIdentity.findMany({
-      where: { userId: request.auth!.sub, activatedAt: { not: null } },
-      select: { provider: true },
-    });
-    return { connections: rows };
+    return {
+      connections: await this.prisma.externalIdentity.findMany({
+        where: { userId: request.auth!.sub },
+        select: { provider: true },
+      }),
+    };
   }
 
   async cancel(request: SessionRequest): Promise<void> {
-    return this.sessions.withLease(request, () => this.cancelFlow(request));
-  }
-
-  private async cancelFlow(request: SessionRequest): Promise<void> {
-    if (request.session.flowId)
-      await this.prisma.authFlow.updateMany({
-        where: {
-          id: request.session.flowId,
-          browserHash: digest(request.sessionID),
-          stage: { notIn: terminalStages },
-        },
-        data: { stage: 'cancelled', verifier: null, nonce: null },
-      });
-    delete request.session.flowId;
-    await this.sessions.save(request);
+    await this.sessions.withLease(request, async () => {
+      const flow = request.session.authFlow;
+      if (flow?.kind === 'provider')
+        await this.prisma.authChallenge.deleteMany({
+          where: { id: flow.challengeId, flowBindingHash: flow.bindingHash },
+        });
+      delete request.session.authFlow;
+    });
   }
 }

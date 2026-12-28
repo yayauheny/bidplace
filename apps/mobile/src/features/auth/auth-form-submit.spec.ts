@@ -15,8 +15,9 @@ import {
   AUTH_RECOVERY_ACCEPTED_COPY,
   AUTH_TURNSTILE_REQUIRED_COPY,
 } from '../../errors';
-import { advanceAuthEpoch, authKeys } from '../../lib/query-cache';
+import { advanceAuthEpoch, authKeys, replaceAuthenticatedSession } from '../../lib/query-cache';
 import { ForgotPasswordForm } from './forgot-password-form';
+import { EmailLoginForm } from './email-login-form';
 import { LoginForm } from './auth-form';
 import { useAuthFlowAction } from './use-auth-flow-action';
 import { OnboardingForm } from './onboarding-form';
@@ -52,6 +53,13 @@ const harness = vi.hoisted(() => ({
   onboarding: vi.fn(),
   onboardingEmailState: vi.fn(),
   requestOnboardingEmail: vi.fn(),
+  requestLoginCode: vi.fn(),
+  loginCodeState: vi.fn(),
+  verifyLoginCode: vi.fn(),
+  refreshSession: vi.fn(),
+  verifyOnboardingEmail: vi.fn(),
+  completeOnboarding: vi.fn(),
+  getLegalDocuments: vi.fn(),
   navigation: {
     addListener(event: string, listener: () => void) {
       if (event === 'blur') harness.emitBlur = listener;
@@ -103,7 +111,8 @@ vi.mock('../../providers/auth-provider', () => ({
       login: harness.login,
       register: vi.fn(),
       logout: vi.fn(),
-      refreshSession: vi.fn(),
+      refreshSession: harness.refreshSession,
+      verifyLoginCode: harness.verifyLoginCode,
       user: harness.user,
     };
   },
@@ -118,6 +127,11 @@ vi.mock('../../providers/api-provider', () => ({
       onboarding: harness.onboarding,
       onboardingEmailState: harness.onboardingEmailState,
       requestOnboardingEmail: harness.requestOnboardingEmail,
+      requestLoginCode: harness.requestLoginCode,
+      loginCodeState: harness.loginCodeState,
+      verifyOnboardingEmail: harness.verifyOnboardingEmail,
+      completeOnboarding: harness.completeOnboarding,
+      getLegalDocuments: harness.getLegalDocuments,
     },
   }),
 }));
@@ -144,12 +158,21 @@ vi.mock('./auth-password-field', () => ({
 }));
 
 vi.mock('./auth-google-icon', () => ({ AuthGoogleIcon: () => null }));
-vi.mock('./auth-code-field', () => ({ AuthCodeField: () => createElement('input', { 'aria-label': 'Код из письма' }) }));
+vi.mock('./auth-code-field', () => ({
+  AuthCodeField: ({ value, onChangeText }: { value: string; onChangeText: (value: string) => void }) =>
+    createElement('input', { 'aria-label': 'Код из письма', value, onChange: (event: { target: { value: string } }) => onChangeText(event.target.value) }),
+}));
+vi.mock('./auth-consent-checkbox', () => ({
+  AuthConsentCheckbox: ({ checked, disabled, onChange }: { checked: boolean; disabled?: boolean; onChange: (value: boolean) => void }) =>
+    createElement('button', { type: 'button', role: 'checkbox', disabled, 'aria-checked': checked, onClick: () => onChange(!checked) }, 'Согласие'),
+}));
 vi.mock('./auth-telegram-icon', () => ({ AuthTelegramIcon: () => null }));
 vi.mock('./auth-legal-text', () => ({
   AUTH_POLICY_STUB_TITLE: 'policy',
   AUTH_POLICY_STUB_BODY: 'policy-body',
   AuthLegalText: () => null,
+  RegistrationLegalText: () => null,
+  registrationConsentLabel: 'Согласие',
 }));
 vi.mock('../../components/ui/MotionPressable', () => ({
   MotionPressable: ({ children }: { children?: ReactNode }) => createElement('span', null, children),
@@ -163,10 +186,12 @@ vi.mock('../../components/ui', () => ({
   PrimaryButton: ({
     label,
     onPress,
+    disabled,
   }: {
     label: string;
     onPress?: () => void;
-  }) => createElement('button', { type: 'button', onClick: () => onPress?.() }, label),
+    disabled?: boolean;
+  }) => createElement('button', { type: 'button', disabled, onClick: () => onPress?.() }, label),
   TextButton: ({
     label,
     onPress,
@@ -263,9 +288,171 @@ afterEach(() => {
   harness.onboarding.mockReset();
   harness.onboardingEmailState.mockReset();
   harness.requestOnboardingEmail.mockReset();
+  harness.requestLoginCode.mockReset();
+  harness.loginCodeState.mockReset();
+  harness.verifyLoginCode.mockReset();
+  harness.refreshSession.mockReset();
+  harness.verifyOnboardingEmail.mockReset();
+  harness.completeOnboarding.mockReset();
+  harness.getLegalDocuments.mockReset();
+});
+
+describe('anonymous email login', () => {
+  it('keeps the send key on ambiguity and uses neutral delivery copy after a replay', async () => {
+    harness.proof = 'synthetic-proof';
+    harness.loginCodeState.mockResolvedValue(null);
+    harness.requestLoginCode.mockRejectedValueOnce(new ApiClientError('Response lost', {
+      kind: 'unexpected_response', status: 502,
+    }));
+    const view = mount(createElement(EmailLoginForm, { redirectTo: '/' }));
+    try {
+      fill(view.container, 'Электронная почта', 'a@example.com');
+      click(view.container, 'Получить код');
+      await waitFor(() => expect(harness.requestLoginCode).toHaveBeenCalledTimes(1));
+      await flush();
+      const firstKey = harness.requestLoginCode.mock.calls[0]![0].idempotencyKey;
+      harness.requestLoginCode.mockRejectedValueOnce(new ApiClientError('admission delayed', {
+        kind: 'rate_limited', status: 429, code: ApiErrorCode.RATE_LIMITED,
+      }));
+      click(view.container, 'Получить код');
+      await waitFor(() => expect(harness.requestLoginCode).toHaveBeenCalledTimes(2));
+      await flush();
+      expect(harness.requestLoginCode.mock.calls[1]![0].idempotencyKey).toBe(firstKey);
+      harness.requestLoginCode.mockResolvedValueOnce({
+        serverNow: new Date().toISOString(),
+        resendAvailableAt: new Date(Date.now() + 60_000).toISOString(),
+      });
+      click(view.container, 'Получить код');
+      await waitFor(() => expect(view.container.textContent).toContain('мы попытаемся отправить код'));
+      expect(harness.requestLoginCode.mock.calls[2]![0].idempotencyKey).toBe(firstKey);
+      expect(view.container.textContent).not.toContain('мы отправили код');
+      expect([...view.container.querySelectorAll('button')].find((node) =>
+        /Повторить запрос через/.test(node.textContent ?? ''),
+      )?.disabled).toBe(true);
+    } finally { view.unmount(); }
+  });
+
+  it('honors a 429 send deadline without blocking other sign-in options', async () => {
+    harness.proof = 'synthetic-proof';
+    harness.loginCodeState.mockResolvedValue(null);
+    harness.requestLoginCode.mockRejectedValueOnce(new ApiClientError('slow', {
+      kind: 'rate_limited', status: 429, code: ApiErrorCode.MAIL_COOLDOWN,
+      details: { retryAt: new Date(Date.now() + 30_000).toISOString() },
+    }));
+    const view = mount(createElement(EmailLoginForm, { redirectTo: '/' }));
+    try {
+      fill(view.container, 'Электронная почта', 'a@example.com');
+      click(view.container, 'Получить код');
+      await waitFor(() => expect(view.container.textContent).toContain('Повторить запрос через'));
+      const retry = [...view.container.querySelectorAll('button')].find((node) => /Повторить запрос через/.test(node.textContent ?? ''));
+      expect(retry?.disabled).toBe(true);
+      act(() => retry?.click());
+      expect(harness.requestLoginCode).toHaveBeenCalledTimes(1);
+      expect([...view.container.querySelectorAll('button')].find((node) => node.textContent === 'Войти с паролем')?.disabled).toBe(false);
+    } finally { view.unmount(); }
+  });
+});
+
+describe('ambiguous auth verification', () => {
+  it.each(['email-login', 'onboarding'] as const)('recovers the committed %s session without a second verification POST', async (flow) => {
+    const email = 'proof@example.test';
+    const user = { ...installed('proof-user'), email };
+    const server = {
+      email, serverNow: new Date().toISOString(), resendAvailableAt: null, codeExpiresAt: null,
+      sendStatus: 'accepted', quotaResetsAt: null, pausedUntil: null, verified: false,
+    };
+    harness.loginCodeState.mockResolvedValue(server);
+    harness.onboarding.mockResolvedValue({ stage: 'email', email, returnPath: '/works' });
+    harness.onboardingEmailState.mockResolvedValue(server);
+    const verify = flow === 'email-login' ? harness.verifyLoginCode : harness.verifyOnboardingEmail;
+    verify.mockRejectedValueOnce(new ApiClientError('Response lost', { kind: 'network', status: 0 }));
+    const view = mount(flow === 'email-login' ? createElement(EmailLoginForm, { redirectTo: '/works' }) : createElement(OnboardingForm));
+    try {
+      harness.refreshSession.mockImplementation(async () => {
+        await replaceAuthenticatedSession(view.client, user);
+        harness.user = user;
+        await act(async () => { harness.bump(); });
+        return user;
+      });
+      const label = flow === 'email-login' ? 'Войти' : 'Подтвердить и войти';
+      await waitFor(() => expect(view.container.querySelector('[aria-label="Код из письма"]')).not.toBeNull());
+      fill(view.container, 'Код из письма', '123456');
+      click(view.container, label);
+      await waitFor(() => expect(harness.replace).toHaveBeenCalledWith('/works'));
+      expect(verify).toHaveBeenCalledTimes(1);
+      expect(harness.refreshSession).toHaveBeenCalledTimes(1);
+      expect(harness.refreshSession).toHaveBeenCalledWith(expect.objectContaining({ expectedEmail: email, signal: expect.any(AbortSignal) }));
+    } finally { view.unmount(); }
+  });
+});
+
+describe('onboarding legal versions', () => {
+  it('blocks the rejected version after a failed reload and allows consent only to a new version', async () => {
+    harness.onboarding.mockResolvedValue({ stage: 'profile', email: 'proof@example.test', returnPath: '/' });
+    const documents = (version: string) => ({
+      version, documents: ['agreement', 'privacy', 'data-consent'].map((id) => ({ id, version, title: id, markdown: 'Text' })),
+    });
+    harness.getLegalDocuments.mockResolvedValueOnce(documents('old')).mockRejectedValueOnce(new Error('offline'));
+    harness.completeOnboarding.mockRejectedValueOnce(new ApiClientError('stale', {
+      kind: 'conflict', status: 409, code: ApiErrorCode.CONFLICT, details: { reason: 'legal_version_stale' },
+    }));
+    const view = mount(createElement(OnboardingForm));
+    try {
+      await waitFor(() => expect(view.container.querySelector('[role="checkbox"]')).toHaveProperty('disabled', false));
+      fill(view.container, 'Никнейм', 'proof-user');
+      click(view.container, 'Согласие');
+      click(view.container, 'Завершить регистрацию');
+      await waitFor(() => expect(harness.getLegalDocuments).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(view.container.querySelector('[role="checkbox"]')).toHaveProperty('disabled', true));
+      expect(harness.completeOnboarding).toHaveBeenCalledTimes(1);
+      harness.getLegalDocuments.mockResolvedValueOnce(documents('new'));
+      click(view.container, 'Загрузить условия ещё раз');
+      await waitFor(() => expect(view.container.querySelector('[role="checkbox"]')).toHaveProperty('disabled', false));
+      expect(view.container.querySelector('[role="checkbox"]')?.getAttribute('aria-checked')).toBe('false');
+      harness.completeOnboarding.mockResolvedValueOnce({ next: 'email' });
+      click(view.container, 'Согласие');
+      click(view.container, 'Завершить регистрацию');
+      await waitFor(() => expect(harness.completeOnboarding).toHaveBeenCalledTimes(2));
+      expect(harness.completeOnboarding.mock.calls[1]![0].legal.agreement.version).toBe('new');
+    } finally { view.unmount(); }
+  });
 });
 
 describe('onboarding email send outcomes', () => {
+  it('replays an HTTP-acknowledged unknown delivery during cooldown and issues a new key only for a new code', async () => {
+    harness.proof = 'synthetic-proof';
+    const email = 'proof@example.test';
+    const state = {
+      serverNow: new Date().toISOString(), email, verified: false,
+      sendStatus: 'none', codeExpiresAt: null, resendAvailableAt: null,
+      pausedUntil: null, quotaResetsAt: null,
+    };
+    harness.onboarding.mockResolvedValue({ stage: 'email', email });
+    harness.onboardingEmailState.mockResolvedValue(state);
+    const view = mount(createElement(OnboardingForm));
+    try {
+      await waitFor(() => expect([...view.container.querySelectorAll('button')].find((node) => node.textContent === 'Запросить код')?.disabled).toBe(false));
+      harness.requestOnboardingEmail.mockResolvedValueOnce({ ok: true, delivery: 'unknown' });
+      harness.onboardingEmailState.mockResolvedValue({ ...state, sendStatus: 'unknown', resendAvailableAt: new Date(Date.now() + 60_000).toISOString() });
+      click(view.container, 'Запросить код');
+      await waitFor(() => expect(view.container.textContent).toContain('Повторить тот же запрос'));
+      const key = harness.requestOnboardingEmail.mock.calls[0]![0].idempotencyKey;
+      fill(view.container, 'Код из письма', '123456');
+      harness.requestOnboardingEmail.mockResolvedValueOnce({ ok: true, delivery: 'unknown' });
+      harness.onboardingEmailState.mockResolvedValue({ ...state, sendStatus: 'unknown' });
+      click(view.container, 'Повторить тот же запрос');
+      await waitFor(() => expect(harness.requestOnboardingEmail).toHaveBeenCalledTimes(2));
+      expect(harness.requestOnboardingEmail.mock.calls[1]![0].idempotencyKey).toBe(key);
+      expect(view.container.querySelector('[aria-label="Код из письма"]')).toHaveProperty('value', '123456');
+      await waitFor(() => expect([...view.container.querySelectorAll('button')].find((node) => node.textContent === 'Запросить новый код')?.disabled).toBe(false));
+      harness.requestOnboardingEmail.mockResolvedValueOnce({ ok: true, delivery: 'accepted' });
+      click(view.container, 'Запросить новый код');
+      await waitFor(() => expect(harness.requestOnboardingEmail).toHaveBeenCalledTimes(3));
+      expect(harness.requestOnboardingEmail.mock.calls[2]![0].idempotencyKey).not.toBe(key);
+    } finally { view.unmount(); }
+  });
+
+
   it.each(['rejected', 'network', 'server'] as const)(
     'uses a fresh operation only after confirmed %s mail failure and recovers without reload',
     async (outcome) => {
@@ -542,6 +729,27 @@ describe('login submit ownership', () => {
     );
     expect(harness.replace).toHaveBeenCalledWith('/');
     again.unmount();
+  });
+
+  it('blocks another password submission until a server retry deadline', async () => {
+    const view = mount(createElement(LoginForm));
+    harness.login.mockRejectedValueOnce(new ApiClientError('slow', {
+      kind: 'rate_limited', status: 429, code: ApiErrorCode.LOGIN_PAUSED,
+      details: { pausedUntil: new Date(Date.now() + 30_000).toISOString() },
+    }));
+    fill(view.container, 'Электронная почта', 'a@example.com');
+    fill(view.container, 'Пароль', 'secret');
+    click(view.container, 'Войти');
+    await flush();
+    const next = [...view.container.querySelectorAll('button')].find((button) => /через .* с/.test(button.textContent ?? ''));
+    expect(next?.disabled).toBe(true);
+    act(() => next?.click());
+    await flush();
+    expect(harness.login).toHaveBeenCalledTimes(1);
+    fill(view.container, 'Пароль', 'another-password');
+    await flush();
+    expect(next?.disabled).toBe(true);
+    view.unmount();
   });
 
   it('keeps the credential and rate-limit copies distinct', async () => {

@@ -1,15 +1,15 @@
-import { recordAnalyticsRegistration } from '../analytics/browser-attribution';
+import { randomUUID } from 'node:crypto';
 import {
-  type AcceptRulesRequest,
   ApiErrorCode,
-  type AuthResponse,
+  authResponseSchema,
+  type AcceptRulesRequest,
+  type AuthPrincipal,
   type LoginRequest,
+  type OnboardingRequest,
   type RegisterRequest,
+  type User as ContractUser,
   type LegalDocumentsResponse,
   type ServiceRulesResponse,
-  authResponseSchema,
-  CURRENT_RULES_VERSION,
-  type User as ContractUser,
 } from '@bidplace/contracts';
 import {
   ConflictException,
@@ -18,132 +18,161 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
-import { type Prisma } from '@bidplace/database';
-
+import {
+  AuthAbuseService,
+  lockAuthAbuse,
+  type ChallengeContext,
+} from '../antifraud';
+import { SERVER_ENV, type ServerEnv } from '../core/config';
+import {
+  PrismaService,
+  isPrismaUniqueConstraintError,
+  prismaUniqueTargets,
+  runTradeMutation,
+} from '../core/database';
+import { parseUserStatus } from '../core/contracts';
+import { AppException } from '../core/errors';
+import { PasswordHasherService } from './password-hasher.service';
 import {
   authCredentialsSelect,
   authUserContractSelect,
   type AuthCredentialsRecord,
   toContractUser,
 } from './auth.mapper';
-import { PasswordHasherService } from './password-hasher.service';
-import { AntifraudService } from '../antifraud';
-import { SERVER_ENV, type ServerEnv } from '../core/config';
-import {
-  PrismaService,
-  isPrismaUniqueConstraintError,
-  prismaUniqueTargets,
-} from '../core/database';
-import { AppException } from '../core/errors';
-import { resolveServiceRules } from '../core/rules';
 import {
   readPublishedLegalDocuments,
-  readRegistrationLegalVersion,
+  readPublishedTradeRules,
 } from './legal-documents';
+import {
+  registrationEvidence,
+  requireRegistrationVersion,
+} from './legal-acceptance';
+import type { ProviderIdentity } from './auth-flow-state';
 
-function normalizeEmail(email: string): string {
-  return email.trim().toLowerCase();
-}
-
+export const normalizeAuthEmail = (email: string): string =>
+  email.trim().toLowerCase();
+export type RegistrationProof = ChallengeContext & {
+  purpose: 'REGISTER_EMAIL';
+  challengeId: string;
+};
 export interface AuthSessionResult {
   sessionVersion: number;
   user: ContractUser;
 }
-
-const authUserExistsSelect = {
-  id: true,
-} satisfies Prisma.UserSelect;
 
 @Injectable()
 export class AuthService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     private readonly passwordHasher: PasswordHasherService,
-    private readonly abuse: AntifraudService,
+    private readonly abuse: AuthAbuseService,
     @Inject(SERVER_ENV) private readonly env: ServerEnv,
   ) {}
 
   async register(
-    input: RegisterRequest & { ip?: string },
-    analyticsCookie?: string,
+    input: RegisterRequest,
+    proof: RegistrationProof,
   ): Promise<AuthSessionResult> {
-    const registrationVersion = readRegistrationLegalVersion();
-    const { agreement, privacy, dataConsent } = input.legal;
-    if (
-      [agreement.version, privacy.version, dataConsent.version].some(
-        (version) => version !== undefined && version !== registrationVersion,
-      )
-    ) {
-      throw new ConflictException({
-        code: ApiErrorCode.CONFLICT,
-        message: 'Legal document version is stale',
-        details: { reason: 'legal_version_stale' },
-      });
-    }
-    const email = normalizeEmail(input.email);
+    const version = requireRegistrationVersion(input.legal);
+    const email = normalizeAuthEmail(input.email);
     this.abuse.assertRegistrationEmail(email);
-
-    const existingUser = await this.prisma.user.findFirst({
-      where: { email },
-      select: authUserExistsSelect,
-    });
-
-    if (existingUser) {
-      throw new ConflictException('Email already in use');
-    }
-
     const passwordHash = await this.passwordHasher.hash(input.password);
-    const acceptedAt = new Date();
+    return this.createAccount({
+      email,
+      slug: input.slug,
+      passwordHash,
+      version,
+      proof,
+    });
+  }
 
+  // Identity and authoritative email proof originate in the server-side verified provider continuation only.
+  async registerFromProvider(
+    input: OnboardingRequest,
+    identity: ProviderIdentity,
+    proof?: RegistrationProof,
+  ): Promise<AuthSessionResult> {
+    const version = requireRegistrationVersion(input.legal);
+    const email = normalizeAuthEmail(input.email);
+    this.abuse.assertRegistrationEmail(email);
+    if (!proof && identity.emailProof !== email)
+      throw new UnauthorizedException('Email proof required');
+    return this.createAccount({
+      email,
+      slug: input.slug,
+      passwordHash: null,
+      version,
+      identity,
+      ...(proof ? { proof } : {}),
+    });
+  }
+
+  private async createAccount(input: {
+    email: string;
+    slug: string;
+    passwordHash: string | null;
+    version: string;
+    identity?: ProviderIdentity;
+    proof?: RegistrationProof;
+  }): Promise<AuthSessionResult> {
     try {
-      const user = await this.prisma.user.create({
-        data: {
-          email,
-          slug: input.slug,
-          displayName: null,
-          passwordHash,
-          status: 'active',
-          sessionVersion: 0,
-          emailVerifiedAt: acceptedAt,
-          phoneVerifiedAt: null,
-          registrationLegalEvidence: {
-            create: {
-              agreementVersion: registrationVersion,
-              agreementAcceptedAt: acceptedAt,
-              privacyVersion: registrationVersion,
-              privacyAcknowledgedAt: acceptedAt,
-              dataConsentVersion: registrationVersion,
-              dataConsentedAt: acceptedAt,
-              age18ConfirmedAt: acceptedAt,
-            },
-          },
-        },
-        select: authCredentialsSelect,
-      });
-
-      await recordAnalyticsRegistration(
-        this.prisma,
-        this.env,
-        analyticsCookie,
-        user.id,
-      );
-      return this.createAuthResponse(user);
-    } catch (error: unknown) {
-      if (isPrismaUniqueConstraintError(error)) {
-        const slugTaken = prismaUniqueTargets(error).some((target) =>
-          /(^|_)slug($|_)/.test(target),
-        );
-        if (slugTaken) {
-          throw new ConflictException({
-            code: ApiErrorCode.CONFLICT,
-            message: 'Nickname is already taken',
-            details: { reason: 'slug_taken' },
-          });
+      const user = await this.prisma.$transaction(async (tx) => {
+        if (input.proof) {
+          if (
+            input.proof.purpose !== 'REGISTER_EMAIL' ||
+            normalizeAuthEmail(input.proof.email) !== input.email
+          )
+            throw new UnauthorizedException('Email proof required');
+          const consumed = await this.abuse.consumeVerifiedChallenge(
+            tx,
+            input.proof,
+          );
+          if (consumed.email !== input.email || consumed.userId !== null)
+            throw new UnauthorizedException('Email proof required');
+        } else if (input.identity?.emailProof !== input.email) {
+          throw new UnauthorizedException('Email proof required');
         }
-        throw new ConflictException('Email already in use');
+        return tx.user.create({
+          data: {
+            email: input.email,
+            slug: input.slug,
+            passwordHash: input.passwordHash,
+            emailVerifiedAt: new Date(),
+            legalAcceptances: {
+              create: registrationEvidence(input.version, randomUUID()),
+            },
+            ...(input.identity
+              ? {
+                  externalIdentities: {
+                    create: {
+                      provider: input.identity.provider,
+                      issuer: input.identity.issuer,
+                      subject: input.identity.subject,
+                    },
+                  },
+                }
+              : {}),
+          },
+          select: authCredentialsSelect,
+        });
+      });
+      return this.toSession(user);
+    } catch (error) {
+      if (!isPrismaUniqueConstraintError(error)) throw error;
+      if (
+        prismaUniqueTargets(error).some((target) =>
+          /(^|_)slug($|_)/.test(target),
+        )
+      ) {
+        throw new ConflictException({
+          code: ApiErrorCode.CONFLICT,
+          message: 'Nickname is already taken',
+          details: { reason: 'slug_taken' },
+        });
       }
-
-      throw error;
+      throw new ConflictException(
+        'Account already exists; sign in and link the provider explicitly',
+      );
     }
   }
 
@@ -155,16 +184,24 @@ export class AuthService {
     return { available: existing === null };
   }
 
-  async claimSlug(userId: string, slug: string): Promise<{ slug: string }> {
+  async claimSlug(
+    auth: AuthPrincipal,
+    slug: string,
+  ): Promise<{ slug: string }> {
     try {
       const updated = await this.prisma.user.updateMany({
-        where: { id: userId, slug: null },
+        where: {
+          id: auth.sub,
+          status: 'ACTIVE',
+          sessionVersion: auth.sessionVersion,
+          slug: null,
+        },
         data: { slug },
       });
       if (updated.count === 1) return { slug };
-    } catch (error: unknown) {
+    } catch (error) {
       if (!isPrismaUniqueConstraintError(error)) throw error;
-      const current = await this.storedSlug(userId);
+      const current = await this.storedSlug(auth);
       if (current) return { slug: current };
       throw new ConflictException({
         code: ApiErrorCode.CONFLICT,
@@ -172,24 +209,24 @@ export class AuthService {
         details: { reason: 'slug_taken' },
       });
     }
-
-    const current = await this.storedSlug(userId);
-    if (!current) {
-      throw new UnauthorizedException('User not found');
-    }
+    const current = await this.storedSlug(auth);
+    if (!current) throw new UnauthorizedException('User not found');
     return { slug: current };
   }
 
   async login(
     input: LoginRequest & { ip?: string },
   ): Promise<AuthSessionResult> {
-    const email = normalizeEmail(input.email);
+    const email = normalizeAuthEmail(input.email);
     const user = await this.prisma.user.findUnique({
       where: { email },
       select: authCredentialsSelect,
     });
     let passwordAccepted = false;
-    if (user?.passwordHash && toContractUser(user).status === 'active') {
+    if (
+      user?.passwordHash &&
+      parseUserStatus(user.status, user.id) === 'active'
+    ) {
       passwordAccepted = await this.passwordHasher.verify(
         user.passwordHash,
         input.password,
@@ -200,48 +237,55 @@ export class AuthService {
         input.password,
       );
     }
-
     const decision = await this.abuse.assessLogin({
       email,
       ip: input.ip ?? 'unknown',
       passwordAccepted,
       turnstileToken: input.turnstileToken,
     });
-
-    if (decision.outcome === 'paused') {
+    if (decision.outcome === 'paused')
       throw new AppException({
         status: HttpStatus.TOO_MANY_REQUESTS,
         code: ApiErrorCode.LOGIN_PAUSED,
         message: 'Login pause is active',
-        details: { pausedUntil: decision.pausedUntil.toISOString() },
+        details: {
+          pausedUntil: decision.pausedUntil.toISOString(),
+          serverNow: new Date().toISOString(),
+        },
       });
-    }
-    if (decision.outcome === 'turnstile_required') {
+    if (decision.outcome === 'turnstile_required')
       throw new AppException({
         status: HttpStatus.FORBIDDEN,
         code: ApiErrorCode.TURNSTILE_REQUIRED,
         message: 'Turnstile token is required',
       });
-    }
-    if (decision.outcome === 'turnstile_rejected') {
+    if (decision.outcome === 'turnstile_rejected')
       throw new AppException({
         status: HttpStatus.FORBIDDEN,
         code: ApiErrorCode.TURNSTILE_FAILED,
         message: 'Turnstile verification failed',
       });
-    }
-    if (decision.outcome === 'turnstile_unavailable') {
+    if (decision.outcome === 'turnstile_unavailable')
       throw new AppException({
         status: HttpStatus.SERVICE_UNAVAILABLE,
         code: ApiErrorCode.TURNSTILE_UNAVAILABLE,
         message: 'Turnstile verification is unavailable',
       });
-    }
-    if (decision.outcome !== 'accepted' || !user || !passwordAccepted) {
+    if (decision.outcome !== 'accepted' || !user || !passwordAccepted)
       throw new UnauthorizedException('Invalid credentials');
-    }
-
-    return this.createAuthResponse(user);
+    const current = await this.prisma.user.findUnique({
+      where: { id: user.id },
+      select: authCredentialsSelect,
+    });
+    if (
+      !current ||
+      parseUserStatus(current.status, current.id) !== 'active' ||
+      current.sessionVersion !== user.sessionVersion ||
+      current.passwordHash !== user.passwordHash ||
+      current.email !== email
+    )
+      throw new UnauthorizedException('Invalid credentials');
+    return this.toSession(current);
   }
 
   async me(userId: string): Promise<ContractUser> {
@@ -249,12 +293,28 @@ export class AuthService {
       where: { id: userId },
       select: authUserContractSelect,
     });
-
-    if (!user) {
+    if (!user || parseUserStatus(user.status, user.id) !== 'active')
       throw new UnauthorizedException('User not found');
-    }
-
     return toContractUser(user);
+  }
+
+  // A freshly issued session must still refer to the current account and version.
+  async currentSession(
+    userId: string,
+    version: number,
+  ): Promise<AuthSessionResult> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: authCredentialsSelect,
+    });
+    if (
+      !user ||
+      parseUserStatus(user.status, user.id) !== 'active' ||
+      user.sessionVersion !== version ||
+      !user.emailVerifiedAt
+    )
+      throw new UnauthorizedException('Session revoked');
+    return this.toSession(user);
   }
 
   getLegalDocuments(): LegalDocumentsResponse {
@@ -262,67 +322,85 @@ export class AuthService {
   }
 
   async getRules(): Promise<ServiceRulesResponse> {
+    const rules = readPublishedTradeRules();
     return {
-      rules: resolveServiceRules(this.env),
+      rules: {
+        ...rules,
+        owner: this.env.SERVICE_RULES_OWNER ?? 'bidplace',
+        contact: this.env.SERVICE_RULES_CONTACT ?? 'support@bidplace.test',
+      },
     };
   }
 
-  async acceptRules(
-    userId: string,
-    input: AcceptRulesRequest,
-  ): Promise<AuthResponse> {
-    if (input.rulesVersion !== CURRENT_RULES_VERSION) {
+  async acceptRules(auth: AuthPrincipal, input: AcceptRulesRequest) {
+    const { version } = readPublishedTradeRules();
+    if (input.rulesVersion !== version)
       throw new ConflictException('Rules version is stale');
-    }
-
-    await this.prisma.termsAcceptance.upsert({
-      where: {
-        userId_rulesVersion: {
-          userId,
-          rulesVersion: input.rulesVersion,
+    await runTradeMutation(this.prisma, async (tx) => {
+      const current = await tx.user.findUnique({
+        where: { id: auth.sub },
+        select: { status: true, sessionVersion: true, emailVerifiedAt: true },
+      });
+      if (
+        !current ||
+        current.status !== 'ACTIVE' ||
+        current.sessionVersion !== auth.sessionVersion ||
+        !current.emailVerifiedAt
+      )
+        throw new UnauthorizedException('Session revoked');
+      const operationKey = `commerce:${version}`;
+      await tx.legalAcceptance.upsert({
+        where: {
+          userId_operationKey_documentKind: {
+            userId: auth.sub,
+            operationKey,
+            documentKind: 'COMMERCE_RULES',
+          },
         },
-      },
-      create: {
-        userId,
-        rulesVersion: input.rulesVersion,
-        acceptedAt: new Date(),
-      },
-      update: {
-        acceptedAt: new Date(),
-      },
+        create: {
+          userId: auth.sub,
+          operationKey,
+          documentKind: 'COMMERCE_RULES',
+          action: 'ACCEPTED',
+          documentVersion: version,
+        },
+        update: {},
+      });
     });
+    return authResponseSchema.parse({ user: await this.me(auth.sub) });
+  }
 
-    return authResponseSchema.parse({
-      user: await this.me(userId),
+  async logout(auth: AuthPrincipal): Promise<void> {
+    await runTradeMutation(this.prisma, async (tx) => {
+      await lockAuthAbuse(tx);
+      const current = await tx.user.findUnique({
+        where: { id: auth.sub },
+        select: { sessionVersion: true },
+      });
+      if (!current || current.sessionVersion !== auth.sessionVersion) return;
+      await this.abuse.revokeAccountChallenges(tx, auth.sub);
+      await tx.user.updateMany({
+        where: { id: auth.sub, sessionVersion: auth.sessionVersion },
+        data: { sessionVersion: { increment: 1 } },
+      });
     });
   }
 
-  async logout(userId: string): Promise<void> {
-    await this.prisma.user.update({
-      where: { id: userId },
-      data: {
-        sessionVersion: {
-          increment: 1,
-        },
-      },
-    });
-  }
-
-  private async storedSlug(userId: string): Promise<string | null> {
+  private async storedSlug(auth: AuthPrincipal): Promise<string | null> {
     const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: { slug: true },
+      where: { id: auth.sub },
+      select: { slug: true, sessionVersion: true, status: true },
     });
-    if (!user) throw new UnauthorizedException('User not found');
+    if (
+      !user ||
+      user.sessionVersion !== auth.sessionVersion ||
+      user.status !== 'ACTIVE'
+    )
+      throw new UnauthorizedException('Session revoked');
     return user.slug;
   }
 
-  private createAuthResponse(user: AuthCredentialsRecord): AuthSessionResult {
-    const contractUser = toContractUser(user);
-
-    return {
-      sessionVersion: user.sessionVersion,
-      user: contractUser,
-    };
+  private toSession(user: AuthCredentialsRecord): AuthSessionResult {
+    return { user: toContractUser(user), sessionVersion: user.sessionVersion };
   }
 }

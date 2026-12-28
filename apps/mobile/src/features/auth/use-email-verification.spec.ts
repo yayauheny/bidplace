@@ -366,6 +366,25 @@ describe('useEmailVerification', () => {
     expect(resumedKey).not.toBe(pausedKey);
   });
 
+  it('honors an ordinary invalid-code response with its short retry deadline', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(LOCAL);
+    harness.emailVerificationState.mockResolvedValue(verificationState());
+    const container = render();
+    await act(async () => { await Promise.resolve(); });
+    harness.verifyEmailVerification.mockRejectedValueOnce(new ApiClientError('Invalid OTP', {
+      kind: 'forbidden', status: 403, code: ApiErrorCode.OTP_INVALID,
+      details: { retryAt: '2026-10-10T08:00:02.000Z' },
+    }));
+    await act(async () => { click(container, 'code'); click(container, 'verify'); await Promise.resolve(); });
+    expect(container.textContent).toContain('reason:otp-invalid');
+    expect(container.textContent).toContain('pause:2');
+    expect(harness.verifyEmailVerification).toHaveBeenCalledTimes(1);
+    await act(async () => { click(container, 'verify'); await vi.advanceTimersByTimeAsync(2100); });
+    expect(container.textContent).toContain('pause:0');
+    expect(harness.verifyEmailVerification).toHaveBeenCalledTimes(1);
+  });
+
   it('replays one send key across an uncertain result and rotates it after acceptance', async () => {
     harness.emailVerificationState.mockResolvedValue(verificationState());
     const container = render();

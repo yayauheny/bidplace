@@ -35,6 +35,7 @@ import {
 } from '../lib/query-cache';
 
 type AuthCallOptions = { signal?: AbortSignal };
+type RefreshSessionOptions = AuthCallOptions & { expectedEmail?: string };
 
 type AuthStatus = 'anonymous' | 'authenticated' | 'error';
 
@@ -59,7 +60,7 @@ type AuthContextValue = {
     options?: AuthCallOptions,
   ) => Promise<AuthResponse>;
   readonly logout: () => Promise<void>;
-  readonly refreshSession: () => Promise<User | null>;
+  readonly refreshSession: (options?: RefreshSessionOptions) => Promise<User | null>;
   readonly clearSession: () => void;
 };
 
@@ -404,31 +405,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           releaseAuthWrite(authWrite, flight);
         }
       },
-      refreshSession: async () => {
+      refreshSession: async (options) => {
         const epoch = currentAuthEpoch(queryClient);
+        const guarded = options?.signal !== undefined || options?.expectedEmail !== undefined;
+        const stale = () =>
+          options?.signal?.aborted || currentAuthEpoch(queryClient) !== epoch ||
+          (guarded && authWrite.current !== null);
+        const cached = () => queryClient.getQueryData<User | null>(authKeys.session) ?? null;
+        if (stale()) return guarded ? null : cached();
         try {
-          const next = (await api.auth.me()).user;
-          if (currentAuthEpoch(queryClient) !== epoch) {
-            return (
-              queryClient.getQueryData<User | null>(authKeys.session) ?? null
-            );
+          const next = (await api.auth.me(options?.signal ? { signal: options.signal } : undefined)).user;
+          if (stale()) return guarded ? null : cached();
+          if (options?.expectedEmail !== undefined &&
+              next.email.trim().toLowerCase() !== options.expectedEmail.trim().toLowerCase()) {
+            return null;
           }
-          const current =
-            queryClient.getQueryData<User | null>(authKeys.session) ?? null;
-          if (current?.id === next.id) {
+          if (cached()?.id === next.id) {
             queryClient.setQueryData(authKeys.session, next);
             return next;
           }
           await replaceAuthenticatedSession(queryClient, next);
+          if (guarded && (options?.signal?.aborted || cached()?.id !== next.id)) return null;
           return next;
         } catch (error) {
-          if (currentAuthEpoch(queryClient) !== epoch) {
-            return (
-              queryClient.getQueryData<User | null>(authKeys.session) ?? null
-            );
-          }
+          if (stale()) return guarded ? null : cached();
           if (shouldClearSessionForError(error)) {
-            await clearAuthenticatedSession(queryClient);
+            // Recovering an anonymous verification must not retire an already
+            // anonymous epoch: the current form still owns the flow.
+            if (!guarded || cached() !== null) await clearAuthenticatedSession(queryClient);
             return null;
           }
           throw error;

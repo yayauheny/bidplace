@@ -5,6 +5,37 @@
 [план запуска](../launch/README.md). Прежние записи о реализации и проверках ниже
 сохранены как история до DB-first, не подтверждение новой схемы или green сборки.
 
+## 2026-12-28 — Wave 1: identity and auth-abuse
+
+**Implemented locally for the identity slice; whole application Partial.**
+The approved 20-table baseline is committed at `e298ab7b`. The live identity
+path uses `auth_challenges`, `rate_limit_counters`, `auth_sessions`,
+`external_identities`, `users`, and `legal_acceptances`; no old auth proof or
+operation ledger. Auth policy is validated from ENV, SMTP reservation is
+idempotent and outside short transactions, session lease and store pools are
+independent and transaction-pooling compatible. See
+[`auth` engineering notes](../../apps/api/src/auth/README.md) and
+[`auth-abuse` policy](../../apps/api/src/antifraud/auth/README.md).
+
+Actual checks on Node 22 and disposable PostgreSQL 18: identity 23 integration
+and 58 unit tests, auth-abuse/rate 17 integration and 103 verified unit checks,
+local mail 4 unit checks, mobile auth/session 208 unit checks, Cloudflare
+configuration 50 worker and 26 script tests plus 7 workflow regression tests.
+Chromium and WebKit each passed the actual local Expo/HTTP/DB registration,
+password login/logout/reset (including reuse rejection) and email-code login
+flow using isolated test-only legal, mail and Turnstile sources. Independent
+reviews identified and closed fresh-flow OTP cooldown/attempt bypass,
+obsolete session save/cookie and pool starvation, pre-revocation proofs,
+ambiguous send/verify, and stale legal retry. Local tests and verification
+only; no external provider or production release verified.
+
+Remaining integration is the rest of the 20-table cutover (catalog, media,
+admin, commerce). Whole-workspace builds/typecheck are not claimed green
+until old model consumers are migrated. PostgreSQL 16 target, actual R2/CDN,
+production SMTP/OIDC, final legal publication and release approval remain
+required. Wave 2 is authorized and underway; admin ban/revoke must call the
+same transactional challenge-revocation owner. No production data was reset.
+
 ## 2026-12-28 — Финальный DB baseline Wave 1 (DEC-155)
 
 **Partial.** Модель — 20 прикладных таблиц, 228 столбцов, 27 enum; сохранена

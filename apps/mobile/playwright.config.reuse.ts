@@ -11,7 +11,7 @@ const databaseUrl =
 export default defineConfig({
   testDir: './e2e',
   // Auth-abuse browser cases are owned by playwright.auth-abuse.config.ts.
-  testIgnore: '**/auth-abuse.spec.ts',
+  testIgnore: ['**/auth-abuse.spec.ts', '**/auth-wave1-live.spec.ts'],
   globalTimeout: 12 * 60_000,
   workers: 1,
   projects: [

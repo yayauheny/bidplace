@@ -3,19 +3,16 @@ import { Global, Module } from '@nestjs/common';
 
 import { DatabaseModule } from '../core/database';
 import { TickModule } from '../core/tick/tick.module';
-import { RateLimitService } from './rate-limit/rate-limit.service';
-import { RateLimitCleanupService } from './rate-limit/rate-limit-cleanup.service';
+import { RateLimitModule } from './rate-limit/rate-limit.module';
 import { AuthAbuseModule } from './auth/auth-abuse.module';
 import { AntifraudService } from './antifraud.service';
 
 @Global()
 @Module({
-  imports: [AuthAbuseModule, DatabaseModule, TickModule],
+  imports: [AuthAbuseModule, DatabaseModule, TickModule, RateLimitModule],
   providers: [
     FraudSignalsService,
     AntifraudService,
-    RateLimitService,
-    RateLimitCleanupService,
   ],
   exports: [AntifraudService],
 })

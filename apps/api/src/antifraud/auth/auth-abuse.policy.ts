@@ -1,62 +1,59 @@
-export const PERSONAL_MAIL_LIMIT = 10;
-export const PERSONAL_MAIL_WINDOW_MS = 24 * 60 * 60 * 1000;
-export const MAIL_MONTH_WINDOW_MS = 31 * 24 * 60 * 60 * 1000;
-export const OTP_TTL_MS = 5 * 60 * 1000;
-export const OTP_PAUSE_AFTER = 5;
-export const OTP_PAUSE_MS = 5 * 60 * 1000;
-export const LOGIN_TURNSTILE_AFTER = 5;
-export const LOGIN_WINDOW_MS = 15 * 60 * 1000;
-export const LOGIN_PAIR_PAUSE_AFTER = 10;
-export const LOGIN_PAUSE_MS = 5 * 60 * 1000;
-export const RESET_TOKEN_TTL_MS = 60 * 60 * 1000;
+import type { ServerEnv } from '../../core/config';
 
-export const MAIL_PURPOSES = [
-  'email_verification_send',
-  'password_reset_send',
-  'email_login_send',
-] as const;
-
-export const MAIL_BUDGET_PURPOSES = [...MAIL_PURPOSES, 'email_proof_send'] as const;
-
-/** Reservations that spend quota, including an unfinished or unknown send. */
-export const MAIL_SPEND_STATUSES = ['reserved', 'accepted', 'unknown'] as const;
-
-export function cooldownAfterSends(priorSends: number): number {
-  if (priorSends <= 0) return 0;
-  if (priorSends === 1) return 60_000;
-  if (priorSends === 2) return 120_000;
-  return 300_000;
-}
+export const DAY_MS = 24 * 60 * 60 * 1000;
+export const HOUR_MS = 60 * 60 * 1000;
+export const RESET_TOKEN_TTL_MS = HOUR_MS;
 
 export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
-/** Failures strictly younger than 15 minutes, capped at the challenge threshold. */
-export function recentLoginFailures(
-  timestamps: readonly Date[],
-  now: Date,
-): Date[] {
-  const oldestKept = now.getTime() - LOGIN_WINDOW_MS;
-  return timestamps
-    .filter((timestamp) => timestamp.getTime() > oldestKept)
-    .sort((left, right) => left.getTime() - right.getTime())
-    .slice(-LOGIN_TURNSTILE_AFTER);
+export function authAbuseConfig(env: ServerEnv) {
+  const ms = (seconds: number) => seconds * 1000;
+  return {
+    mailDailyBudget: env.AUTH_MAIL_DAILY_BUDGET,
+    mailMonthlyBudget: env.AUTH_MAIL_MONTHLY_BUDGET,
+    mailAddressDailyLimit: env.AUTH_MAIL_ADDRESS_DAILY_LIMIT,
+    mailIpHourlyLimit: env.AUTH_MAIL_IP_HOURLY_LIMIT,
+    mailResendDelaysMs: env.AUTH_MAIL_RESEND_DELAYS_SECONDS.map(ms),
+    mailBudgetAlertPercent: env.AUTH_MAIL_BUDGET_ALERT_PERCENT,
+    otpTtlMs: ms(env.AUTH_OTP_TTL_SECONDS),
+    otpMaxAttempts: env.AUTH_OTP_MAX_ATTEMPTS,
+    otpInputDelaysMs: env.AUTH_OTP_INPUT_DELAYS_SECONDS.map(ms),
+    otpPauseMs: ms(env.AUTH_OTP_PAUSE_SECONDS),
+    loginWindowMs: ms(env.AUTH_LOGIN_WINDOW_SECONDS),
+    loginInputDelaysMs: env.AUTH_LOGIN_INPUT_DELAYS_SECONDS.map(ms),
+    loginTurnstileAfter: env.AUTH_LOGIN_TURNSTILE_AFTER,
+    loginPauseAfter: env.AUTH_LOGIN_PAUSE_AFTER,
+    loginPauseMs: ms(env.AUTH_LOGIN_PAUSE_SECONDS),
+  };
 }
 
-/** Latest moment an exhausted account or address scope becomes available again. */
-export function latestExhaustedQuotaReset(
-  scopes: ReadonlyArray<readonly Date[]>,
-): Date | null {
-  let latest: number | null = null;
-  for (const scope of scopes) {
-    if (scope.length < PERSONAL_MAIL_LIMIT) continue;
-    const boundary = [...scope].sort(
-      (left, right) => left.getTime() - right.getTime(),
-    )[scope.length - PERSONAL_MAIL_LIMIT];
-    if (!boundary) continue;
-    const resetsAt = boundary.getTime() + PERSONAL_MAIL_WINDOW_MS;
-    if (latest === null || resetsAt > latest) latest = resetsAt;
-  }
-  return latest === null ? null : new Date(latest);
+export type AuthAbuseConfig = ReturnType<typeof authAbuseConfig>;
+
+/** First failure uses the first delay; further failures plateau at the final delay. */
+export function delayAfter(count: number, delays: readonly number[]): number {
+  if (count < 1) return 0;
+  return delays[Math.min(count - 1, delays.length - 1)] ?? 0;
 }
+
+export function after(now: Date, ms: number): Date {
+  return new Date(now.getTime() + ms);
+}
+
+export function utcDayEnd(now: Date): Date {
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+}
+
+export function utcMonthEnd(now: Date): Date {
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+}
+
+/** Coarse HTTP work limits (CPU/provider protection), not email or OTP policy. */
+export const AUTH_HTTP_GUARDS = {
+  registrationFinalize: { limit: 5, windowMs: 60_000 },
+  passwordLogin: { limit: 10, windowMs: 60_000 },
+  proofRequest: { limit: 60, windowMs: 60_000 },
+  proofVerify: { limit: 60, windowMs: 60_000 },
+  socialFlow: { limit: 60, windowMs: 60_000 },
+} as const;
