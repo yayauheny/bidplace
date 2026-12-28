@@ -34,7 +34,7 @@ describe('header-chrome', () => {
     expect(
       getMobileCreateHref({
         isAuthenticated: true,
-        sellerStatus: 'REJECTED',
+        sellerStatus: 'DRAFT',
       }),
     ).toBe('/profile');
   });
@@ -143,8 +143,8 @@ describe('create navigation availability', () => {
     [null, false, false, true, '/profile?intro=1'],
     ['DRAFT', false, false, false, '/profile'],
     ['PENDING_REVIEW', false, false, false, '/profile'],
-    ['CHANGES_REQUESTED', false, false, false, '/profile'],
-    ['REJECTED', false, false, false, '/profile'],
+    ['DRAFT', false, false, false, '/profile'],
+    ['DRAFT', false, false, false, '/profile'],
     ['APPROVED', false, false, false, '/products/new'],
     ['SUSPENDED', false, false, false, '/cabinet'],
     [null, true, false, false, '/profile'],

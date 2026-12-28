@@ -149,15 +149,6 @@ export function CreatorHeader({
             <BackButton onPress={onBack} />
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            {!desktop ? (
-              <FigmaIconButton
-                icon="heart"
-                iconSize={20}
-                surface="muted"
-                label="Добавить автора в избранное"
-                onPress={() => onUnavailable('Избранные авторы')}
-              />
-            ) : null}
             <AuthorShare
               trigger={desktop ? 'label' : 'icon'}
               owner={isOwner}
@@ -196,10 +187,7 @@ export function CreatorHeader({
           </View>
         </Animated.View>
         <View style={{ flex: desktop ? 1 : undefined, minWidth: 0 }}>
-          <CreatorIdentity
-            profile={profile}
-            onSubscribe={() => onUnavailable('Подписка на авторов')}
-          />
+          <CreatorIdentity profile={profile} />
         </View>
       </View>
       <View

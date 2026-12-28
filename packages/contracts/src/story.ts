@@ -32,7 +32,13 @@ const imageBlockSchema = z
     id: uuidSchema.optional(),
     type: z.literal('IMAGE'),
     mediaAssetId: uuidSchema,
-    altText: z.string().trim().min(1).max(STORY_LIMITS.altTextMaxLength).nullable().optional(),
+    altText: z
+      .string()
+      .trim()
+      .min(1)
+      .max(STORY_LIMITS.altTextMaxLength)
+      .nullable()
+      .optional(),
   })
   .strict();
 
@@ -44,9 +50,10 @@ export const storyBlockWriteSchema = z.discriminatedUnion('type', [
 
 export const storyWriteRequestSchema = z
   .object({
-    storyToken: z.number().int().nonnegative(),
-    idempotencyKey: z.string().regex(/^[a-zA-Z0-9:_-]{1,100}$/).optional(),
-    blocks: z.array(storyBlockWriteSchema).max(STORY_LIMITS.maxImages + STORY_LIMITS.maxTextBlocks),
+    expectedVersion: z.number().int().nonnegative(),
+    blocks: z
+      .array(storyBlockWriteSchema)
+      .max(STORY_LIMITS.maxImages + STORY_LIMITS.maxTextBlocks),
   })
   .strict()
   .superRefine((value, context) => {
@@ -77,14 +84,23 @@ export const storyWriteRequestSchema = z
   });
 
 export const storyBlockSchema = z.discriminatedUnion('type', [
-  headingBlockSchema.extend({ id: uuidSchema, position: z.number().int().nonnegative() }),
-  paragraphBlockSchema.extend({ id: uuidSchema, position: z.number().int().nonnegative() }),
-  imageBlockSchema.extend({ id: uuidSchema, position: z.number().int().nonnegative() }),
+  headingBlockSchema.extend({
+    id: uuidSchema,
+    position: z.number().int().nonnegative(),
+  }),
+  paragraphBlockSchema.extend({
+    id: uuidSchema,
+    position: z.number().int().nonnegative(),
+  }),
+  imageBlockSchema.extend({
+    id: uuidSchema,
+    position: z.number().int().nonnegative(),
+  }),
 ]);
 
 export const storyResponseSchema = z
   .object({
-    storyToken: z.number().int().nonnegative(),
+    contentVersion: z.number().int().nonnegative(),
     blocks: z.array(storyBlockSchema),
   })
   .strict();

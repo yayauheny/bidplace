@@ -2,13 +2,11 @@ import {
   LISTING_STATUSES,
   PRODUCT_STATUSES,
   SELLER_STATUSES,
-  SELLER_TYPES,
   USER_ROLES,
   USER_STATUSES,
   type ListingStatus,
   type ProductStatus,
   type SellerStatus,
-  type SellerType,
   type UserRole,
   type UserStatus,
 } from '@bidplace/contracts';
@@ -65,16 +63,6 @@ export function parseUserStatus(value: string, recordId?: string): UserStatus {
     field: 'status',
     value,
     values: USER_STATUSES,
-    recordId,
-  });
-}
-
-export function parseSellerType(value: string, recordId?: string): SellerType {
-  return parseEnumValue({
-    entity: 'SellerProfile',
-    field: 'sellerType',
-    value,
-    values: SELLER_TYPES,
     recordId,
   });
 }

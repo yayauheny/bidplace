@@ -1,6 +1,6 @@
+import { randomUUID } from 'expo-crypto';
 import { useEffect, useRef, useState } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
-import { useQuery } from '@tanstack/react-query';
 import * as ImagePicker from 'expo-image-picker';
 
 import {
@@ -15,13 +15,8 @@ import { prepareImageUpload } from '../../lib/media/prepare-image-upload';
 import type { SellerProfileResponse } from '@bidplace/contracts';
 
 import { rememberPendingOpener } from '../../components/ui/use-return-focus';
-import { getApiAssetUrl } from '../../lib/environment';
-import {
-  canWritePrivateCache,
-  currentAuthEpoch,
-  sellerKeys,
-} from '../../lib/query-cache';
-import type { useApiClient } from '../../providers/api-provider';
+import { usePrivateImage } from '../../lib/media/use-private-image';
+import { currentAuthEpoch } from '../../lib/query-cache';
 import type { ProfileOperationGuard } from './seller-profile-operation-guard';
 
 type Profile = SellerProfileResponse['sellerProfile'];
@@ -45,20 +40,16 @@ type ReportProfileError = (
  * selection, preview state and the pending upload blob.
  */
 export function useProfilePhoto({
-  api,
   queryClient,
   guard,
   profile,
-  hydrationToken,
   fieldsEditable,
   reportError,
   clearAlert,
 }: {
-  api: ReturnType<typeof useApiClient>;
   queryClient: QueryClient;
   guard: ProfileOperationGuard;
   profile: Profile | undefined;
-  hydrationToken: string | undefined;
   fieldsEditable: boolean;
   reportError: ReportProfileError;
   clearAlert: () => void;
@@ -81,19 +72,12 @@ export function useProfilePhoto({
   } | null>(null);
   useEffect(() => () => photoResource.current?.(), []);
 
-  const applicationPhoto = useQuery({
-    queryKey: sellerKeys.applicationPhoto(profile?.id, hydrationToken),
-    queryFn: async () => {
-      const epoch = currentAuthEpoch(queryClient);
-      const photo = await api.portfolio.getAuthorApplicationPhoto();
-      if (!canWritePrivateCache(queryClient, epoch)) {
-        throw new Error('Private cache is closed');
-      }
-      return photo;
-    },
-    enabled: Boolean(profile) && !photoBlob,
-    retry: false,
-  });
+  const remotePhoto = usePrivateImage(profile?.avatar?.id, guard.authEpoch);
+  const uploadKey = useRef<{
+    blob: Blob;
+    key: string;
+    expectedVersion: number;
+  } | null>(null);
 
   useEffect(() => {
     if (seenAuthEpoch.current === guard.authEpoch) return;
@@ -103,31 +87,13 @@ export function useProfilePhoto({
     photoResource.current = undefined;
     setEditor(null);
     photoBlobRef.current = null;
+    uploadKey.current = null;
     setPhotoBlob(null);
     setPhotoUri(null);
     setPhotoFailed(false);
     preparingRef.current = false;
     setPreparing(false);
   }, [guard.authEpoch]);
-
-  useEffect(() => {
-    if (!profile || photoBlob || !applicationPhoto.data) return;
-    let cancelled = false;
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      if (!cancelled && typeof reader.result === 'string') {
-        setPhotoUri(reader.result);
-        setPhotoFailed(false);
-      }
-    };
-    reader.onerror = () => {
-      if (!cancelled) setPhotoFailed(true);
-    };
-    reader.readAsDataURL(applicationPhoto.data);
-    return () => {
-      cancelled = true;
-    };
-  }, [applicationPhoto.data, photoBlob, profile]);
 
   const choosePhoto = async () => {
     if (!fieldsEditable || guard.transitionLock.current || preparingRef.current)
@@ -200,7 +166,7 @@ export function useProfilePhoto({
     clearAlert();
     setPreparing(true);
     try {
-      const transformed = await preparePhotoEdit(opened.input, edit, 'avatar');
+      const transformed = await preparePhotoEdit(opened.input, edit);
       try {
         const prepared = await prepareImageUpload(
           transformed.input,
@@ -218,6 +184,7 @@ export function useProfilePhoto({
         }
         photoResource.current?.();
         photoResource.current = local.dispose;
+        uploadKey.current = null;
         photoBlobRef.current = prepared.blob;
         setPhotoUri(local.uri);
         setPhotoFailed(false);
@@ -246,24 +213,32 @@ export function useProfilePhoto({
     }
   };
 
-  const preview =
-    photoUri ?? (profile ? getApiAssetUrl(profile.profilePhotoUrl) : null);
+  const preview = photoUri ?? remotePhoto.uri;
 
   return {
     photoBlob,
     preparing,
     photoBlobRef,
-    photoFailed,
+    photoFailed: photoFailed || (!photoBlob && remotePhoto.failed),
     setPhotoFailed,
     choosePhoto,
     editor,
     confirmEditor,
     cancelEditor,
     preview,
+    uploadIntent: (blob: Blob, expectedVersion: number) => {
+      if (uploadKey.current?.blob !== blob)
+        uploadKey.current = { blob, key: randomUUID(), expectedVersion };
+      return uploadKey.current;
+    },
     clearIfCurrent: (blob: Blob | null) => {
       if (photoBlobRef.current === blob) {
         photoBlobRef.current = null;
+        uploadKey.current = null;
+        photoResource.current?.();
+        photoResource.current = undefined;
         setPhotoBlob(null);
+        setPhotoUri(null);
       }
     },
   };

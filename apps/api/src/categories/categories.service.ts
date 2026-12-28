@@ -1,40 +1,15 @@
-import { categoryListResponseSchema } from '@bidplace/contracts';
-import { Inject, Injectable } from '@nestjs/common';
-
+import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../core/database';
-
-type CategoryRecord = {
-  id: string;
-  slug: string;
-  name: string;
-  description: string | null;
-  active?: boolean;
-};
-
-export interface CategoriesRepository {
-  category: {
-    findMany: PrismaService['category']['findMany'];
-  };
-}
 
 @Injectable()
 export class CategoriesService {
-  constructor(@Inject(PrismaService) private readonly prisma: CategoriesRepository) {}
-
+  constructor(private readonly prisma: PrismaService) {}
   async listCategories() {
-    const categories = (await this.prisma.category.findMany({
+    const categories = await this.prisma.category.findMany({
       where: { active: true },
       orderBy: [{ name: 'asc' }, { slug: 'asc' }],
-    })) as CategoryRecord[];
-
-    return categoryListResponseSchema.parse({
-      categories: categories.map((category) => ({
-        id: category.id,
-        slug: category.slug,
-        name: category.name,
-        description: category.description,
-        active: category.active ?? true,
-      })),
+      select: { id: true, slug: true, name: true, active: true },
     });
+    return { categories };
   }
 }

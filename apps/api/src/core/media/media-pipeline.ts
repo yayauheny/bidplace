@@ -1,12 +1,14 @@
 import { STORY_LIMITS } from '@bidplace/contracts';
-import type { MediaPurpose } from '@bidplace/database';
-import { BadRequestException, Injectable } from '@nestjs/common';
+import type { MediaKind } from '@bidplace/database';
+import {
+  BadRequestException,
+  FileTypeValidator,
+  Injectable,
+} from '@nestjs/common';
 import sharp, { type Metadata } from 'sharp';
 import {
   type RawImageUpload,
   type SupportedImageMimeType,
-  type ValidatedImageUpload,
-  detectImageMimeType,
   supportedImageMimeTypes,
   productImageUploadLimits,
   productImagePixelBudgets,
@@ -24,86 +26,64 @@ import { mediaChecksum } from './media-object-store';
 export class SharpImageProcessor extends ImageProcessor {
   async process(
     file: RawImageUpload,
-    purpose: MediaPurpose,
-    preserveSource = false,
-  ) {
+    kind: MediaKind,
+  ): Promise<ProcessedMedia[]> {
     return withImageProcessingAdmission(async () => {
       const maxInputBytes =
-        purpose === 'WORK_IMAGE' && !preserveSource
+        kind === 'WORK_PHOTO'
           ? workImageMaxInputBytes
-          : purpose === 'STORY_IMAGE' && !preserveSource
+          : kind === 'STORY_PHOTO'
             ? STORY_LIMITS.maxFileBytes
             : productImageUploadLimits.maxFileBytes;
       const metadata = await validateImage(
         file,
         maxInputBytes,
-        (purpose === 'WORK_IMAGE' || purpose === 'STORY_IMAGE') && !preserveSource
-          ? workImageInputPixelBudgets
-          : productImagePixelBudgets,
+        workImageInputPixelBudgets,
       );
-      const maxBytes =
-        purpose === 'AUTHOR_PHOTO'
-          ? 2 * 1024 * 1024
-          : productImageUploadLimits.maxFileBytes;
-      const source = preserveSource
-        ? {
-            buffer: file.buffer,
-            mimeType: file.mimetype,
-            width: metadata.width!,
-            height: metadata.height!,
-          }
-        : await optimizeSource(file, metadata, maxBytes).catch(() => {
-            throw new BadRequestException(
-              `${file.mimetype} payload is corrupted or not decodable`,
-            );
-          });
-      const result: ProcessedMedia[] = [
-        {
-          variant: 'SOURCE',
-          bytes: source.buffer,
-          mimeType: source.mimeType,
-          sha256: mediaChecksum(source.buffer),
-          width: source.width,
-          height: source.height,
-          extension: source.mimeType.split('/')[1]!,
-        },
-      ];
-      const settings =
-        purpose === 'WORK_IMAGE' || purpose === 'STORY_IMAGE'
-          ? [
-              { variant: 'PREVIEW' as const, edge: 1600, quality: 82 },
-              { variant: 'FULL' as const, edge: 3840, quality: 90 },
-            ]
-          : [
-              {
-                variant: 'PREVIEW' as const,
-                edge: purpose === 'AUTHOR_PHOTO' ? 800 : 1600,
-                quality: 82,
-              },
-            ];
-      for (const setting of settings) {
-        const image = await imageInput(source.buffer)
+      try {
+        const source = await optimizeSource(file, metadata, kind);
+        return [source, await this.derivative(source.bytes, 'PREVIEW')];
+      } catch {
+        throw new BadRequestException(
+          'Image cannot be decoded within the supported size limits',
+        );
+      }
+    });
+  }
+
+  derivative(
+    bytes: Buffer,
+    variant: 'PREVIEW' | 'FULL',
+  ): Promise<ProcessedMedia> {
+    return withImageProcessingAdmission(async () => {
+      const metadata = await imageInput(bytes).metadata();
+      const edge = Math.min(
+        variant === 'PREVIEW' ? 640 : 2560,
+        Math.max(metadata.width ?? 1, metadata.height ?? 1),
+      );
+      const maxBytes = variant === 'PREVIEW' ? 512 * 1024 : 3 * 1024 * 1024;
+      for (const [size, quality] of [
+        [edge, variant === 'PREVIEW' ? 82 : 88],
+        [edge, 74],
+        [Math.max(1, Math.floor(edge * 0.8)), 80],
+        [Math.max(1, Math.floor(edge * 0.6)), 76],
+        [Math.max(1, Math.floor(edge * 0.45)), 76],
+      ] as const) {
+        const result = await imageInput(bytes)
           .rotate()
           .toColourspace('srgb')
           .resize({
-            width: setting.edge,
-            height: setting.edge,
+            width: size,
+            height: size,
             fit: 'inside',
             withoutEnlargement: true,
           })
-          .webp({ quality: setting.quality })
+          .webp({ quality })
           .toBuffer({ resolveWithObject: true });
-        result.push({
-          variant: setting.variant,
-          bytes: image.data,
-          mimeType: 'image/webp',
-          sha256: mediaChecksum(image.data),
-          width: image.info.width,
-          height: image.info.height,
-          extension: 'webp',
-        });
+        if (result.data.length <= maxBytes)
+          return processed(variant, result, 'webp');
       }
-      return result;
+      throw new Error('Derivative exceeded its bounded byte budget');
     });
   }
 }
@@ -115,95 +95,68 @@ function imageInput(buffer: Buffer) {
   });
 }
 
+function processed(
+  variant: ProcessedMedia['variant'],
+  result: { data: Buffer; info: { width: number; height: number } },
+  extension: 'jpeg' | 'webp',
+): ProcessedMedia {
+  return {
+    variant,
+    bytes: result.data,
+    mimeType: 'image/' + extension,
+    sha256: mediaChecksum(result.data),
+    width: result.info.width,
+    height: result.info.height,
+    extension,
+  };
+}
+
 async function optimizeSource(
   file: RawImageUpload,
   metadata: Metadata,
-  maxBytes: number,
-) {
-  const format =
-    file.mimetype === 'image/png'
-      ? 'png'
-      : file.mimetype === 'image/webp'
-        ? 'webp'
-        : 'jpeg';
-  const fitsDimensions =
-    Math.max(metadata.width!, metadata.height!) <= productImagePixelBudgets.maxEdgePx;
-  if (
-    fitsDimensions && file.buffer.length <= maxBytes &&
-    (format === 'jpeg' || metadata.bitsPerSample === 16)
-  ) {
-    await imageInput(file.buffer).raw().toBuffer();
-    return {
-      buffer: file.buffer,
-      mimeType: file.mimetype,
-      width: metadata.width!,
-      height: metadata.height!,
-    };
-  }
-  if (format !== 'jpeg' && fitsDimensions && metadata.bitsPerSample !== 16) {
-    const lossless = await imageInput(file.buffer)
-      .keepMetadata()
-      .toFormat(format, format === 'webp' ? { lossless: true } : {})
-      .toBuffer({ resolveWithObject: true });
-    if (
-      lossless.data.length <= maxBytes &&
-      lossless.data.length < file.buffer.length
-    ) {
-      return {
-        buffer: lossless.data,
-        mimeType: file.mimetype,
-        width: lossless.info.width,
-        height: lossless.info.height,
-      };
-    }
-    if (file.buffer.length <= maxBytes)
-      return {
-        buffer: file.buffer,
-        mimeType: file.mimetype,
-        width: metadata.width!,
-        height: metadata.height!,
-      };
-  }
-  const outputFormat = metadata.hasAlpha ? 'webp' : 'jpeg';
+  kind: MediaKind,
+): Promise<ProcessedMedia> {
   const edge = Math.min(
     Math.max(metadata.width!, metadata.height!),
-    productImagePixelBudgets.maxEdgePx,
+    kind === 'AVATAR' ? 1600 : productImagePixelBudgets.maxEdgePx,
   );
-  // Retry from the input, retaining at least 1600px for large artwork masters.
-  for (const [maxEdge, quality] of [
-    [edge, 90],
-    [edge, 82],
-    [edge, 70],
+  const input = (maxEdge: number) =>
+    imageInput(file.buffer).rotate().toColourspace('srgb').resize({
+      width: maxEdge,
+      height: maxEdge,
+      fit: 'inside',
+      withoutEnlargement: true,
+    });
+  const lossless = file.mimetype !== 'image/jpeg';
+  const format = lossless ? 'webp' : 'jpeg';
+  const first = await input(edge)
+    .toFormat(format, lossless ? { lossless: true } : { quality: 94 })
+    .toBuffer({ resolveWithObject: true });
+  const maxBytes =
+    kind === 'AVATAR' ? 2 * 1024 * 1024 : productImageUploadLimits.maxFileBytes;
+  if (first.data.length <= maxBytes) return processed('SOURCE', first, format);
+  for (const [size, quality] of [
+    [edge, 88],
+    [edge, 76],
     [Math.min(edge, 2560), 82],
-    [Math.min(edge, 1600), 80],
-    [Math.min(edge, 1600), 60],
-  ]) {
-    const image = await imageInput(file.buffer)
-      .rotate()
-      .toColourspace('srgb')
-      .resize({
-        width: maxEdge,
-        height: maxEdge,
-        fit: 'inside',
-        withoutEnlargement: true,
-      })
-      .toFormat(outputFormat, { quality })
+    [Math.min(edge, 1600), 72],
+  ] as const) {
+    const result = await input(size)
+      .toFormat(format, { quality })
       .toBuffer({ resolveWithObject: true });
-    if (image.data.length <= maxBytes)
-      return {
-        buffer: image.data,
-        mimeType: `image/${outputFormat}`,
-        width: image.info.width,
-        height: image.info.height,
-      };
+    if (result.data.length <= maxBytes)
+      return processed('SOURCE', result, format);
   }
-  throw new Error('Image encoder exceeded its bounded output budget');
+  throw new Error('Image exceeds normalized size limit');
 }
 
 async function validateImage(
   file: RawImageUpload,
   maxFileBytes: number,
-  pixelBudget: { maxEdgePx: number; maxPixels: number } = productImagePixelBudgets,
+  pixelBudget: {
+    maxEdgePx: number;
+    maxPixels: number;
+  } = productImagePixelBudgets,
 ): Promise<Metadata> {
   if (!file.buffer?.length)
     throw new BadRequestException('Image file is empty');
@@ -212,11 +165,14 @@ async function validateImage(
       `Each image must be at most ${maxFileBytes} bytes`,
     );
   assertSupportedMimeType(file.mimetype);
-  const detected = detectImageMimeType(file.buffer);
-  if (!detected) throw new BadRequestException('Unsupported image type');
-  if (detected !== file.mimetype)
+  // The installed Nest validator uses file-type's byte signatures, not the client-supplied MIME alone.
+  const detected = file.mimetype;
+  const validator = new FileTypeValidator({
+    fileType: new RegExp(`^${detected}$`),
+  });
+  if (!(await validator.isValid({ ...file, size: file.buffer.length })))
     throw new BadRequestException(
-      'Image MIME type does not match file contents',
+      'Unsupported image type or MIME type does not match file contents',
     );
   let metadata: Metadata;
   try {
@@ -263,10 +219,7 @@ function assertStaticImageMetadata(
     );
   }
 
-  if (
-    width > pixelBudget.maxEdgePx ||
-    height > pixelBudget.maxEdgePx
-  ) {
+  if (width > pixelBudget.maxEdgePx || height > pixelBudget.maxEdgePx) {
     throw new BadRequestException(
       `Image dimensions cannot exceed ${pixelBudget.maxEdgePx}px on either edge`,
     );
@@ -277,73 +230,4 @@ function assertStaticImageMetadata(
       `Image cannot exceed ${pixelBudget.maxPixels} pixels`,
     );
   }
-}
-
-async function normalizeStaticImage(
-  buffer: Buffer,
-  mimeType: SupportedImageMimeType,
-): Promise<{
-  buffer: Buffer;
-  width: number;
-  height: number;
-  mimeType: SupportedImageMimeType;
-}> {
-  const outputMimeType: SupportedImageMimeType =
-    mimeType === 'image/png' ? 'image/png' : 'image/jpeg';
-  const outputFormat = outputMimeType === 'image/png' ? 'png' : 'jpeg';
-
-  try {
-    const normalized = await sharp(buffer, {
-      limitInputPixels: productImagePixelBudgets.maxPixels,
-      animated: false,
-    })
-      .rotate()
-      .toFormat(outputFormat)
-      .toBuffer({ resolveWithObject: true });
-
-    return {
-      buffer: normalized.data,
-      width: normalized.info.width,
-      height: normalized.info.height,
-      mimeType: outputMimeType,
-    };
-  } catch {
-    throw new BadRequestException(
-      `${mimeType} payload is corrupted or not decodable`,
-    );
-  }
-}
-
-export async function validateAndNormalizeProductImageUploads(
-  files: readonly RawImageUpload[],
-): Promise<ValidatedImageUpload[]> {
-  return withImageProcessingAdmission(() =>
-    normalizeProductImageUploads(files),
-  );
-}
-
-async function normalizeProductImageUploads(
-  files: readonly RawImageUpload[],
-): Promise<ValidatedImageUpload[]> {
-  const validated: ValidatedImageUpload[] = [];
-
-  for (const file of files) {
-    await validateImage(file, productImageUploadLimits.maxFileBytes);
-    const detectedMimeType = file.mimetype as SupportedImageMimeType;
-
-    const normalized = await normalizeStaticImage(
-      file.buffer,
-      detectedMimeType,
-    );
-
-    validated.push({
-      source: file,
-      buffer: normalized.buffer,
-      mimeType: normalized.mimeType,
-      width: normalized.width,
-      height: normalized.height,
-    });
-  }
-
-  return validated;
 }

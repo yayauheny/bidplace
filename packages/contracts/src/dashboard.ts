@@ -1,46 +1,28 @@
 import { z } from 'zod';
-import { mediaDeliverySchema } from './media';
-
 import { categorySchema } from './category';
-import { productStatusSchema } from './enums';
-import { isoDateTimeSchema, uuidSchema } from './primitives';
-import { creationStepSchema, productSchema } from './product';
-import { workSelectionViewSchema } from './catalog';
-import { storyResponseSchema } from './story';
-
+import { productSchema, productResponseSchema } from './product';
 export const categoryListResponseSchema = z
+  .object({ categories: z.array(categorySchema) })
+  .strict();
+export const sellerProductsQuerySchema = z
   .object({
-    categories: z.array(categorySchema),
+    page: z.coerce.number().int().min(1).max(5000).default(1),
+    limit: z.coerce.number().int().min(1).max(50).default(20),
   })
   .strict();
-
 export const sellerProductListResponseSchema = z
   .object({
     products: z.array(productSchema),
-  })
-  .strict();
-
-export const sellerProductDetailResponseSchema = z
-  .object({
-    product: productSchema,
-    publication: mediaDeliverySchema.optional(),
-    editingRevision: z
+    pagination: z
       .object({
-        id: uuidSchema,
-        version: z.number().int().positive(),
-        status: productStatusSchema,
-        updatedAt: isoDateTimeSchema,
+        page: z.number().int().positive(),
+        limit: z.number().int().positive(),
+        hasMore: z.boolean(),
       })
-      .strict()
-      .nullable(),
-    creationIntro: z.string().trim().min(1).nullable(),
-    creationSteps: z.array(creationStepSchema),
-    story: storyResponseSchema,
-    selection: workSelectionViewSchema,
-    lastModerationReason: z.string().nullable(),
+      .strict(),
   })
   .strict();
-
+export const sellerProductDetailResponseSchema = productResponseSchema;
 export type CategoryListResponse = z.infer<typeof categoryListResponseSchema>;
 export type SellerProductListResponse = z.infer<
   typeof sellerProductListResponseSchema

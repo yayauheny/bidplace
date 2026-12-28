@@ -132,29 +132,45 @@ describe('Cloudflare application boundary', () => {
     expect(h.cache.put).not.toHaveBeenCalled();
   });
 
-  it('reuses anonymous public JSON without mixing query filters', async () => {
+  it('reuses anonymous category JSON without mixing query filters', async () => {
     const h = harness(() => Response.json({ public: true }, { headers: { Vary: 'Origin' } }));
-    expect((await h.request('/api/works?page=1')).headers.get('X-Bidplace-Cache')).toBe('MISS');
+    expect((await h.request('/api/categories?q=painting')).headers.get('X-Bidplace-Cache')).toBe('MISS');
     await Promise.all(h.pending);
-    expect((await h.request('/api/works?page=1')).headers.get('X-Bidplace-Cache')).toBe('HIT');
-    await h.request('/api/works?page=2');
+    expect((await h.request('/api/categories?q=painting')).headers.get('X-Bidplace-Cache')).toBe('HIT');
+    await h.request('/api/categories?q=drawing');
     expect(h.fetchApi).toHaveBeenCalledTimes(2);
   });
 
-  it.each(['/api/portfolio/home', '/api/portfolio/facets'])(
-    'limits %s public cache to 30 seconds', async (path) => {
-      const h = harness();
-      const response = await h.request(path);
-      expect(response.headers.get('Cache-Control')).toBe('public, max-age=0, s-maxage=30');
-    },
-  );
+  it('never serves stale publication metadata from the edge after hide or ban', async () => {
+    let visible = true;
+    const h = harness(() => Response.json({ works: visible ? ['work'] : [] }));
+    for (const path of [
+      '/api/works?page=1', '/api/works/example', '/api/authors', '/api/authors/example',
+      '/api/portfolio/home', '/api/portfolio/facets',
+    ]) {
+      // Simulate entries left by an older Worker, not only an empty cache.
+      await h.cache.put(new Request('https://bid.place' + path), Response.json({ works: ['stale'] }));
+      h.cache.put.mockClear();
+      visible = true;
+      const before = await h.request(path);
+      expect(await before.json()).toEqual({ works: ['work'] });
+      visible = false;
+      const after = await h.request(path);
+      expect(await after.json()).toEqual({ works: [] });
+      expect(after.headers.get('Cache-Control')).toBe('no-store');
+      expect(after.headers.get('X-Bidplace-Cache')).toBeNull();
+      expect(h.cache.match).not.toHaveBeenCalled();
+      expect(h.cache.put).not.toHaveBeenCalled();
+    }
+    expect(h.fetchApi).toHaveBeenCalledTimes(12);
+  });
 
   it.each([
     ['/api/auth/me', {}], ['/api/admin/works', {}], ['/api/images/private', {}],
-    ['/api/works', { method: 'POST' }], ['/api/works', { headers: { Cookie: 'session=opaque' } }],
-    ['/api/works', { headers: { Authorization: 'Bearer opaque' } }],
-    ['/api/works', { headers: { Range: 'bytes=0-9' } }],
-    ['/api/works', { headers: { Origin: 'https://other.invalid' } }],
+    ['/api/categories', { method: 'POST' }], ['/api/categories', { headers: { Cookie: 'session=opaque' } }],
+    ['/api/categories', { headers: { Authorization: 'Bearer opaque' } }],
+    ['/api/categories', { headers: { Range: 'bytes=0-9' } }],
+    ['/api/categories', { headers: { Origin: 'https://other.invalid' } }],
   ])('never caches private or credentialed requests: %s %j', async (path, init) => {
     const h = harness();
     await h.request(path, init);
@@ -173,7 +189,7 @@ describe('Cloudflare application boundary', () => {
     () => new Response('<html>error</html>', { headers: { 'Content-Type': 'text/html' } }),
   ])('does not store unsafe or failed public responses', async (response) => {
     const h = harness(response);
-    await h.request('/api/works');
+    await h.request('/api/categories');
     expect(h.cache.put).not.toHaveBeenCalled();
   });
 

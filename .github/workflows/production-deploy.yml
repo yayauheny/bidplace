@@ -110,7 +110,7 @@ jobs:
             exit 1
           fi
           if [ "$RELEASE_HOLD" = "keep" ] && [ "$CONFIRM_MIGRATION" = "migrate-production" ]; then
-            echo "A later image update cannot run the slug migration." >&2
+            echo "A later image update cannot run database migrations." >&2
             exit 1
           fi
 
@@ -269,6 +269,8 @@ jobs:
           AUTH_LOGIN_TURNSTILE_AFTER: ${{ vars.AUTH_LOGIN_TURNSTILE_AFTER }}
           AUTH_LOGIN_PAUSE_AFTER: ${{ vars.AUTH_LOGIN_PAUSE_AFTER }}
           AUTH_LOGIN_PAUSE_SECONDS: ${{ vars.AUTH_LOGIN_PAUSE_SECONDS }}
+          MEDIA_AUTHOR_SOURCE_BYTES_LIMIT: ${{ vars.MEDIA_AUTHOR_SOURCE_BYTES_LIMIT }}
+          MEDIA_TOTAL_SOURCE_BYTES_LIMIT: ${{ vars.MEDIA_TOTAL_SOURCE_BYTES_LIMIT }}
           WORKERS_CI_BRANCH: main
           RELEASE_HOLD: ${{ inputs.release_hold }}
           KEEP_CONTAINER: ${{ inputs.keep_container }}

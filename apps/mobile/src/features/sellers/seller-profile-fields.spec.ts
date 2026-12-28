@@ -31,7 +31,9 @@ import { profileDraftSchema } from './profile-validation';
 import {
   ProfileFieldWriteGuard,
   ProfileRequirementScope,
-  SellerProfileFormSteps,
+  ProfileBasicsFields,
+  ProfileContactsFields,
+  ProfileAboutFields,
   type ProfileFields,
   type ProfileRequirementControls,
 } from './seller-profile-steps';
@@ -42,16 +44,13 @@ const emptyFields: ProfileFields = {
   slug: '',
   fullName: '',
   discipline: '',
-  directionCategoryIds: [],
   country: '',
   city: '',
-  practice: '',
-  socialLink: '',
   telegramUrl: '',
   instagramUrl: '',
   websiteUrl: '',
   publicEmail: '',
-  shortDescription: '',
+  biography: '',
 };
 
 vi.mock('react-native', () => ({
@@ -103,7 +102,7 @@ vi.mock('../../components/ui', () => ({
 }));
 
 function Harness({ guard }: { guard: RefObject<boolean> }) {
-  const [step, setStep] = useState<1 | 2>(1);
+  const [step, setStep] = useState<1 | 2 | 3>(1);
   const requirements = useRef<ProfileRequirementControls>({
     reveal: () => undefined,
   });
@@ -137,14 +136,22 @@ function Harness({ guard }: { guard: RefObject<boolean> }) {
           { type: 'button', onClick: () => setStep(2) },
           'Шаг 2',
         ),
+        createElement(
+          'button',
+          { type: 'button', onClick: () => setStep(3) },
+          'Шаг 3',
+        ),
         createElement(ProfileFieldWriteGuard, {
           guard,
-          children: createElement(SellerProfileFormSteps, {
-            profileStep: step,
-            showAllSteps: false,
-            editable: true,
-            slugEditable: true,
-          }),
+          children:
+            step === 1
+              ? createElement(ProfileBasicsFields, {
+                  editable: true,
+                  slugEditable: true,
+                })
+              : step === 2
+                ? createElement(ProfileContactsFields, { editable: true })
+                : createElement(ProfileAboutFields, { editable: true }),
         }),
       ),
     }),
@@ -226,6 +233,31 @@ describe('seller profile field ownership', () => {
     view.unmount();
   });
 
+  it('keeps biography and free-text discipline editable and reveals their required messages only after interaction', async () => {
+    const view = mount();
+    await flush();
+    act(() => {
+      [...view.container.querySelectorAll('button')]
+        .find((button) => button.textContent === 'Шаг 3')
+        ?.click();
+    });
+    await flush();
+    expect(view.container.textContent).not.toContain('Расскажите о себе');
+    expect(view.container.textContent).not.toContain('Укажите направление');
+    setInput(view.container, 'Коротко о себе', 'Handmade work');
+    setInput(view.container, 'Направление', 'Ceramics / mixed media');
+    await flush();
+    expect(input(view.container, 'Направление').value).toBe(
+      'Ceramics / mixed media',
+    );
+    setInput(view.container, 'Коротко о себе', '');
+    setInput(view.container, 'Направление', '');
+    await flush();
+    expect(view.container.textContent).toContain('Расскажите о себе');
+    expect(view.container.textContent).toContain('Укажите направление');
+    view.unmount();
+  });
+
   it('keeps values when a step unmounts and ignores writes while the transition lock is held', async () => {
     const view = mount();
     await flush();
@@ -244,6 +276,7 @@ describe('seller profile field ownership', () => {
     expect(input(view.container, 'Никнейм').value).toBe('maker');
     view.guard.current = true;
     setInput(view.container, 'Никнейм', 'other');
+    await flush();
     expect(input(view.container, 'Никнейм').value).toBe('maker');
     view.unmount();
   });

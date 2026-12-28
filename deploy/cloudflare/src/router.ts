@@ -75,8 +75,6 @@ function publicCacheTtl(request: Request): number | undefined {
   const origin = request.headers.get('Origin');
   if (origin && origin !== new URL(request.url).origin) return;
   if (path === '/api/categories') return 1800;
-  if (path === '/api/portfolio/home' || path === '/api/portfolio/facets') return 30;
-  if (/^\/api\/(works|authors)(\/[^/]+)?$/.test(path)) return 30;
 }
 
 function forwardedRequest(request: Request): Request {
@@ -169,7 +167,15 @@ export async function routeRequest(
     }
   }
   const origin = await env.API.getByName('portfolio-api').fetch(forwardedRequest(request));
-  if (ttl === undefined || origin.status !== 200 ||
+  if (ttl === undefined) {
+    // Dynamic JSON can change on moderation or ban; bypass previous edge entries and downstream caches.
+    if (!origin.headers.get('Content-Type')?.includes('application/json') ||
+        /no-store/i.test(origin.headers.get('Cache-Control') ?? '')) return origin;
+    const response = new Response(origin.body, origin);
+    response.headers.set('Cache-Control', 'no-store');
+    return response;
+  }
+  if (origin.status !== 200 ||
       !origin.headers.get('Content-Type')?.includes('application/json') ||
       origin.headers.has('Set-Cookie') ||
       (origin.headers.has('Vary') && origin.headers.get('Vary')?.toLowerCase() !== 'origin') ||

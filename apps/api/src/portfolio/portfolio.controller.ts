@@ -1,174 +1,67 @@
 import {
-  Body,
   Controller,
-  Delete,
   Get,
+  Header,
   Param,
-  ParseUUIDPipe,
-  Post,
   Query,
-  Res,
   UseGuards,
 } from '@nestjs/common';
-import { Buffer } from 'node:buffer';
 import {
+  portfolioWorksQuerySchema,
   portfolioAuthorsQuerySchema,
   portfolioCabinetWorksQuerySchema,
-  portfolioAchievementWriteRequestSchema,
-  portfolioWorksQuerySchema,
+  type AuthPrincipal,
 } from '@bidplace/contracts';
-
-import { parseBody, parseQuery } from '../core/validation';
-import {
-  SessionAuthGuard,
-  CurrentUser,
-  OptionalSessionAuthGuard,
-  VerifiedEmailGuard,
-} from '../auth';
-import { RateLimit, RateLimitGuard } from '../antifraud';
-import { getImageCacheControl } from '../images/image-policy';
+import { SessionAuthGuard, CurrentUser } from '../auth';
+import { parseQuery } from '../core/validation';
 import { PortfolioService } from './portfolio.service';
-
 @Controller()
 export class PortfolioController {
   constructor(private readonly portfolio: PortfolioService) {}
-
   @Get('portfolio/home')
+  @Header('Cache-Control', 'no-store')
   home() {
     return this.portfolio.home();
   }
-
   @Get('portfolio/facets')
+  @Header('Cache-Control', 'no-store')
   facets() {
     return this.portfolio.facets();
   }
-
   @Get('works')
+  @Header('Cache-Control', 'no-store')
   listWorks(@Query() query: unknown) {
     return this.portfolio.listWorks(
       parseQuery(portfolioWorksQuerySchema, query),
     );
   }
-
   @Get('works/:publicId')
+  @Header('Cache-Control', 'no-store')
   getWork(@Param('publicId') publicId: string) {
     return this.portfolio.getWork(publicId);
   }
-
   @Get('authors')
+  @Header('Cache-Control', 'no-store')
   listAuthors(@Query() query: unknown) {
     return this.portfolio.listAuthors(
       parseQuery(portfolioAuthorsQuerySchema, query),
     );
   }
-
   @Get('authors/:slug')
+  @Header('Cache-Control', 'no-store')
   getAuthor(@Param('slug') slug: string, @Query() query: unknown) {
     return this.portfolio.getAuthor(
       slug,
       parseQuery(portfolioWorksQuerySchema, query),
     );
   }
-
-  @Get('author/application')
-  @UseGuards(SessionAuthGuard)
-  application(@CurrentUser() auth: { sub: string }) {
-    return this.portfolio.getApplication(auth.sub);
-  }
-
-  @Post('author/application/submit')
-  @UseGuards(SessionAuthGuard, VerifiedEmailGuard)
-  submitApplication(@CurrentUser() auth: { sub: string }) {
-    return this.portfolio.submitApplication(auth.sub);
-  }
-
-  @Post('author/application/advance')
-  @UseGuards(SessionAuthGuard, VerifiedEmailGuard)
-  advanceApplication(@CurrentUser() auth: { sub: string }) {
-    return this.portfolio.advanceApplication(auth.sub);
-  }
-
-  @Get('author/application/photo')
-  @UseGuards(SessionAuthGuard)
-  async getApplicationPhoto(
-    @CurrentUser() auth: { sub: string },
-    @Res()
-    response: {
-      setHeader(name: string, value: string): void;
-      type(value: string): void;
-      send(value: Buffer): void;
-    },
-  ) {
-    const photo = await this.portfolio.getApplicationPhoto(auth.sub);
-    response.setHeader(
-      'Cache-Control',
-      getImageCacheControl({ isPublic: false }),
-    );
-    response.type(photo.mimeType);
-    response.send(Buffer.from(photo.data));
-  }
-
-  @Post('author/application/achievements')
-  @UseGuards(SessionAuthGuard, VerifiedEmailGuard, RateLimitGuard)
-  @RateLimit({
-    keyPrefix: 'author:achievement',
-    limit: 10,
-    windowMs: 60_000,
-    scope: 'user',
-  })
-  addAchievement(@CurrentUser() auth: { sub: string }, @Body() body: unknown) {
-    return this.portfolio.addAchievement(
-      auth.sub,
-      parseBody(portfolioAchievementWriteRequestSchema, body),
-    );
-  }
-
-  @Delete('author/application/achievements/:id')
-  @UseGuards(SessionAuthGuard, VerifiedEmailGuard, RateLimitGuard)
-  @RateLimit({
-    keyPrefix: 'images:achievement-delete',
-    limit: 10,
-    windowMs: 60_000,
-    scope: 'user',
-  })
-  deleteAchievement(
-    @CurrentUser() auth: { sub: string },
-    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
-  ) {
-    return this.portfolio.deleteAchievement(auth.sub, id);
-  }
-
-  @Get('author-achievements/:id/image')
-  @UseGuards(OptionalSessionAuthGuard)
-  async getAchievementImage(
-    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
-    @CurrentUser() auth: { sub: string; role: string } | undefined,
-    @Res()
-    response: {
-      setHeader(name: string, value: string): void;
-      type(value: string): void;
-      send(value: Buffer): void;
-    },
-  ) {
-    const image = await this.portfolio.getAchievementImage(
-      id,
-      auth?.sub,
-      auth?.role,
-    );
-    response.setHeader(
-      'Cache-Control',
-      getImageCacheControl({ isPublic: image.isPublic }),
-    );
-    response.type(image.mimeType);
-    response.send(Buffer.from(image.data));
-  }
-
   @Get('author/cabinet/works')
+  @Header('Cache-Control', 'private, no-store')
   @UseGuards(SessionAuthGuard)
-  cabinetWorks(@CurrentUser() auth: { sub: string }, @Query() query: unknown) {
-    return this.portfolio.listCabinetWorks(
+  cabinetWorks(@CurrentUser() auth: AuthPrincipal, @Query() query: unknown) {
+    return this.portfolio.cabinetWorks(
       auth.sub,
-      parseBody(portfolioCabinetWorksQuerySchema, query),
+      parseQuery(portfolioCabinetWorksQuerySchema, query),
     );
   }
 }

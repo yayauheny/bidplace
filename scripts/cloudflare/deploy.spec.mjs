@@ -12,6 +12,8 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import {
   containerEnvironment,
+  authMailBudgets,
+  optionalPolicySettings,
   workerSecrets,
   optionalContainerSettings,
 } from '../../deploy/cloudflare/src/environment.ts';
@@ -75,7 +77,7 @@ test('production deploy rejects a non-release branch without printing credential
 test('gate environment removes runtime and deploy credentials', () => {
   const env = gateEnvironment({
     ...Object.fromEntries(
-      optionalContainerSettings.map((name) => [name, canary]),
+      [...optionalContainerSettings, ...authMailBudgets, ...optionalPolicySettings].map((name) => [name, canary]),
     ),
     PATH: '/usr/bin',
     DATABASE_URL: canary,
@@ -96,6 +98,8 @@ test('gate environment removes runtime and deploy credentials', () => {
   for (const name of [
     ...workerSecrets,
     ...optionalContainerSettings,
+    ...authMailBudgets,
+    ...optionalPolicySettings,
     'DATABASE_URL_UNPOOLED',
     'NEON_DIRECT_URL',
     'CLOUDFLARE_API_TOKEN',
@@ -556,12 +560,14 @@ test('production config sends an enabled tick schedule to Wrangler', () => {
   }
 });
 
-test('only approved auth policy overrides reach the production API; removing one restores the API default', () => {
+test('only approved auth and media policy overrides reach the production API; removing one restores the API default', () => {
   const overrides = {
     AUTH_MAIL_DAILY_BUDGET: '81',
     AUTH_OTP_INPUT_DELAYS_SECONDS: '0,3,12',
     AUTH_LOGIN_PAUSE_SECONDS: '',
     AUTH_UNRELATED_SETTING: 'must-not-forward',
+    MEDIA_AUTHOR_SOURCE_BYTES_LIMIT: '134217728',
+    MEDIA_UNRELATED_SETTING: 'must-not-forward',
     RELEASE_CONTROL: 'worker-only',
   };
   const created = writeProductionConfig({ owner: 'test', contact: 'ops@example.invalid', text: 'rules' }, overrides);
@@ -570,18 +576,21 @@ test('only approved auth policy overrides reach the production API; removing one
     const env = containerEnvironment({ ...vars, ...secrets() });
     const workflow = readFileSync(resolve(root, '.github/workflows/production-deploy.yml'), 'utf8');
     const deployStep = workflowStep(workflow, 'Deploy production');
-    for (const name of Object.keys(vars).filter((key) => key.startsWith('AUTH_'))) {
+    for (const name of Object.keys(vars).filter((key) => key.startsWith('AUTH_') || key.endsWith('_SOURCE_BYTES_LIMIT'))) {
       assert.ok(deployStep.includes(`${name}: \${{ vars.${name} }}`), `Missing workflow variable: ${name}`);
     }
     assert.equal(env.AUTH_MAIL_DAILY_BUDGET, '81');
     assert.equal(env.AUTH_MAIL_MONTHLY_BUDGET, '3000');
     assert.equal(env.AUTH_OTP_INPUT_DELAYS_SECONDS, '0,3,12');
+    assert.equal(env.MEDIA_AUTHOR_SOURCE_BYTES_LIMIT, '134217728');
+    assert.equal(vars.MEDIA_TOTAL_SOURCE_BYTES_LIMIT, '');
+    assert.ok(!Object.hasOwn(env, 'MEDIA_TOTAL_SOURCE_BYTES_LIMIT'));
     // --keep-vars preserves unmentioned bindings. An explicit empty binding clears a prior override.
     assert.equal(vars.AUTH_LOGIN_PAUSE_SECONDS, '');
     assert.equal(vars.AUTH_OTP_TTL_SECONDS, '');
     assert.ok(!Object.hasOwn(env, 'AUTH_LOGIN_PAUSE_SECONDS'));
     assert.ok(!Object.hasOwn(env, 'AUTH_OTP_TTL_SECONDS'));
-    for (const name of ['AUTH_UNRELATED_SETTING', 'RELEASE_CONTROL']) {
+    for (const name of ['AUTH_UNRELATED_SETTING', 'MEDIA_UNRELATED_SETTING', 'RELEASE_CONTROL']) {
       assert.ok(!Object.hasOwn(vars, name));
       assert.ok(!Object.hasOwn(env, name));
     }

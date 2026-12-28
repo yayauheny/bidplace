@@ -24,6 +24,7 @@ import type {
 } from './seller-profile-steps';
 import { emptyProfileDraft, profileDraftSchema } from './profile-validation';
 import type { ProfileOperationGuard } from './seller-profile-operation-guard';
+import { draftBase } from './current-content';
 import { persistedFieldOverrides } from './reconcile-saved-fields';
 
 /**
@@ -102,8 +103,7 @@ export function useSellerProfileForm({
     saved: SellerProfileResponse,
     submitted: ProfileFields,
   ) => {
-    hydratedProfileToken.current =
-      saved.editingRevision?.updatedAt ?? saved.sellerProfile.updatedAt;
+    hydratedProfileToken.current = draftBase(saved.sellerProfile);
     const persisted = toFields(saved.sellerProfile);
     const overrides = persistedFieldOverrides(
       submitted,
@@ -165,8 +165,7 @@ export function useSellerProfileForm({
     const cachedProfile = cached?.sellerProfile;
     if (cachedProfile) {
       form.reset(toFields(cachedProfile));
-      hydratedProfileToken.current =
-        cached.editingRevision?.updatedAt ?? cachedProfile.updatedAt ?? null;
+      hydratedProfileToken.current = draftBase(cachedProfile);
       forceProfileHydration.current = false;
     } else {
       form.reset({ ...emptyProfileDraft, slug: sessionSlug ?? '' });
@@ -184,6 +183,7 @@ export function useSellerProfileForm({
     requirementControls,
     reportError,
     rememberSaved,
+    hydratedToken: () => hydratedProfileToken.current,
     noteHydratedToken: (token: string | undefined) => {
       if (token !== undefined) hydratedProfileToken.current = token;
     },

@@ -130,7 +130,7 @@ describe('commerce-inventory report', () => {
         bids: 0,
         ordersByStatus: {},
         listingsRequiringDecision: [
-          { id: 'listing-live', status: 'LIVE', productId: 'product-live' },
+          { id: 'listing-live', status: 'LIVE', workId: 'work-live' },
         ],
       },
     });

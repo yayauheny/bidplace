@@ -93,6 +93,16 @@ export function useLocalFormRestore<TValues extends Record<string, unknown>>({
 
   // Live write-through of edits while typing.
   const [storageError, setStorageError] = useState<string | null>(null);
+  const [recoveryText, setRecoveryText] = useState<string | null>(null);
+  const recoveryKey = () => {
+    const key = currentKey();
+    return key ? `${key}~recovery` : null;
+  };
+  const discardRecovery = () => {
+    const key = recoveryKey();
+    if (key) clearFormDraft(key);
+    setRecoveryText(null);
+  };
 
   // Broken storage (quota/denied) means writes fail; a runtime without Web
   // Storage (native) simply has no drafts — no warning needed there.
@@ -141,7 +151,10 @@ export function useLocalFormRestore<TValues extends Record<string, unknown>>({
   const serverSnapshot = serverValues ? JSON.stringify(serverValues) : null;
   useEffect(() => {
     const key = currentKey();
-    if (!key) return;
+    if (!key || !canWriteRef.current()) return;
+    const copyKey = `${key}~recovery`;
+    const previous = readFormDraft(copyKey, z.string());
+    setRecoveryText(previous);
     const stored = readFormDraft<StoredDraftEnvelope>(
       key,
       storedDraftEnvelopeSchema,
@@ -150,9 +163,37 @@ export function useLocalFormRestore<TValues extends Record<string, unknown>>({
     const expectedBase = entityRef.current === 'new' ? null : baseToken;
     if (entityRef.current !== 'new' && expectedBase === null) return;
     if (stored.base !== expectedBase) {
-      // Server moved on (save from another tab/device); the newer server
-      // state wins and the stale draft is dropped.
-      clearFormDraft(key);
+      // Never apply old text to a newer CAS version; keep the recoverable text
+      // separate from the current form until the author deliberately discards it.
+      const text = Object.entries(stored.values)
+        .flatMap(([name, value]) => {
+          if (
+            typeof value === 'string' &&
+            value.trim() &&
+            name !== 'categoryId'
+          )
+            return [value];
+          if (name === 'blocks' && Array.isArray(value))
+            return value.flatMap((block) =>
+              typeof block === 'object' && block !== null
+                ? ['text', 'altText'].flatMap((field) =>
+                    typeof block[field] === 'string' && block[field].trim()
+                      ? [block[field]]
+                      : [],
+                  )
+                : [],
+            );
+          return [];
+        })
+        .join('\n\n');
+      const copy = [previous, text].filter(Boolean).join('\n\n');
+      if (copy) {
+        setRecoveryText(copy);
+        const written = writeFormDraft(copyKey, copy);
+        if (written === 'ok') clearFormDraft(key);
+        else if (draftWriteNeedsWarning(written))
+          setStorageError(DRAFT_STORAGE_ERROR_MESSAGE);
+      } else clearFormDraft(key);
       return;
     }
     const current = form.getValues() as Record<string, unknown>;
@@ -191,16 +232,14 @@ export function useLocalFormRestore<TValues extends Record<string, unknown>>({
         canWriteRef.current() &&
         captureDraftWriteLease(queryClient) !== null
       ) {
-        const written = writeFormDraft(
-          formDraftKey(accountRef.current!, scope, newEntityId),
-          {
-            base: newBaseToken,
-            values: form.getValues(),
-          },
-        );
+        const nextKey = formDraftKey(accountRef.current!, scope, newEntityId);
+        const written = writeFormDraft(nextKey, {
+          base: newBaseToken,
+          values: form.getValues(),
+        });
         // The old 'new' draft goes away only when the copy under the real id
         // landed; otherwise the only snapshot would be destroyed.
-        if (written === 'ok') clearFormDraft(key);
+        if (written === 'ok' && key !== nextKey) clearFormDraft(key);
         else if (draftWriteNeedsWarning(written))
           setStorageError(DRAFT_STORAGE_ERROR_MESSAGE);
       }
@@ -216,5 +255,11 @@ export function useLocalFormRestore<TValues extends Record<string, unknown>>({
     if (key) clearFormDraft(key);
   }, [currentKey]);
 
-  return { noteEntityCreated, clearDraft, storageError };
+  return {
+    noteEntityCreated,
+    clearDraft,
+    storageError,
+    recoveryText,
+    discardRecovery,
+  };
 }

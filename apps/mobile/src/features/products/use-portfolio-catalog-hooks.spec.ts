@@ -3,7 +3,11 @@
  */
 import { act, createElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { notifyManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  notifyManager,
+  QueryClient,
+  QueryClientProvider,
+} from '@tanstack/react-query';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createApiClient } from '@bidplace/api-client';
@@ -39,9 +43,13 @@ afterAll(() => {
 
 const harness = vi.hoisted(() => {
   const state: {
-    fetchImpl: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+    fetchImpl: (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => Promise<Response>;
   } = {
-    fetchImpl: () => Promise.reject(new Error('catalog fetch was not installed')),
+    fetchImpl: () =>
+      Promise.reject(new Error('catalog fetch was not installed')),
   };
   return { state };
 });
@@ -56,7 +64,6 @@ vi.mock('../../lib/api', () => ({
   },
 }));
 
-const CHECKSUM = 'ab'.repeat(32);
 const worksCategory = '3c03a90b-4e8e-4a3c-8f5f-7cf4f7f3d7d1';
 const nextWorksCategory = '3c03a90b-4e8e-4a3c-8f5f-7cf4f7f3d7d2';
 
@@ -170,14 +177,7 @@ function authorRecord(index: number) {
     country: 'Belarus',
     city: 'Minsk',
     discipline: 'Ceramics',
-    practice: null,
-    biography: null,
-    profilePhotoUrl: `/api/sellers/${slug}/photo`,
-    telegramUrl: null,
-    instagramUrl: null,
-    websiteUrl: null,
-    shortDescription: `Practice ${index}`,
-    achievements: [],
+    profilePhotoUrl: `/api/images/${uuid('44444444', index)}?variant=PREVIEW&generation=1`,
     sharePath: `/authors/${slug}`,
   };
 }
@@ -188,23 +188,13 @@ function workRecord(index: number) {
     id: uuid('11111111', index),
     publicId,
     title: `Work ${index}`,
-    story: null,
     categoryId: worksCategory,
-    technique: null,
-    materials: 'Glass',
-    dimensions: null,
-    year: null,
-    uniqueness: null,
     images: [
       {
         id: uuid('33333333', index),
-        position: 0,
-        url: `/api/images/${uuid('33333333', index)}`,
-        mimeType: 'image/png',
-        byteLength: 128,
-        checksum: CHECKSUM,
-        width: null,
-        height: null,
+        previewUrl: `/api/images/${uuid('33333333', index)}?variant=PREVIEW&generation=1`,
+        width: 640,
+        height: 480,
       },
     ],
     publishedAt: '2026-04-01T00:00:00.000Z',
@@ -218,7 +208,11 @@ function worksPage(indexes: number[], page: number, total: number) {
       work: workRecord(index),
       author: authorRecord(1),
     })),
-    pagination: { page, limit: WORKS_PAGE_SIZE, total },
+    pagination: {
+      page,
+      limit: WORKS_PAGE_SIZE,
+      hasMore: page * WORKS_PAGE_SIZE < total,
+    },
   };
 }
 
@@ -228,7 +222,11 @@ function authorsPage(indexes: number[], page: number, total: number) {
       author: authorRecord(index),
       workCount: 1,
     })),
-    pagination: { page, limit: AUTHORS_PAGE_SIZE, total },
+    pagination: {
+      page,
+      limit: AUTHORS_PAGE_SIZE,
+      hasMore: page * AUTHORS_PAGE_SIZE < total,
+    },
   };
 }
 
@@ -236,11 +234,7 @@ function paramsOf(url: URL) {
   return Object.fromEntries(url.searchParams.entries());
 }
 
-function expectedParams(
-  mapped: object,
-  page: number,
-  limit: number,
-) {
+function expectedParams(mapped: object, page: number, limit: number) {
   const params: Record<string, string> = {
     page: String(page),
     limit: String(limit),
@@ -276,7 +270,8 @@ function sameQuery(actual: object, expected: object) {
     if (Array.isArray(leftValue) || Array.isArray(rightValue)) {
       if (!Array.isArray(leftValue) || !Array.isArray(rightValue)) return false;
       if (leftValue.length !== rightValue.length) return false;
-      if (leftValue.some((value, index) => value !== rightValue[index])) return false;
+      if (leftValue.some((value, index) => value !== rightValue[index]))
+        return false;
       continue;
     }
     if (leftValue !== rightValue) return false;
@@ -303,8 +298,7 @@ function isPublishedError(listQuery: object): ResultMatcher {
 
 function isPublishedPending(listQuery: object): ResultMatcher {
   return (snapshot) =>
-    snapshot.status === 'pending' &&
-    sameQuery(snapshot.listQuery, listQuery);
+    snapshot.status === 'pending' && sameQuery(snapshot.listQuery, listQuery);
 }
 
 type MountedView = {
@@ -418,7 +412,8 @@ function createCatalogView() {
       container.remove();
     },
     currentResult(matches) {
-      if (snapshot.current && matches(snapshot.current)) return Promise.resolve();
+      if (snapshot.current && matches(snapshot.current))
+        return Promise.resolve();
       return new Promise<void>((resolve) => {
         waiter = { matches, resolve };
       });
@@ -439,7 +434,8 @@ function createCatalogView() {
     queryClient,
     releaseTransport() {
       if (harness.state.fetchImpl === transport.fetchImpl) {
-        harness.state.fetchImpl = () => Promise.reject(new Error('catalog fetch was not installed'));
+        harness.state.fetchImpl = () =>
+          Promise.reject(new Error('catalog fetch was not installed'));
       }
     },
   });
@@ -450,7 +446,9 @@ function createCatalogView() {
 function mountWorks(state: PortfolioWorksRouteState) {
   const catalog = createCatalogView();
   const show = (next: PortfolioWorksRouteState) => {
-    catalog.render(createElement(WorksProbe, { state: next, report: catalog.report }));
+    catalog.render(
+      createElement(WorksProbe, { state: next, report: catalog.report }),
+    );
   };
   show(state);
   return { ...catalog.view, show };
@@ -459,7 +457,9 @@ function mountWorks(state: PortfolioWorksRouteState) {
 function mountAuthors(state: PortfolioAuthorsRouteState) {
   const catalog = createCatalogView();
   const show = (next: PortfolioAuthorsRouteState) => {
-    catalog.render(createElement(AuthorsProbe, { state: next, report: catalog.report }));
+    catalog.render(
+      createElement(AuthorsProbe, { state: next, report: catalog.report }),
+    );
   };
   show(state);
   return { ...catalog.view, show };
@@ -523,14 +523,12 @@ describe('portfolio catalog hooks', () => {
     const snapshot = view.read();
     expect(request.url.pathname).toBe('/api/works');
     expect(paramsOf(request.url)).toEqual(
-      expectedParams(
-        toPortfolioWorksListQuery(worksState),
-        1,
-        WORKS_PAGE_SIZE,
-      ),
+      expectedParams(toPortfolioWorksListQuery(worksState), 1, WORKS_PAGE_SIZE),
     );
     expect(snapshot.listQuery).toEqual(listQuery);
-    expect(snapshot.itemIds).toEqual(indexes.map((index) => uuid('11111111', index)));
+    expect(snapshot.itemIds).toEqual(
+      indexes.map((index) => uuid('11111111', index)),
+    );
     expect(
       view.queryClient.getQueryCache().findAll({
         queryKey: portfolioKeys.works(snapshot.listQuery),
@@ -556,7 +554,9 @@ describe('portfolio catalog hooks', () => {
       ),
     );
     expect(snapshot.listQuery).toEqual(listQuery);
-    expect(snapshot.itemIds).toEqual(indexes.map((index) => uuid('22222222', index)));
+    expect(snapshot.itemIds).toEqual(
+      indexes.map((index) => uuid('22222222', index)),
+    );
     expect(
       view.queryClient.getQueryCache().findAll({
         queryKey: portfolioKeys.authors(snapshot.listQuery),
@@ -569,7 +569,10 @@ describe('portfolio catalog hooks', () => {
     const view = mountWorks(worksState);
     const listQuery = worksListQuery(worksState);
     const first = await view.transport.started();
-    const pageOne = Array.from({ length: WORKS_PAGE_SIZE }, (_, index) => index + 1);
+    const pageOne = Array.from(
+      { length: WORKS_PAGE_SIZE },
+      (_, index) => index + 1,
+    );
     await publishSuccess(view, first, worksPage(pageOne, 1, 13), listQuery);
     expect(view.read().hasNextPage).toBe(true);
 
@@ -578,7 +581,12 @@ describe('portfolio catalog hooks', () => {
     });
     const second = await view.transport.started();
     expect(paramsOf(second.url).page).toBe('2');
-    await publishSuccess(view, second, worksPage([WORKS_PAGE_SIZE, 13], 2, 13), listQuery);
+    await publishSuccess(
+      view,
+      second,
+      worksPage([WORKS_PAGE_SIZE, 13], 2, 13),
+      listQuery,
+    );
 
     const snapshot = view.read();
     const ids = pageOne.map((index) => uuid('11111111', index));
@@ -592,7 +600,10 @@ describe('portfolio catalog hooks', () => {
     const view = mountAuthors(authorsState);
     const listQuery = authorsListQuery(authorsState);
     const first = await view.transport.started();
-    const pageOne = Array.from({ length: AUTHORS_PAGE_SIZE }, (_, index) => index + 1);
+    const pageOne = Array.from(
+      { length: AUTHORS_PAGE_SIZE },
+      (_, index) => index + 1,
+    );
     await publishSuccess(view, first, authorsPage(pageOne, 1, 9), listQuery);
 
     act(() => {
@@ -600,7 +611,12 @@ describe('portfolio catalog hooks', () => {
     });
     const second = await view.transport.started();
     expect(paramsOf(second.url).page).toBe('2');
-    await publishSuccess(view, second, authorsPage([AUTHORS_PAGE_SIZE, 9], 2, 9), listQuery);
+    await publishSuccess(
+      view,
+      second,
+      authorsPage([AUTHORS_PAGE_SIZE, 9], 2, 9),
+      listQuery,
+    );
 
     const snapshot = view.read();
     const ids = pageOne.map((index) => uuid('22222222', index));
@@ -614,7 +630,10 @@ describe('portfolio catalog hooks', () => {
     const view = mountWorks(worksState);
     const listQuery = worksListQuery(worksState);
     const first = await view.transport.started();
-    const pageOne = Array.from({ length: WORKS_PAGE_SIZE }, (_, index) => index + 1);
+    const pageOne = Array.from(
+      { length: WORKS_PAGE_SIZE },
+      (_, index) => index + 1,
+    );
     await publishSuccess(view, first, worksPage(pageOne, 1, 13), listQuery);
     const pageOneIds = pageOne.map((index) => uuid('11111111', index));
 
@@ -640,7 +659,12 @@ describe('portfolio catalog hooks', () => {
     );
     expect(paramsOf(third.url).page).not.toBe('1');
     expect(paramsOf(third.url).page).not.toBe('3');
-    await publishSuccess(view, third, worksPage([WORKS_PAGE_SIZE, 13], 2, 13), listQuery);
+    await publishSuccess(
+      view,
+      third,
+      worksPage([WORKS_PAGE_SIZE, 13], 2, 13),
+      listQuery,
+    );
 
     const snapshot = view.read();
     expect(snapshot.itemIds).toEqual([...pageOneIds, uuid('11111111', 13)]);
@@ -653,7 +677,10 @@ describe('portfolio catalog hooks', () => {
     const view = mountAuthors(authorsState);
     const listQuery = authorsListQuery(authorsState);
     const first = await view.transport.started();
-    const pageOne = Array.from({ length: AUTHORS_PAGE_SIZE }, (_, index) => index + 1);
+    const pageOne = Array.from(
+      { length: AUTHORS_PAGE_SIZE },
+      (_, index) => index + 1,
+    );
     await publishSuccess(view, first, authorsPage(pageOne, 1, 9), listQuery);
     const pageOneIds = pageOne.map((index) => uuid('22222222', index));
 
@@ -670,9 +697,18 @@ describe('portfolio catalog hooks', () => {
     });
     const third = await view.transport.started();
     expect(paramsOf(third.url)).toEqual(
-      expectedParams(toPortfolioAuthorsListQuery(authorsState), 2, AUTHORS_PAGE_SIZE),
+      expectedParams(
+        toPortfolioAuthorsListQuery(authorsState),
+        2,
+        AUTHORS_PAGE_SIZE,
+      ),
     );
-    await publishSuccess(view, third, authorsPage([AUTHORS_PAGE_SIZE, 9], 2, 9), listQuery);
+    await publishSuccess(
+      view,
+      third,
+      authorsPage([AUTHORS_PAGE_SIZE, 9], 2, 9),
+      listQuery,
+    );
     const snapshot = view.read();
     expect(snapshot.itemIds).toEqual([...pageOneIds, uuid('22222222', 9)]);
     expect(new Set(snapshot.itemIds).size).toBe(snapshot.itemIds.length);
@@ -698,7 +734,10 @@ describe('portfolio catalog hooks', () => {
       await publishSuccess(view, second, worksPage([2], 2, 13), listQuery);
       const previousIds = view.read().itemIds;
       const previousQuery = view.read().listQuery;
-      const nextState: PortfolioWorksRouteState = { ...worksState, [field]: value };
+      const nextState: PortfolioWorksRouteState = {
+        ...worksState,
+        [field]: value,
+      };
       const nextQuery = worksListQuery(nextState);
 
       view.show(nextState);
@@ -712,7 +751,11 @@ describe('portfolio catalog hooks', () => {
       const snapshot = view.read();
       expect(snapshot.itemIds).toEqual([uuid('11111111', 20)]);
       expect(paramsOf(restarted.url)).toEqual(
-        expectedParams(toPortfolioWorksListQuery(nextState), 1, WORKS_PAGE_SIZE),
+        expectedParams(
+          toPortfolioWorksListQuery(nextState),
+          1,
+          WORKS_PAGE_SIZE,
+        ),
       );
       expect(
         view.queryClient.getQueryCache().findAll({
@@ -743,7 +786,10 @@ describe('portfolio catalog hooks', () => {
       await publishSuccess(view, second, authorsPage([2], 2, 9), listQuery);
       const previousIds = view.read().itemIds;
       const previousQuery = view.read().listQuery;
-      const nextState: PortfolioAuthorsRouteState = { ...authorsState, [field]: value };
+      const nextState: PortfolioAuthorsRouteState = {
+        ...authorsState,
+        [field]: value,
+      };
       const nextQuery = authorsListQuery(nextState);
 
       view.show(nextState);
@@ -757,7 +803,11 @@ describe('portfolio catalog hooks', () => {
       const snapshot = view.read();
       expect(snapshot.itemIds).toEqual([uuid('22222222', 20)]);
       expect(paramsOf(restarted.url)).toEqual(
-        expectedParams(toPortfolioAuthorsListQuery(nextState), 1, AUTHORS_PAGE_SIZE),
+        expectedParams(
+          toPortfolioAuthorsListQuery(nextState),
+          1,
+          AUTHORS_PAGE_SIZE,
+        ),
       );
       expect(
         view.queryClient.getQueryCache().findAll({
@@ -773,12 +823,20 @@ describe('portfolio catalog hooks', () => {
     const view = mountWorks(worksState);
     const first = await view.transport.started();
     expect(first.signal?.aborted).toBe(false);
-    const nextState: PortfolioWorksRouteState = { ...worksState, q: 'late glass' };
+    const nextState: PortfolioWorksRouteState = {
+      ...worksState,
+      q: 'late glass',
+    };
 
     view.show(nextState);
     const second = await view.transport.started();
     expect(first.signal?.aborted).toBe(true);
-    await publishSuccess(view, second, worksPage([30], 1, 1), worksListQuery(nextState));
+    await publishSuccess(
+      view,
+      second,
+      worksPage([30], 1, 1),
+      worksListQuery(nextState),
+    );
     await deliverLateResponse(first, worksPage([1], 1, 1));
 
     const snapshot = view.read();
@@ -792,12 +850,20 @@ describe('portfolio catalog hooks', () => {
     const view = mountAuthors(authorsState);
     const first = await view.transport.started();
     expect(first.signal?.aborted).toBe(false);
-    const nextState: PortfolioAuthorsRouteState = { ...authorsState, q: 'late pixel' };
+    const nextState: PortfolioAuthorsRouteState = {
+      ...authorsState,
+      q: 'late pixel',
+    };
 
     view.show(nextState);
     const second = await view.transport.started();
     expect(first.signal?.aborted).toBe(true);
-    await publishSuccess(view, second, authorsPage([30], 1, 1), authorsListQuery(nextState));
+    await publishSuccess(
+      view,
+      second,
+      authorsPage([30], 1, 1),
+      authorsListQuery(nextState),
+    );
     await deliverLateResponse(first, authorsPage([1], 1, 1));
 
     const snapshot = view.read();

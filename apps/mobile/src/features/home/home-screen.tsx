@@ -13,7 +13,6 @@ import { portfolioKeys } from '../../lib/query-cache';
 import { useApiClient } from '../../providers/api-provider';
 import { HomeNewAuthors } from './home-new-authors';
 import { HomeNewWorks } from './home-new-works';
-import { HomeOpening } from './home-opening';
 import { homeSectionPlan } from './home-sections';
 
 export function HomeScreen({ hideDock = false }: { hideDock?: boolean }) {
@@ -22,6 +21,10 @@ export function HomeScreen({ hideDock = false }: { hideDock?: boolean }) {
   const home = useQuery({
     queryKey: portfolioKeys.home,
     queryFn: ({ signal }) => api.portfolio.home({ signal }),
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: 'always',
+    refetchInterval: 60_000,
   });
   const pageStatus = infrastructurePageFetchStatus(home);
   const plan = homeSectionPlan(home.data);
@@ -51,7 +54,6 @@ export function HomeScreen({ hideDock = false }: { hideDock?: boolean }) {
         showsVerticalScrollIndicator={false}
       >
         <View style={{ gap: designTokens.space.homeSectionStack, minWidth: 0 }}>
-          {plan.opening ? <HomeOpening selection={plan.opening} /> : null}
           {plan.showWorks ? <HomeNewWorks works={plan.works} /> : null}
           {plan.showAuthors ? <HomeNewAuthors authors={plan.authors} /> : null}
           {plan.showAuthorsLink ? (

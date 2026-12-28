@@ -19,9 +19,14 @@ import { infrastructurePageFetchStatus } from '../../components/shared/infrastru
 import { AppDialog } from '../../components/ui/AppDialog';
 import { AppText, PageState, PrimaryButton } from '../../components/ui';
 import { useSellerCapability } from '../../hooks/use-seller-capability';
-import { useTrackSellerView } from '../../lib/analytics/use-track-views';
 import { retryTransientPublicQuery } from '../../lib/query-retry';
-import { categoryKeys, invalidateWorkSurfaces } from '../../lib/query-cache';
+import {
+  categoryKeys,
+  invalidateWorkSurfaces,
+  currentAuthEpoch,
+  canWritePrivateCache,
+} from '../../lib/query-cache';
+import { usePrivateCacheEpoch } from '../../lib/use-private-cache-epoch';
 import { useApiClient } from '../../providers/api-provider';
 
 import { useAuthorWorks } from './use-author-works';
@@ -69,7 +74,13 @@ export function PublicSellerScreen({
   const [tab, setTab] = useState<AuthorPublicTab>('works');
   const [contentWidth, setContentWidth] = useState(0);
   const [unavailable, setUnavailable] = useState<string | null>(null);
-  const [pendingHide, setPendingHide] = useState<string | null>(null);
+  const authEpoch = usePrivateCacheEpoch(queryClient);
+  const [hideSelection, setPendingHide] = useState<{
+    id: string;
+    expectedVersion: number;
+    epoch: number;
+  } | null>(null);
+  const pendingHide = hideSelection?.epoch === authEpoch ? hideSelection : null;
   const [filterOpen, setFilterOpen] = useState(false);
   const selectedCategories = categoryIds?.length
     ? categoryIds
@@ -87,7 +98,6 @@ export function PublicSellerScreen({
   const firstPage = query.data?.pages[0];
   const works = query.data?.pages.flatMap((page) => page.works) ?? [];
   const author = firstPage?.author;
-  const sellerProfileId = author?.id;
   const worksPending = authorWorksArePending(query);
   const isOwner = Boolean(
     author &&
@@ -95,19 +105,39 @@ export function PublicSellerScreen({
     capability.status === 'APPROVED',
   );
   const hideWork = useMutation({
-    mutationFn: (id: string) => api.portfolio.hideWork(id),
-    onSuccess: () => {
+    mutationFn: ({
+      id,
+      expectedVersion,
+      epoch,
+    }: {
+      id: string;
+      expectedVersion: number;
+      epoch: number;
+    }) => {
+      if (!canWritePrivateCache(queryClient, epoch))
+        throw new Error('Private cache is closed');
+      return api.portfolio.hideWork(id, expectedVersion);
+    },
+    onSuccess: (_result, vars) => {
+      if (!canWritePrivateCache(queryClient, vars.epoch)) return;
       setPendingHide(null);
       void invalidateWorkSurfaces(queryClient, { sellerSlug: slug });
     },
   });
 
-  useTrackSellerView({
-    sellerProfileId,
-    sellerSlug: author?.slug ?? slug,
-    enabled: Boolean(firstPage && sellerProfileId),
+  const getHideIntent = useMutation({
+    mutationFn: async (id: string) => {
+      const epoch = currentAuthEpoch(queryClient);
+      const { product } = await api.sellers.getProduct(id);
+      if (!canWritePrivateCache(queryClient, epoch))
+        throw new Error('Private cache is closed');
+      return { id, expectedVersion: product.contentVersion, epoch };
+    },
+    onSuccess: (intent) => {
+      if (canWritePrivateCache(queryClient, intent.epoch))
+        setPendingHide(intent);
+    },
   });
-
   const pageStatus = infrastructurePageFetchStatus(query);
   if (
     query.isError &&
@@ -238,9 +268,6 @@ export function PublicSellerScreen({
               {
                 value: 'works',
                 label: 'Работы',
-                count: query.isPlaceholderData
-                  ? undefined
-                  : firstPage.pagination.total,
               },
               { value: 'about', label: 'Об авторе' },
             ]}
@@ -310,8 +337,10 @@ export function PublicSellerScreen({
                       <CreatorWorkCard
                         item={item}
                         isOwner={isOwner}
-                        onUnavailable={setUnavailable}
-                        onHide={setPendingHide}
+                        onHide={(id) => {
+                          if (!getHideIntent.isPending)
+                            getHideIntent.mutate(id);
+                        }}
                       />
                     )}
                   />
@@ -382,8 +411,13 @@ export function PublicSellerScreen({
             {unavailable} пока недоступны. Мы добавим эту возможность позже.
           </AppText>
         </FilterSheet>
+        {getHideIntent.isError ? (
+          <AppText tone="danger" role="bodySmall">
+            Не удалось получить актуальные данные работы.
+          </AppText>
+        ) : null}
         <AppDialog
-          open={Boolean(pendingHide)}
+          open={Boolean(pendingHide) && isOwner}
           title="Скрыть работу?"
           description="Работа исчезнет из публичного профиля и останется доступна в кабинете."
           onClose={() => setPendingHide(null)}
@@ -398,7 +432,8 @@ export function PublicSellerScreen({
             loading={hideWork.isPending}
             disabled={!pendingHide || hideWork.isPending}
             onPress={() => {
-              if (pendingHide) hideWork.mutate(pendingHide);
+              if (pendingHide && isOwner && !hideWork.isPending)
+                hideWork.mutate(pendingHide);
             }}
           />
         </AppDialog>

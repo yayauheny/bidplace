@@ -91,10 +91,10 @@ describe('resolveServerEnvFilePath', () => {
 });
 
 describe('NODE_ENV × APP_ENV matrix', () => {
-  it('defaults media storage to the legacy provider outside production', () => {
+  it('defaults to isolated local media storage in local development', () => {
     stubMissingEnvFile();
 
-    expect(loadServerEnv(localEnv).MEDIA_STORAGE_PROVIDER).toBe('postgres');
+    expect(loadServerEnv(localEnv).MEDIA_STORAGE_PROVIDER).toBe('local');
   });
 
   it('requires complete S3 configuration when the S3 provider is selected', () => {
@@ -108,8 +108,6 @@ describe('NODE_ENV × APP_ENV matrix', () => {
   it.each([
     { NODE_ENV: 'development', APP_ENV: 'local' },
     { NODE_ENV: 'test', APP_ENV: 'local' },
-    { NODE_ENV: 'development', APP_ENV: 'staging' },
-    { NODE_ENV: 'test', APP_ENV: 'staging' },
   ] as const)(
     'accepts $NODE_ENV/$APP_ENV without production SMTP or rules',
     ({ NODE_ENV, APP_ENV }) => {
@@ -122,6 +120,19 @@ describe('NODE_ENV × APP_ENV matrix', () => {
           APP_ENV,
         }),
       ).not.toThrow();
+    },
+  );
+
+  it.each(['development', 'test'] as const)(
+    'requires S3 for staging (%s)',
+    (NODE_ENV) => {
+      stubMissingEnvFile();
+      expect(() => loadServerEnv({
+        ...localEnv, NODE_ENV, APP_ENV: 'staging', MEDIA_STORAGE_PROVIDER: 'local',
+      })).toThrow(/MEDIA_STORAGE_PROVIDER.*s3|s3.*required/);
+      expect(() => loadServerEnv({
+        ...productionSecurityEnv, NODE_ENV, APP_ENV: 'staging',
+      })).not.toThrow();
     },
   );
 
@@ -197,7 +208,7 @@ describe('NODE_ENV × APP_ENV matrix', () => {
     ).not.toThrow();
   });
 
-  it('rejects the PostgreSQL binary store in production', () => {
+  it('rejects local media storage in production', () => {
     stubMissingEnvFile();
 
     expect(() =>
@@ -205,7 +216,7 @@ describe('NODE_ENV × APP_ENV matrix', () => {
         ...productionSecurityEnv,
         NODE_ENV: 'production',
         APP_ENV: 'production',
-        MEDIA_STORAGE_PROVIDER: 'postgres',
+        MEDIA_STORAGE_PROVIDER: 'local',
       }),
     ).toThrow('MEDIA_STORAGE_PROVIDER=s3 is required in production');
   });
@@ -694,4 +705,20 @@ describe('auth abuse configuration', () => {
     stubMissingEnvFile();
     expect(() => loadServerEnv({ ...localEnv, ...overrides })).toThrow();
   });
+});
+
+it('validates source-byte budgets for both author and entire application', () => {
+  stubMissingEnvFile();
+  const defaults = loadServerEnv(localEnv);
+  expect(defaults.MEDIA_AUTHOR_SOURCE_BYTES_LIMIT).toBe(268435456);
+  expect(defaults.MEDIA_TOTAL_SOURCE_BYTES_LIMIT).toBe(2147483648);
+  expect(loadServerEnv({
+    ...localEnv, MEDIA_AUTHOR_SOURCE_BYTES_LIMIT: '1024', MEDIA_TOTAL_SOURCE_BYTES_LIMIT: '2048',
+  }).MEDIA_AUTHOR_SOURCE_BYTES_LIMIT).toBe(1024);
+  for (const invalid of [
+    { MEDIA_AUTHOR_SOURCE_BYTES_LIMIT: '0' },
+    { MEDIA_TOTAL_SOURCE_BYTES_LIMIT: 'Infinity' },
+    { MEDIA_TOTAL_SOURCE_BYTES_LIMIT: '9007199254740992' },
+    { MEDIA_AUTHOR_SOURCE_BYTES_LIMIT: '2048', MEDIA_TOTAL_SOURCE_BYTES_LIMIT: '1024' },
+  ]) expect(() => loadServerEnv({ ...localEnv, ...invalid })).toThrow(/MEDIA_(?:AUTHOR|TOTAL)_SOURCE_BYTES_LIMIT/);
 });

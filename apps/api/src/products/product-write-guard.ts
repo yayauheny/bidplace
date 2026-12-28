@@ -1,234 +1,172 @@
-import {
-  ConflictException,
-  ForbiddenException,
-  NotFoundException,
-} from '@nestjs/common';
-import {
-  ApiErrorCode,
-  EDITABLE_PRODUCT_STATUSES,
-  isEditableProductStatus,
-  type ProductStatus,
-  type SellerStatus,
-} from '@bidplace/contracts';
-import { Prisma } from '@bidplace/database';
+import { ApiErrorCode } from '@bidplace/contracts';
+import { type Prisma } from '@bidplace/database';
+import { AppException } from '../core/errors';
 
-import { OPEN_LISTING_STATUSES } from '../commerce/listing-state';
-import { AppException } from '../core/errors/app.exception';
-import { assertApprovedSeller } from '../sellers/seller-capability';
-
-export const PRODUCT_EDIT_LOCK_LISTING_STATUSES = OPEN_LISTING_STATUSES;
-
-export const OPEN_ORDER_STATUSES = ['OFFERED', 'ACTIVE'] as const;
-
-export const productInSaleWhere = {
+// All callers must enter runTradeMutation before checking ownership or changing content.
+export type MutationActor = { id: string; sessionVersion: number };
+export const inSaleWhere = {
   OR: [
-    {
-      listings: {
-        some: { status: { in: [...PRODUCT_EDIT_LOCK_LISTING_STATUSES] } },
-      },
-    },
-    {
-      orders: {
-        some: { status: { in: [...OPEN_ORDER_STATUSES] } },
-      },
-    },
+    { listings: { some: { status: { in: ['SCHEDULED', 'LIVE'] } } } },
+    { orders: { some: { status: 'ACTIVE' } } },
   ],
-} satisfies Prisma.ProductWhereInput;
+} satisfies Prisma.WorkWhereInput;
 
-export const productWriteGuardSelect = {
-  id: true,
-  deletedAt: true,
-  status: true,
-  sellerProfile: { select: { userId: true, status: true } },
-} satisfies Prisma.ProductSelect;
-
-export const writableProductWhere = {
-  deletedAt: null,
-  status: { in: [...EDITABLE_PRODUCT_STATUSES] },
-  listings: {
-    none: { status: { in: [...PRODUCT_EDIT_LOCK_LISTING_STATUSES] } },
-  },
-  orders: {
-    none: { status: { in: [...OPEN_ORDER_STATUSES] } },
-  },
-} satisfies Prisma.ProductWhereInput;
-
-export type ProductWriteGuardKind =
-  | 'edit'
-  | 'submit'
-  | 'images'
-  | 'creation-story';
-
-export type ProductWriteGuardSnapshot = {
-  id: string;
-  deletedAt?: Date | null;
-  status: string;
-  sellerProfile: { userId: string; status: string };
-};
-
-export async function lockProductRowForUpdate(
-  tx: Pick<Prisma.TransactionClient, '$queryRaw'>,
-  productId: string,
-): Promise<void> {
-  const [previous] = await tx.$queryRaw<Array<{ timeout: string }>>`
-    WITH previous AS MATERIALIZED (SELECT current_setting('lock_timeout') AS timeout)
-    SELECT timeout, set_config('lock_timeout', '4s', true) FROM previous
-  `;
-  let rows: Array<{ id: string }>;
-  try {
-    rows = await tx.$queryRaw<Array<{ id: string }>>(
-      Prisma.sql`SELECT id FROM "products" WHERE id = ${productId}::uuid FOR UPDATE`,
-    );
-  } catch (error) {
-    if (
-      error instanceof Prisma.PrismaClientKnownRequestError &&
-      error.code === 'P2010' &&
-      error.meta?.code === '55P03'
-    ) {
-      throw new AppException({
-        status: 409,
-        code: ApiErrorCode.PRODUCT_STATE_CONFLICT,
-        message: 'Product is being updated; retry this action',
-      });
-    }
-    throw error;
-  }
-  await tx.$queryRaw`SELECT set_config('lock_timeout', ${previous!.timeout}, true)`;
-  if (rows.length === 0) {
-    throw new NotFoundException('Product not found');
-  }
-}
-
-export function assertProductOwner<T extends ProductWriteGuardSnapshot>(
-  product: T | null,
-  userId: string,
-): asserts product is T {
-  if (!product || product.deletedAt) {
-    throw new NotFoundException('Product not found');
-  }
-
-  if (product.sellerProfile.userId !== userId) {
-    throw new ForbiddenException('Product is not owned by user');
-  }
-
-  assertApprovedSeller(product.sellerProfile.status as SellerStatus);
-}
-
-export async function assertProductWritable<
-  T extends ProductWriteGuardSnapshot,
->(
-  tx: Prisma.TransactionClient,
-  product: T | null,
-  userId: string,
-  kind: ProductWriteGuardKind,
-): Promise<T> {
-  assertProductOwner(product, userId);
-
-  if (!isEditableProductStatus(product.status as ProductStatus)) {
-    throw productWriteLockedError(kind);
-  }
-
-  await assertProductNotInSale(tx, product.id);
-  return product;
-}
-
-export function productWriteLockedError(kind: ProductWriteGuardKind) {
-  switch (kind) {
-    case 'submit':
-      return new ConflictException('Product cannot be submitted for review');
-    case 'images':
-      return new ForbiddenException('Product images are locked');
-    case 'creation-story':
-      return new ForbiddenException('Product creation story is locked');
-    default:
-      return new ForbiddenException('Product cannot be edited');
-  }
-}
-
-export async function assertProductNotInSale(
-  tx: Prisma.TransactionClient,
-  productId: string,
-): Promise<void> {
-  await lockProductRowForUpdate(tx, productId);
-  const listing = await tx.listing.findFirst({
-    where: {
-      productId,
-      status: { in: [...PRODUCT_EDIT_LOCK_LISTING_STATUSES] },
-    },
-    select: { id: true },
-  });
-  if (listing) {
-    throw productInSaleError();
-  }
-  const order = await tx.order.findFirst({
-    where: {
-      productId,
-      status: { in: [...OPEN_ORDER_STATUSES] },
-    },
-    select: { id: true },
-  });
-  if (order) {
-    throw productInSaleError();
-  }
-}
-
-function productInSaleError(): AppException {
-  return new AppException({
+export function staleContent(): never {
+  throw new AppException({
     status: 409,
-    code: ApiErrorCode.PRODUCT_IN_SALE,
-    message: 'Product is in sale',
+    code: ApiErrorCode.CONFLICT,
+    message: 'Content changed. Reload and retry.',
+  });
+}
+export function stateConflict(): never {
+  throw new AppException({
+    status: 409,
+    code: ApiErrorCode.PRODUCT_STATE_CONFLICT,
+    message: 'Content cannot be changed in its current state.',
+  });
+}
+export function notFound(): never {
+  throw new AppException({
+    status: 404,
+    code: ApiErrorCode.NOT_FOUND,
+    message: 'Not found',
   });
 }
 
-/**
- * Caller holds the product row lock. A completed order means the work is sold.
- * A scheduled or live listing means it is already on sale again.
- */
-export async function assertWorkCanTakeNextOffer(
+export async function assertVerifiedActor(
   tx: Prisma.TransactionClient,
-  productId: string,
-): Promise<void> {
-  const product = await tx.product.findUnique({
-    where: { id: productId },
-    select: { deletedAt: true },
+  userId: string,
+  sessionVersion?: number,
+) {
+  const user = await tx.user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true,
+      slug: true,
+      status: true,
+      emailVerifiedAt: true,
+      sessionVersion: true,
+    },
   });
-  if (!product || product.deletedAt) throw new NotFoundException('Product not found');
-  const sold = await tx.order.findFirst({
-    where: { productId, status: 'COMPLETED' },
-    select: { id: true },
-  });
-  if (sold) {
+  if (
+    !user ||
+    user.status !== 'ACTIVE' ||
+    (sessionVersion !== undefined && user.sessionVersion !== sessionVersion)
+  ) {
     throw new AppException({
-      status: 409,
-      code: ApiErrorCode.PRODUCT_ALREADY_SOLD,
-      message: 'Product is already sold',
+      status: 403,
+      code: ApiErrorCode.FORBIDDEN,
+      message: 'An active account is required',
     });
   }
-  await assertNoOpenListing(tx, productId);
+  if (!user.emailVerifiedAt)
+    throw new AppException({
+      status: 403,
+      code: ApiErrorCode.EMAIL_VERIFICATION_REQUIRED,
+      message: 'Email verification is required',
+    });
+  return user;
 }
 
-/** Caller holds the product row lock. */
-export async function assertNoOpenListing(
+export async function assertNoActiveSale(
   tx: Prisma.TransactionClient,
-  productId: string,
+  scope: { workId: string } | { authorId: string },
 ): Promise<void> {
-  const listing = await tx.listing.findFirst({
+  const work = await tx.work.findFirst({
     where: {
-      productId,
-      status: { in: [...PRODUCT_EDIT_LOCK_LISTING_STATUSES] },
+      ...('workId' in scope
+        ? { id: scope.workId }
+        : { authorId: scope.authorId }),
+      ...inSaleWhere,
     },
     select: { id: true },
   });
-  if (listing) throw productInSaleError();
+  if (work)
+    throw new AppException({
+      status: 409,
+      code: ApiErrorCode.PRODUCT_IN_SALE,
+      message: 'Active trade prevents this change',
+    });
+}
+export async function assertAuthorOwner(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  sessionVersion?: number,
+) {
+  await assertVerifiedActor(tx, userId, sessionVersion);
+  const author = await tx.author.findUnique({ where: { userId } });
+  if (!author) notFound();
+  return author;
+}
+export async function assertWorkOwner(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  workId: string,
+  sessionVersion?: number,
+) {
+  await assertVerifiedActor(tx, userId, sessionVersion);
+  const work = await tx.work.findFirst({
+    where: { id: workId, deletedAt: null, author: { userId } },
+    include: { author: true },
+  });
+  if (!work) notFound();
+  return work;
+}
+export function assertVersion(actual: number, expected?: number) {
+  if (expected !== undefined && actual !== expected) staleContent();
+}
+export async function requireEditableAuthor(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  expectedVersion?: number,
+  sessionVersion?: number,
+) {
+  const author = await assertAuthorOwner(tx, userId, sessionVersion);
+  assertVersion(author.contentVersion, expectedVersion);
+  if (author.status !== 'DRAFT') stateConflict();
+  await assertNoActiveSale(tx, { authorId: author.id });
+  return author;
+}
+export async function requireEditableWork(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  workId: string,
+  expectedVersion?: number,
+  sessionVersion?: number,
+) {
+  const work = await assertWorkOwner(tx, userId, workId, sessionVersion);
+  assertVersion(work.contentVersion, expectedVersion);
+  if (work.status !== 'DRAFT' || work.author.status !== 'APPROVED')
+    stateConflict();
+  await assertNoActiveSale(tx, { workId });
+  return work;
+}
+export async function bumpWorkVersion(
+  tx: Prisma.TransactionClient,
+  workId: string,
+  expectedVersion: number,
+) {
+  const updated = await tx.work.updateMany({
+    where: { id: workId, contentVersion: expectedVersion },
+    data: { contentVersion: { increment: 1 } },
+  });
+  if (updated.count !== 1) staleContent();
+  return tx.work.findUniqueOrThrow({ where: { id: workId } });
+}
+export async function bumpAuthorVersion(
+  tx: Prisma.TransactionClient,
+  authorId: string,
+  expectedVersion: number,
+) {
+  const updated = await tx.author.updateMany({
+    where: { id: authorId, contentVersion: expectedVersion },
+    data: { contentVersion: { increment: 1 } },
+  });
+  if (updated.count !== 1) staleContent();
+  return tx.author.findUniqueOrThrow({ where: { id: authorId } });
 }
 
-export async function findSellerProductIdsInSale(
-  tx: Prisma.TransactionClient,
-  sellerId: string,
-): Promise<string[]> {
-  const products = await tx.product.findMany({
-    where: { sellerProfileId: sellerId, ...productInSaleWhere },
-    select: { id: true },
-  });
-  return products.map(({ id }) => id);
-}
+export const mutationActor = (auth: {
+  sub: string;
+  sessionVersion: number;
+}): MutationActor => ({ id: auth.sub, sessionVersion: auth.sessionVersion });

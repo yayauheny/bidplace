@@ -35,7 +35,7 @@
 | --- | --- |
 | `SERVICE_RULES_OWNER`, `SERVICE_RULES_CONTACT`, `SERVICE_RULES_TEXT` | В production пусто в файле; подставляются скриптом деплоя из окружения машины — без них деплой падает |
 | `TURNSTILE_SITE_KEY` | Пусто в файле; передаётся при сборке. Клиент уже запрашивает токен при отправке. Перед продом основатель включает Invisible у текущего виджета Cloudflare или создаёт новый и подставляет те же имена `TURNSTILE_SITE_KEY` и `TURNSTILE_SECRET_KEY` |
-| `ANALYTICS_WEB_ENABLED`, `EXPO_PUBLIC_ANALYTICS_WEB_ENABLED` | Нет в `vars` → аналитика выключена. Решение основателя: включить (`true`) к запуску |
+| `ANALYTICS_WEB_ENABLED`, `EXPO_PUBLIC_ANALYTICS_WEB_ENABLED` | Retired for the simplified MVP. Reserved legacy bindings pending removal; do not enable for launch. |
 | `INTERNAL_TICK_SECRET`, `TICK_CRON` | Worker/Container контракт и workflow поддерживают; секрет обязателен, Cron по умолчанию выключен |
 | `SUPPORT_TELEGRAM_URL`, `SUPPORT_EMAIL` | Появятся в W3/W4 |
 
@@ -67,6 +67,7 @@
 | `API_URL`, `CORS_ORIGIN`, `PASSWORD_RESET_URL_BASE` | ★ | Адрес сайта; три значения должны совпадать с доменом маршрута | — | Деплой отказывает; ссылки в письмах |
 | `TRUST_PROXY` | ★ | Брать IP клиента из заголовков Cloudflare | false | Лимиты и антифрод считают всех одним IP |
 | `LOT_IMAGE_MAX_FILES`, `LOT_IMAGE_MAX_FILE_BYTES`, `LOT_IMAGE_MAX_TOTAL_BYTES` | | Лимиты загрузки фото | 8 / 5 МБ / 40 МБ | — |
+| `MEDIA_AUTHOR_SOURCE_BYTES_LIMIT`, `MEDIA_TOTAL_SOURCE_BYTES_LIMIT` | | Normalized SOURCE-byte reservation budgets per author and application; positive integers, author ≤ total, maximums 4/64 GiB (GitHub Environment `prod` vars or local deploy env) | 268435456 / 2147483648 bytes (256 MiB / 2 GiB) | Uploads stop at either cap, including reserved SOURCE work until cleanup |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_AUTH_MODE`, `SMTP_FROM` | ★ | Почтовый сервер и адрес отправителя | — | Письма не уходят; API не стартует в проде |
 | `SERVICE_RULES_OWNER`, `SERVICE_RULES_CONTACT`, `SERVICE_RULES_TEXT` | ★ | Владелец, контакт и текст правил сервиса (`core/rules.ts`) | — | Деплой и API не стартуют |
 | `TURNSTILE_HOSTNAME` | ★ | Домен, для которого принимается токен Turnstile | — | Регистрация не проходит |
@@ -79,8 +80,8 @@
 | `AUTH_OTP_INPUT_DELAYS_SECONDS`, `AUTH_OTP_PAUSE_SECONDS` | | OTP delay sequence / hard pause, seconds | 0,2,10,30 / 300 | Retry deadlines, no server-side sleep |
 | `AUTH_LOGIN_WINDOW_SECONDS`, `AUTH_LOGIN_INPUT_DELAYS_SECONDS` | | Password failure window / delay sequence, seconds | 900 / 0,0,5,15,30 | Initial zero delays allowed, sequence nondecreasing |
 | `AUTH_LOGIN_TURNSTILE_AFTER`, `AUTH_LOGIN_PAUSE_AFTER`, `AUTH_LOGIN_PAUSE_SECONDS` | | CAPTCHA threshold / pair pause threshold / pause seconds | 5 / 10 / 300 | Counts at most 30; pause only email/IP pair |
-| `ANALYTICS_INGEST_ENABLED` | | Приём событий аналитики сервером | true вне тестов | — |
-| `MEDIA_STORAGE_PROVIDER` | ★ | `s3` в проде | postgres | API не стартует |
+| `ANALYTICS_INGEST_ENABLED` | | Reserved legacy binding; no registered analytics ingestion route in this MVP | Legacy default outside tests | — |
+| `MEDIA_STORAGE_PROVIDER` | ★ | `local` for local development/tests (database-scoped temporary directory, survives a process restart but may be removed by the OS); `s3` required for staging/production | local | API refuses incompatible configuration |
 | `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_PUBLIC_BUCKET` | ★ | R2: приватный и публичный бакеты (разные) | — | Фото |
 | `MEDIA_PUBLIC_BASE_URL` | ★ | Свой HTTPS-домен медиа, не `*.r2.dev`, не домен сайта | — | Фото не показываются |
 | `CLOUDFLARE_ZONE_ID` | ★ | Зона для очистки кэша | — | Очистка кэша |
@@ -89,7 +90,7 @@
 
 | Имя | ★ | Зачем | По умолчанию | Что сломается |
 | --- | --- | --- | --- | --- |
-| `ANALYTICS_WEB_ENABLED` | ★ | Сервер принимает браузерную аналитику и атрибуцию. Решение основателя: `true` с запуска | false | Нет данных воронки |
+| `ANALYTICS_WEB_ENABLED` | | Reserved legacy binding; analytics runtime retired | false | — |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | | Вход через Google; все три или ни одной | — | Кнопки нет |
 | `TELEGRAM_CLIENT_ID`, `TELEGRAM_CLIENT_SECRET`, `TELEGRAM_REDIRECT_URI` | | Вход через Telegram; все три или ни одной | — | Кнопки нет |
 
@@ -98,11 +99,12 @@
 | Имя | ★ | Откуда | Что сломается |
 | --- | --- | --- | --- |
 | `TURNSTILE_SITE_KEY` → `EXPO_PUBLIC_TURNSTILE_SITE_KEY` | ★ | Окружение машины деплоя или `vars`; сборка падает без него. Публичный ключ виджета; режим Invisible задаётся в Cloudflare, не этим именем | Регистрация |
-| `EXPO_PUBLIC_ANALYTICS_WEB_ENABLED` | ★ | `vars`; `true` только если там ровно `true` | Браузер не шлёт аналитику, даже если сервер принимает |
-| `EXPO_PUBLIC_API_URL`, `EXPO_PUBLIC_APP_ENV`, `EXPO_PUBLIC_ANALYTICS_ENABLED` | | Выводятся из `API_URL`, цели и `ANALYTICS_INGEST_ENABLED` | — |
+| `EXPO_PUBLIC_ANALYTICS_WEB_ENABLED`, `EXPO_PUBLIC_ANALYTICS_ENABLED` | | Reserved legacy build settings, not launch features | — |
+| `EXPO_PUBLIC_API_URL`, `EXPO_PUBLIC_APP_ENV` | | Выводятся из `API_URL` и цели | — |
 
-Аналитика включается **двумя** флагами: `ANALYTICS_WEB_ENABLED=true` (сервер) и
-`EXPO_PUBLIC_ANALYTICS_WEB_ENABLED=true` (сборка).
+The former analytics activation procedure is obsolete. Remove unused settings
+when the remaining legacy commerce/build references are removed; changing a
+flag now does not restore the retired analytics runtime.
 
 ## Машина деплоя (не попадают в Worker)
 

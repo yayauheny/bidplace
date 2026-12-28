@@ -73,7 +73,7 @@ export default function PhotoHarness() {
     setStatus('preparing');
     const nextEdit = cropper.current.getEdit();
     try {
-      const prepared = await preparePhotoEdit(source, nextEdit, purpose);
+      const prepared = await preparePhotoEdit(source, nextEdit);
       confirmed?.dispose();
       setConfirmed({
         uri: prepared.input.uri,
@@ -135,7 +135,9 @@ export default function PhotoHarness() {
       </button>
       <output data-testid="status">{status}</output>
       <output data-testid="source-dimensions">
-        {source ? JSON.stringify({ width: source.width, height: source.height }) : ''}
+        {source
+          ? JSON.stringify({ width: source.width, height: source.height })
+          : ''}
       </output>
       <output data-testid="edit">{JSON.stringify(edit)}</output>
       {source ? (

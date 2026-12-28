@@ -2,16 +2,13 @@ export const SEARCH_DOCK_BUTTON_ID = 'search-dock-button';
 
 export const figmaDockItemIds = ['home', 'search', 'plus', 'profile'] as const;
 
-export type FigmaDockItemId =
-  | (typeof figmaDockItemIds)[number]
-  | 'moderation'
-  | 'analytics';
+export type FigmaDockItemId = (typeof figmaDockItemIds)[number] | 'moderation';
 
 export type FigmaDockItem = {
   id: FigmaDockItemId;
   label: string;
-  icon: 'home-01' | 'search-01' | 'plus' | 'user' | 'clipboard-check' | 'chart';
-  href?: '/admin' | '/analytics';
+  icon: 'home-01' | 'search-01' | 'plus' | 'user' | 'clipboard-check';
+  href?: '/admin';
 };
 
 export const figmaDockItems: readonly FigmaDockItem[] = [
@@ -23,9 +20,8 @@ export const figmaDockItems: readonly FigmaDockItem[] = [
 
 export function getFigmaDockItems(access: {
   canModerate: boolean;
-  canReadAnalytics: boolean;
 }): readonly FigmaDockItem[] {
-  if (!access.canModerate && !access.canReadAnalytics) return figmaDockItems;
+  if (!access.canModerate) return figmaDockItems;
   return [
     ...figmaDockItems.slice(0, 2),
     ...(access.canModerate
@@ -35,16 +31,6 @@ export function getFigmaDockItems(access: {
             label: 'Модерация',
             icon: 'clipboard-check' as const,
             href: '/admin' as const,
-          },
-        ]
-      : []),
-    ...(access.canReadAnalytics
-      ? [
-          {
-            id: 'analytics' as const,
-            label: 'Аналитика',
-            icon: 'chart' as const,
-            href: '/analytics' as const,
           },
         ]
       : []),
@@ -80,15 +66,17 @@ export function isFigmaDockItemSelected(id: FigmaDockItemId, pathname: string) {
     case 'home':
       return pathname === '/' || pathname === '';
     case 'search':
-      return pathname === '/explore' || pathname === '/search' || pathname.startsWith('/search/');
+      return (
+        pathname === '/explore' ||
+        pathname === '/search' ||
+        pathname.startsWith('/search/')
+      );
     case 'plus':
       return (
         pathname === '/products/new' || pathname.startsWith('/products/new')
       );
     case 'moderation':
       return pathname === '/admin' || pathname.startsWith('/admin/');
-    case 'analytics':
-      return pathname === '/analytics';
     case 'profile':
       return (
         pathname === '/account' ||

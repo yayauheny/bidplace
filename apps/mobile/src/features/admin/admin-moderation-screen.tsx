@@ -1,7 +1,7 @@
 import { useRef } from 'react';
 import { FlatList, View } from 'react-native';
 import { Link, useLocalSearchParams, useRouter } from 'expo-router';
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import {
   adminModerationFilterSchema,
   type AdminQueueQuery,
@@ -16,11 +16,9 @@ import {
   MotionPressable,
   PageHeader,
   SecondaryButton,
-  TextButton,
   TextField,
 } from '../../components/ui';
 import { InfrastructurePageStatus } from '../../components/shared/InfrastructurePageStatus';
-import { MediaDeliveryNotice } from '../../components/shared/MediaDeliveryNotice';
 import { adminKeys } from '../../lib/query-cache';
 import { useApiClient } from '../../providers/api-provider';
 import { useAppTheme } from '../../providers/theme-provider';
@@ -29,9 +27,11 @@ import {
   productStatusLabels,
   sellerStatusLabels,
 } from '../../lib/presentation';
-import { AdminReviewImage, AdminRevisionPhoto } from './AdminRevisionPhoto';
+import { PrivateStoryImage } from '../../components/shared/PrivateStoryImage';
+import { usePrivateCacheEpoch } from '../../lib/use-private-cache-epoch';
 import { AccountLogoutButton } from '../auth/AccountLogoutButton';
 import { AdminUsersPanel } from './AdminUsersPanel';
+import { ownsAdminSession } from './admin-session';
 
 type Summary = Awaited<
   ReturnType<ApiClient['admin']['listProductSummaries']>
@@ -43,12 +43,25 @@ const tabs = [
 ];
 const filters = [
   { value: 'PENDING_REVIEW', label: 'На проверке' },
-  { value: 'CHANGES_REQUESTED', label: 'Исправления' },
+  { value: 'DRAFT', label: 'Исправления' },
   { value: 'APPROVED', label: 'Одобрены' },
   { value: 'ALL', label: 'Все' },
 ];
 
 export function AdminModerationScreen() {
+  const client = useQueryClient();
+  const epoch = usePrivateCacheEpoch(client);
+  if (!ownsAdminSession(client, epoch))
+    return (
+      <AppShell>
+        <InfrastructurePageStatus status="loading" onRetry={() => undefined} />
+      </AppShell>
+    );
+  return <AdminModerationQueue key={epoch} epoch={epoch} />;
+}
+
+function AdminModerationQueue({ epoch }: { epoch: number }) {
+  const client = useQueryClient();
   const api = useApiClient();
   const router = useRouter();
   const params = useLocalSearchParams<{
@@ -70,17 +83,21 @@ export function AdminModerationScreen() {
   const query = useInfiniteQuery({
     queryKey: adminKeys.queue(section, filter, search.trim()),
     initialPageParam: null as string | null,
-    queryFn: ({ pageParam, signal }) => {
+    queryFn: async ({ pageParam, signal }) => {
+      if (!ownsAdminSession(client, epoch))
+        throw new Error('Admin session changed');
       const input: Partial<AdminQueueQuery> = {
         filter,
         search: search.trim() || undefined,
         limit: 15,
-        includeCard: true,
         ...(pageParam ? { cursor: pageParam } : {}),
       };
-      return section === 'authors'
+      const result = await (section === 'authors'
         ? api.admin.listSellerSummaries(input, { signal })
-        : api.admin.listProductSummaries(input, { signal });
+        : api.admin.listProductSummaries(input, { signal }));
+      if (!ownsAdminSession(client, epoch))
+        throw new Error('Admin session changed');
+      return result;
     },
     enabled: section !== 'users' && !searchError,
     getNextPageParam: (page) => page.nextCursor ?? undefined,
@@ -96,10 +113,6 @@ export function AdminModerationScreen() {
     >
       <PageHeader title="Модерация" description="Проверка работ и авторов" />
       <AccountLogoutButton />
-      <TextButton
-        label="Сделки и жалобы"
-        onPress={() => router.push('/admin/commerce')}
-      />
       <FigmaTabs
         selection
         tabs={tabs}
@@ -130,11 +143,6 @@ export function AdminModerationScreen() {
             label="Статус проверки"
             panelId="moderation-filter"
           />
-          {filter === 'APPROVED' ? (
-            <AppText role="bodySmall" tone="secondary">
-              Одобренные сущности могут иметь новую редакцию на проверке.
-            </AppText>
-          ) : null}
         </>
       ) : null}
     </View>
@@ -156,12 +164,13 @@ export function AdminModerationScreen() {
         renderItem={({ item }) => (
           <QueueCard
             item={item}
+            authEpoch={epoch}
             section={section === 'authors' ? 'authors' : 'products'}
           />
         )}
         ListEmptyComponent={
           section === 'users' ? (
-            <AdminUsersPanel />
+            <AdminUsersPanel epoch={epoch} />
           ) : searchError ? null : query.isPending || query.isError ? (
             <InfrastructurePageStatus
               status={query.isError ? 'error' : 'loading'}
@@ -210,12 +219,14 @@ export function AdminModerationScreen() {
 function QueueCard({
   item,
   section,
+  authEpoch,
 }: {
   item: Summary;
   section: 'authors' | 'products';
+  authEpoch: number;
 }) {
   const palette = useAppTheme();
-  const thumb = item.card?.thumbnail;
+  const thumb = item.thumbnail;
   const photoStyle = {
     width: 80,
     height: 104,
@@ -246,21 +257,11 @@ function QueueCard({
           backgroundColor: palette.surface,
         }}
       >
-        {thumb?.kind === 'product-image' ? (
-          <AdminReviewImage
-            imageId={thumb.id}
-            checksum={thumb.checksum}
-            label={item.label ?? 'Работа'}
-            fallbackLabel="Нет фото"
-            style={photoStyle}
-          />
-        ) : thumb?.kind === 'seller-photo' ? (
-          <AdminRevisionPhoto
-            profileId={item.id}
-            revisionId={thumb.revisionId}
-            updatedAt={thumb.updatedAt}
-            checksum={thumb.checksum}
-            label={item.label ?? 'Автор'}
+        {thumb ? (
+          <PrivateStoryImage
+            mediaAssetId={thumb.id}
+            authEpoch={authEpoch}
+            label={item.label ?? 'Фото'}
             style={photoStyle}
           />
         ) : (
@@ -274,33 +275,21 @@ function QueueCard({
           <AppText role="label" numberOfLines={2}>
             {item.label ?? 'Без названия'}
           </AppText>
-          {item.card?.author ? (
+          {item.author ? (
             <AppText role="bodySmall" numberOfLines={1}>
-              {item.card.author.fullName} · @{item.card.author.slug}
+              {item.author.fullName} · @{item.author.slug}
             </AppText>
           ) : null}
           <AppText role="caption" tone="secondary">
-            {item.submittedAt
-              ? new Date(item.submittedAt).toLocaleString('ru-RU')
-              : 'Дата отправки неизвестна'}
+            {new Date(item.updatedAt).toLocaleString('ru-RU')}
           </AppText>
           <AppText role="bodySmall">
             {presentEnum(
-              item.reviewStatus ?? item.parentStatus,
+              item.status,
               section === 'products' ? productStatusLabels : sellerStatusLabels,
               'Статус неизвестен',
             )}
           </AppText>
-          <AppText role="caption" tone="secondary">
-            {item.card?.reviewKind === 'repeat'
-              ? 'Повторная проверка'
-              : item.card?.reviewKind === 'first'
-                ? 'Первая публикация'
-                : 'История публикации неизвестна'}
-          </AppText>
-          {item.card?.publication ? (
-            <MediaDeliveryNotice delivery={item.card.publication} />
-          ) : null}
         </View>
       </MotionPressable>
     </Link>

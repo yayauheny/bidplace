@@ -46,7 +46,6 @@ export function useAppNavigation(hostTestID: string) {
     search,
     isAdmin: auth.isAdmin,
     canModerate: auth.canModerate,
-    canReadAnalytics: auth.isAdmin,
     authorHref: auth.isAuthenticated
       ? authorProfileDestination(capability.status, capability)
       : getMobileCreateHref({

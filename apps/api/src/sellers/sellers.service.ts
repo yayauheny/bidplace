@@ -1,1061 +1,273 @@
-import { MediaLifecycleService } from '../core/media/media-lifecycle.service';
-import {
-  ApiErrorCode,
-  sellerProductDetailResponseSchema,
-  sellerProductListResponseSchema,
-  type PortfolioAuthorsQuery,
-  type SellerProfileCreateRequest,
-  type SellerProfileUpdateRequest,
-  type PortfolioAchievementWriteRequest,
-  portfolioAchievementResponseSchema,
+import { Injectable } from '@nestjs/common';
+import type {
+  AuthorModerationInput,
+  SellerProfileCreateRequest,
+  SellerProfileUpdateRequest,
 } from '@bidplace/contracts';
-import { Prisma } from '@bidplace/database';
+import type { Prisma } from '@bidplace/database';
+import { PrismaService, runTradeMutation } from '../core/database';
+import { assertActiveAdmin } from '../admin/admin-authorization';
 import {
-  Inject,
-  ConflictException,
-  ForbiddenException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
-import { createHash } from 'node:crypto';
-
+  assertReadyMedia,
+  schedulePublication,
+  scheduleRevocation,
+} from '../core/media/publication';
 import {
-  isPrismaUniqueConstraintError,
-  prismaUniqueTargets,
-  PrismaService,
-  runReadCommittedTransaction,
-} from '../core/database';
-import { emptyImageBytes, ImageStore, imageKey } from '../core/image-store';
-import { type ValidatedImageUpload } from '../images/image-policy';
+  assertAuthorOwner,
+  assertNoActiveSale,
+  assertVerifiedActor,
+  assertVersion,
+  notFound,
+  requireEditableAuthor,
+  staleContent,
+  stateConflict,
+  type MutationActor,
+} from '../products/product-write-guard';
 import {
-  productRevisionOwnerSelect,
-  productSelect,
-  selectionFromRevision,
-  toCreationStepContract,
-  toContractProduct,
-  toOwnerContractProduct,
-} from '../products/products.mapper';
-import { storyFromRows } from '../products/product-story';
-import {
-  portfolioCatalogProductWhere,
-  publicAuthorCityWhere,
-} from '../products/public-visibility';
-import {
-  publicAuthorCte,
-  publicAuthorOrderBy,
-  type PublicAuthorPageRow,
-} from './sellers-catalog.query';
-import {
-  publicSellerProfileSelect,
-  sellerProfilePhotoSelect,
-  sellerProfileOwnerSelect,
-  toPortfolioAchievement,
-  toPublicSellerProfile,
-  toSellerProfileResponse,
-} from './seller-profile.mapper';
-import {
-  ensureEditableEditingRevision,
-  resolveEditingAchievementId,
-} from './ensure-editable-seller-profile-revision';
+  latestModerationReason,
+  recordStatusChange,
+} from '../products/moderation-history';
+import { authorOwnerSelect, mapOwnerAuthor } from './seller-profile.mapper';
 
-function assertProfileRevisionReadyToSubmit(revision: {
-  slug: string;
-  fullName: string;
-  country: string;
-  shortDescription: string | null;
-  profilePhotoMimeType: string | null;
-  profilePhotoByteLength: number | null;
-  profilePhotoChecksum: string | null;
-  profilePhotoObjectKey: string | null;
-  directionCount: number;
-}) {
-  if (
-    !revision.slug ||
-    !revision.fullName ||
-    !revision.country ||
-    !revision.shortDescription ||
-    revision.directionCount < 1 ||
-    !revision.profilePhotoMimeType ||
-    !revision.profilePhotoByteLength ||
-    !revision.profilePhotoChecksum ||
-    !revision.profilePhotoObjectKey
-  ) {
-    throw new ConflictException('Author profile is missing required fields');
-  }
-}
-
-async function replaceProfileDirections(
-  tx: Prisma.TransactionClient,
-  revisionId: string,
-  categoryIds: readonly string[],
-) {
-  if (new Set(categoryIds).size !== categoryIds.length) {
-    throw new ConflictException('Author directions must be unique');
-  }
-  const current = await tx.sellerProfileRevisionDirection.findMany({
-    where: { revisionId },
-    select: { categoryId: true },
-  });
-  const keptIds = new Set(current.map((item) => item.categoryId));
-  const additions = categoryIds.filter(
-    (categoryId) => !keptIds.has(categoryId),
-  );
-  if (additions.length > 0) {
-    const active = await tx.category.findMany({
-      where: { id: { in: additions }, active: true },
-      select: { id: true },
-    });
-    if (active.length !== additions.length) {
-      throw new ConflictException('Author direction is unknown or hidden');
-    }
-  }
-  if (categoryIds.length > 0) {
-    const known = await tx.category.findMany({
-      where: { id: { in: [...categoryIds] } },
-      select: { id: true },
-    });
-    if (known.length !== categoryIds.length) {
-      throw new ConflictException('Author direction is unknown or hidden');
-    }
-  }
-  await tx.sellerProfileRevisionDirection.deleteMany({ where: { revisionId } });
-  if (categoryIds.length > 0) {
-    await tx.sellerProfileRevisionDirection.createMany({
-      data: categoryIds.map((categoryId, position) => ({
-        revisionId,
-        categoryId,
-        position,
-      })),
-    });
-  }
-}
-
-function publicProfileRevisionData(input: SellerProfileUpdateRequest) {
-  return {
-    ...(input.discipline !== undefined ? { discipline: input.discipline } : {}),
-    ...(input.fullName !== undefined ? { fullName: input.fullName } : {}),
-    ...(input.country !== undefined ? { country: input.country } : {}),
-    ...(input.city !== undefined ? { city: input.city } : {}),
-    ...(input.practice !== undefined ? { practice: input.practice } : {}),
-    ...(input.biography !== undefined ? { biography: input.biography } : {}),
-    ...(input.socialLink !== undefined ? { socialLink: input.socialLink } : {}),
-    ...(input.telegramUrl !== undefined
-      ? { telegramUrl: input.telegramUrl }
-      : {}),
-    ...(input.instagramUrl !== undefined
-      ? { instagramUrl: input.instagramUrl }
-      : {}),
-    ...(input.websiteUrl !== undefined ? { websiteUrl: input.websiteUrl } : {}),
-    ...(input.publicEmail !== undefined
-      ? { publicEmail: input.publicEmail }
-      : {}),
-    ...(input.shortDescription !== undefined
-      ? { shortDescription: input.shortDescription }
-      : {}),
-  };
-}
-
-function uniqueTargetNames(error: unknown): string[] {
-  return prismaUniqueTargets(error);
-}
-
-function throwSellerProfileUniqueConflict(
-  error: unknown,
-  unknownMessage: string,
-): never {
-  const targets = uniqueTargetNames(error);
-  const slugTaken = targets.some((target) => /(^|_)slug($|_)/.test(target));
-  const profileExists = targets.some(
-    (target) => target === 'userId' || target.includes('user_id'),
-  );
-  if (slugTaken && !profileExists) {
-    throw new ConflictException({
-      code: ApiErrorCode.CONFLICT,
-      message: 'Seller profile slug is already taken',
-      details: { reason: 'slug_taken' },
-    });
-  }
-  if (profileExists && !slugTaken) {
-    throw new ConflictException({
-      code: ApiErrorCode.CONFLICT,
-      message: 'Seller profile already exists',
-      details: { reason: 'profile_exists' },
-    });
-  }
-  throw new ConflictException(unknownMessage);
-}
-
+const authorData = (input: SellerProfileCreateRequest) => ({
+  ...(input.fullName !== undefined ? { fullName: input.fullName } : {}),
+  ...(input.country !== undefined ? { country: input.country } : {}),
+  ...(input.city !== undefined ? { city: input.city } : {}),
+  ...(input.discipline !== undefined ? { discipline: input.discipline } : {}),
+  ...(input.biography !== undefined ? { bio: input.biography } : {}),
+  ...(input.telegramUrl !== undefined
+    ? { telegramUrl: input.telegramUrl }
+    : {}),
+  ...(input.instagramUrl !== undefined
+    ? { instagramUrl: input.instagramUrl }
+    : {}),
+  ...(input.websiteUrl !== undefined ? { websiteUrl: input.websiteUrl } : {}),
+  ...(input.publicEmail !== undefined
+    ? { publicEmail: input.publicEmail }
+    : {}),
+  ...(input.showContactsToBuyer !== undefined
+    ? { showContactsToBuyer: input.showContactsToBuyer }
+    : {}),
+});
+// A single owner for profile edits, review and publication. Media jobs carry external work beyond the transaction.
 @Injectable()
 export class SellersService {
-  constructor(
-    private readonly prisma: PrismaService,
-    private readonly imageStore: ImageStore,
-    @Inject(MediaLifecycleService)
-    private readonly media?: MediaLifecycleService,
-  ) {}
+  constructor(private readonly prisma: PrismaService) {}
 
-  async getMine(userId: string) {
-    const sellerProfile = await this.prisma.sellerProfile.findUnique({
-      where: { userId },
-      select: sellerProfileOwnerSelect,
+  private async ownerView(
+    tx: Pick<Prisma.TransactionClient, 'author' | 'auditEvent'>,
+    id: string,
+  ) {
+    const author = await tx.author.findUniqueOrThrow({
+      where: { id },
+      select: authorOwnerSelect,
     });
-
-    if (!sellerProfile) {
-      throw new NotFoundException('Seller profile not found');
-    }
-
-    return toSellerProfileResponse(sellerProfile);
-  }
-
-  async listEditingAchievements(userId: string) {
-    const sellerProfile = await this.prisma.sellerProfile.findUnique({
-      where: { userId },
-      select: {
-        editingRevision: {
-          select: {
-            achievements: {
-              orderBy: [
-                { occurredAt: { sort: 'desc', nulls: 'last' } },
-                { position: 'asc' },
-              ],
-              select: {
-                id: true,
-                occurredAt: true,
-                occurredAtPrecision: true,
-                body: true,
-                mimeType: true,
-                byteLength: true,
-                checksum: true,
-                objectKey: true,
-              },
-            },
-          },
-        },
-      },
-    });
-    if (!sellerProfile) {
-      throw new NotFoundException('Seller profile not found');
-    }
-    return (
-      sellerProfile.editingRevision?.achievements.map((achievement) =>
-        toPortfolioAchievement(achievement),
-      ) ?? []
+    return mapOwnerAuthor(
+      author,
+      await latestModerationReason(tx, 'AUTHOR', id),
     );
   }
-
-  async getEditingRevision(userId: string) {
-    const sellerProfile = await this.prisma.sellerProfile.findUnique({
+  async getMine(userId: string) {
+    const author = await this.prisma.author.findUnique({
       where: { userId },
-      select: {
-        editingRevision: {
-          select: { id: true, version: true, status: true },
-        },
-      },
+      select: authorOwnerSelect,
     });
-    if (!sellerProfile) {
-      throw new NotFoundException('Seller profile not found');
-    }
-    return sellerProfile.editingRevision;
-  }
-
-  private async preparePhoto(
-    userId: string,
-    photo: ValidatedImageUpload,
-    purpose: 'AUTHOR_PHOTO',
-  ) {
-    if (!this.media?.enabled) return { photo, asset: undefined };
-    if (!photo.source)
-      throw new ConflictException('Original upload bytes are required');
-    const asset = await this.media.stage(userId, purpose, photo.source);
-    const preview = await this.media.readPreview(asset.id);
-    if (!preview) throw new ConflictException('Prepared preview is missing');
+    if (!author) notFound();
     return {
-      asset,
-      photo: {
-        ...photo,
-        buffer: Buffer.from(preview.bytes),
-        mimeType: 'image/webp' as const,
-        width: asset.preview.width,
-        height: asset.preview.height,
-      },
+      sellerProfile: mapOwnerAuthor(
+        author,
+        await latestModerationReason(this.prisma, 'AUTHOR', author.id),
+      ),
     };
   }
-
-  async create(
-    userId: string,
-    input: SellerProfileCreateRequest,
-    profilePhoto: ValidatedImageUpload,
-  ) {
-    const existing = await this.prisma.sellerProfile.findUnique({
-      where: { userId },
-    });
-
-    if (existing) {
-      throw new ConflictException({
-        code: ApiErrorCode.CONFLICT,
-        message: 'Seller profile already exists',
-        details: { reason: 'profile_exists' },
-      });
-    }
-
-    const prepared = await this.preparePhoto(
-      userId,
-      profilePhoto,
-      'AUTHOR_PHOTO',
-    );
-    profilePhoto = prepared.photo;
-
-    try {
-      const sellerProfile = await this.prisma.$transaction(async (tx) => {
-        const account = await tx.user.findUnique({
-          where: { id: userId },
-          select: { slug: true },
-        });
-        if (!account?.slug) {
-          throw new ConflictException(
-            'Account nickname is required before an author profile',
-          );
-        }
-        const slug = account.slug;
-        const created = await tx.sellerProfile.create({
-          data: {
-            userId,
-            slug,
-            sellerType: 'creator',
-            discipline: input.discipline ?? null,
-            fullName: input.fullName,
-            country: input.country,
-            city: input.city ?? null,
-            practice: input.practice ?? null,
-            biography: input.biography ?? null,
-            socialLink: input.socialLink ?? null,
-            telegramUrl: input.telegramUrl ?? null,
-            instagramUrl: input.instagramUrl ?? null,
-            websiteUrl: input.websiteUrl ?? null,
-            publicEmail: input.publicEmail ?? null,
-            shortDescription: input.shortDescription ?? null,
-            status: 'DRAFT',
-            applicationStage: 'CONTACTS',
-            profilePhotoMimeType: profilePhoto.mimeType,
-            profilePhotoByteLength: profilePhoto.buffer.byteLength,
-            profilePhotoChecksum: createHash('sha256')
-              .update(profilePhoto.buffer)
-              .digest('hex'),
-            profilePhotoData: emptyImageBytes,
-            ...(prepared.asset
-              ? { profilePhotoAssetId: prepared.asset.id }
-              : {}),
-          },
-          select: sellerProfileOwnerSelect,
-        });
-
-        if (prepared.asset) await this.media!.attach(tx, prepared.asset.id);
-        else
-          await this.imageStore.put(
-            imageKey.sellerPhoto(created.id),
-            {
-              bytes: profilePhoto.buffer,
-              mimeType: profilePhoto.mimeType,
-            },
-            tx,
-          );
-        await tx.sellerProfile.update({
-          where: { id: created.id },
-          data: {
-            profilePhotoObjectKey:
-              prepared.asset?.preview.objectKey ??
-              imageKey.sellerPhoto(created.id),
-          },
-        });
-
-        const revision = await tx.sellerProfileRevision.create({
-          data: {
-            sellerProfileId: created.id,
-            version: 1,
-            status: 'DRAFT',
-            slug,
-            discipline: input.discipline ?? null,
-            fullName: input.fullName,
-            country: input.country,
-            city: input.city ?? null,
-            practice: input.practice ?? null,
-            biography: input.biography ?? null,
-            socialLink: input.socialLink ?? null,
-            telegramUrl: input.telegramUrl ?? null,
-            instagramUrl: input.instagramUrl ?? null,
-            websiteUrl: input.websiteUrl ?? null,
-            publicEmail: input.publicEmail ?? null,
-            shortDescription: input.shortDescription ?? null,
-            profilePhotoMimeType: profilePhoto.mimeType,
-            profilePhotoByteLength: profilePhoto.buffer.byteLength,
-            profilePhotoChecksum: createHash('sha256')
-              .update(profilePhoto.buffer)
-              .digest('hex'),
-            profilePhotoObjectKey:
-              prepared.asset?.preview.objectKey ??
-              imageKey.sellerPhoto(created.id),
-            ...(prepared.asset
-              ? { profilePhotoAssetId: prepared.asset.id }
-              : {}),
-          },
-        });
-        await tx.sellerProfile.update({
-          where: { id: created.id },
-          data: { editingRevisionId: revision.id },
-        });
-        if (input.directionCategoryIds?.length) {
-          await replaceProfileDirections(
-            tx,
-            revision.id,
-            input.directionCategoryIds,
-          );
-        }
-
-        return tx.sellerProfile.findUniqueOrThrow({
-          where: { id: created.id },
-          select: sellerProfileOwnerSelect,
-        });
-      });
-
-      return toSellerProfileResponse(sellerProfile);
-    } catch (error: unknown) {
-      if (isPrismaUniqueConstraintError(error)) {
-        throwSellerProfileUniqueConflict(
-          error,
-          'Seller profile already exists or slug is already taken',
-        );
-      }
-
-      throw error;
-    }
-  }
-
-  async update(
-    userId: string,
-    input: SellerProfileUpdateRequest,
-    profilePhoto?: ValidatedImageUpload,
-  ) {
-    const current = await this.prisma.sellerProfile.findUnique({
-      where: { userId },
-      select: {
-        id: true,
-        status: true,
-        slug: true,
-      },
-    });
-
-    if (!current) {
-      throw new NotFoundException('Seller profile not found');
-    }
-
-    if (current.status === 'APPROVED') {
-      if (input.sellerType !== undefined) {
-        throw new ForbiddenException(
-          'Only public profile fields can be revised after approval',
-        );
-      }
-
-      const prepared = profilePhoto
-        ? await this.preparePhoto(userId, profilePhoto, 'AUTHOR_PHOTO')
-        : undefined;
-      if (prepared) profilePhoto = prepared.photo;
-      const sellerProfile = await runReadCommittedTransaction(
-        this.prisma,
-        async (tx) => {
-          const editing = await ensureEditableEditingRevision(tx, userId);
-          if (this.media?.enabled)
-            await this.media.assertNotPending(tx, {
-              profileId: editing.profileId,
-            });
-          const profilePhotoData = profilePhoto
-            ? {
-                profilePhotoMimeType: profilePhoto.mimeType,
-                profilePhotoByteLength: profilePhoto.buffer.byteLength,
-                profilePhotoChecksum: createHash('sha256')
-                  .update(profilePhoto.buffer)
-                  .digest('hex'),
-                profilePhotoObjectKey:
-                  prepared?.asset?.preview.objectKey ??
-                  imageKey.sellerProfileRevision(editing.revisionId),
-                ...(prepared?.asset
-                  ? { profilePhotoAssetId: prepared.asset.id }
-                  : {}),
-              }
-            : {};
-          await tx.sellerProfileRevision.update({
-            where: { id: editing.revisionId },
-            data: {
-              ...publicProfileRevisionData(input),
-              ...profilePhotoData,
-            },
-          });
-          if (input.directionCategoryIds) {
-            await replaceProfileDirections(
-              tx,
-              editing.revisionId,
-              input.directionCategoryIds,
-            );
-          }
-          if (prepared?.asset) await this.media!.attach(tx, prepared.asset.id);
-          if (profilePhoto && !prepared?.asset) {
-            await this.imageStore.put(
-              imageKey.sellerProfileRevision(editing.revisionId),
-              { bytes: profilePhoto.buffer, mimeType: profilePhoto.mimeType },
-              tx,
-            );
-          }
-          return tx.sellerProfile.findUniqueOrThrow({
-            where: { id: editing.profileId },
-            select: sellerProfileOwnerSelect,
-          });
-        },
-      );
-      return toSellerProfileResponse(sellerProfile);
-    }
-
-    if (
-      current.status !== 'DRAFT' &&
-      current.status !== 'CHANGES_REQUESTED' &&
-      current.status !== 'REJECTED'
-    ) {
-      throw new ForbiddenException('Seller profile cannot be edited');
-    }
-
-    const { directionCategoryIds: _directions, ...profileInput } = input;
-    void _directions;
-    const data = Object.fromEntries(
-      Object.entries(profileInput).filter(([, value]) => value !== undefined),
-    ) as Prisma.SellerProfileUncheckedUpdateInput;
-
-    const prepared = profilePhoto
-      ? await this.preparePhoto(userId, profilePhoto, 'AUTHOR_PHOTO')
-      : undefined;
-    if (prepared) profilePhoto = prepared.photo;
-    try {
-      const sellerProfile = await runReadCommittedTransaction(
-        this.prisma,
-        async (tx) => {
-          const editing = await ensureEditableEditingRevision(tx, userId);
-          const profilePhotoData = profilePhoto
-            ? {
-                profilePhotoMimeType: profilePhoto.mimeType,
-                profilePhotoByteLength: profilePhoto.buffer.byteLength,
-                profilePhotoChecksum: createHash('sha256')
-                  .update(profilePhoto.buffer)
-                  .digest('hex'),
-                profilePhotoObjectKey:
-                  prepared?.asset?.preview.objectKey ??
-                  imageKey.sellerPhoto(editing.profileId),
-                ...(prepared?.asset
-                  ? { profilePhotoAssetId: prepared.asset.id }
-                  : {}),
-              }
-            : {};
-          await tx.sellerProfile.update({
-            where: { id: editing.profileId },
-            data: { ...data, ...profilePhotoData },
-          });
-          await tx.sellerProfileRevision.update({
-            where: { id: editing.revisionId },
-            data: { ...publicProfileRevisionData(input), ...profilePhotoData },
-          });
-          if (input.directionCategoryIds) {
-            await replaceProfileDirections(
-              tx,
-              editing.revisionId,
-              input.directionCategoryIds,
-            );
-          }
-          if (prepared?.asset) await this.media!.attach(tx, prepared.asset.id);
-          if (profilePhoto && !prepared?.asset) {
-            await this.imageStore.put(
-              imageKey.sellerPhoto(editing.profileId),
-              { bytes: profilePhoto.buffer, mimeType: profilePhoto.mimeType },
-              tx,
-            );
-          }
-          return tx.sellerProfile.findUniqueOrThrow({
-            where: { id: editing.profileId },
-            select: sellerProfileOwnerSelect,
-          });
-        },
-      );
-
-      return toSellerProfileResponse(sellerProfile);
-    } catch (error: unknown) {
-      if (typeof error === 'object' && error !== null && 'code' in error) {
-        if (error.code === 'P2025') {
-          throw new NotFoundException('Seller profile not found');
-        }
-
-        if (error.code === 'P2002') {
-          throwSellerProfileUniqueConflict(
-            error,
-            'Seller profile could not be saved',
-          );
-        }
-      }
-
-      throw error;
-    }
-  }
-
-  async submitProfileRevision(userId: string) {
-    return runReadCommittedTransaction(this.prisma, async (tx) => {
-      const editing = await ensureEditableEditingRevision(tx, userId);
-      const profile = await tx.sellerProfile.findUniqueOrThrow({
-        where: { id: editing.profileId },
-        include: { editingRevision: true },
-      });
-      const revision = profile.editingRevision;
-      if (!revision)
-        throw new NotFoundException('Seller profile revision not found');
-      const directionCount = await tx.sellerProfileRevisionDirection.count({
-        where: { revisionId: revision.id },
-      });
-      assertProfileRevisionReadyToSubmit({ ...revision, directionCount });
-      await tx.sellerProfileRevision.update({
-        where: { id: revision.id },
-        data: { status: 'PENDING_REVIEW', submittedAt: new Date() },
-      });
-      await tx.auditEvent.create({
-        data: {
-          actorUserId: userId,
-          targetType: 'SELLER_PROFILE',
-          targetId: profile.id,
-          action: 'SUBMITTED',
-          revisionId: revision.id,
-          oldStatus: revision.status,
-          newStatus: 'PENDING_REVIEW',
-        },
-      });
-      if (profile.status !== 'APPROVED') {
-        await tx.sellerProfile.update({
-          where: { id: profile.id },
-          data: { status: 'PENDING_REVIEW', applicationStage: null },
-        });
-      }
-      return tx.sellerProfile.findUniqueOrThrow({
-        where: { id: profile.id },
-        select: sellerProfileOwnerSelect,
-      });
-    }).then(toSellerProfileResponse);
-  }
-
-  async advanceApplicationStage(userId: string) {
-    return runReadCommittedTransaction(this.prisma, async (tx) => {
-      const editing = await ensureEditableEditingRevision(tx, userId);
-      const profile = await tx.sellerProfile.findUniqueOrThrow({
-        where: { id: editing.profileId },
-        include: { editingRevision: true },
-      });
-      if (profile.status !== 'DRAFT' || !profile.editingRevision) {
-        throw new ConflictException('Author onboarding is not active');
-      }
-      const stage = profile.applicationStage;
-      if (stage === 'CONTACTS') {
-        await tx.sellerProfile.update({
-          where: { id: profile.id },
-          data: { applicationStage: 'ABOUT' },
-        });
-      } else if (stage === 'ABOUT') {
-        const revision = profile.editingRevision;
-        const directionCount = await tx.sellerProfileRevisionDirection.count({
-          where: { revisionId: revision.id },
-        });
-        if (directionCount < 1 || !revision.shortDescription) {
-          throw new ConflictException(
-            'Author profile is missing required fields',
-          );
-        }
-        await tx.sellerProfile.update({
-          where: { id: profile.id },
-          data: { applicationStage: 'ACHIEVEMENTS' },
-        });
-      } else {
-        throw new ConflictException('Author onboarding cannot advance');
-      }
-      return tx.sellerProfile.findUniqueOrThrow({
-        where: { id: profile.id },
-        select: sellerProfileOwnerSelect,
-      });
-    }).then(toSellerProfileResponse);
-  }
-
-  async addAchievement(
-    userId: string,
-    input: PortfolioAchievementWriteRequest,
-  ) {
-    return runReadCommittedTransaction(this.prisma, async (tx) => {
-      const editing = await ensureEditableEditingRevision(tx, userId);
-      const last = await tx.sellerProfileRevisionAchievement.findFirst({
-        where: { revisionId: editing.revisionId },
-        select: { position: true },
-        orderBy: { position: 'desc' },
-      });
-      const position = (last?.position ?? -1) + 1;
-      // Date.UTC treats years 1..99 as 1901..1999. Set the full year explicitly.
-      const occurredAt = new Date(0);
-      occurredAt.setUTCFullYear(
-        input.occurredDate.year,
-        input.occurredDate.month - 1,
-        input.occurredDate.day ?? 1,
-      );
-      const achievement = await tx.sellerProfileRevisionAchievement.create({
-        data: {
-          revisionId: editing.revisionId,
-          position,
-          occurredAt,
-          occurredAtPrecision:
-            input.occurredDate.day === null ? 'MONTH' : 'DAY',
-          body: input.body,
-        },
-      });
-      return portfolioAchievementResponseSchema.parse({
-        achievement: {
-          id: achievement.id,
-          occurredDate: {
-            year: input.occurredDate.year,
-            month: input.occurredDate.month,
-            day: input.occurredDate.day,
-          },
-          body: achievement.body,
-          image: null,
-        },
-      });
-    });
-  }
-
-  async deleteAchievement(userId: string, achievementId: string) {
-    return runReadCommittedTransaction(this.prisma, async (tx) => {
-      const editing = await ensureEditableEditingRevision(tx, userId);
-      const targetId = await resolveEditingAchievementId(
-        tx,
-        editing,
-        achievementId,
-      );
-      const achievement = await tx.sellerProfileRevisionAchievement.findFirst({
-        where: { id: targetId, revisionId: editing.revisionId },
+  async create(actor: MutationActor, input: SellerProfileCreateRequest) {
+    return runTradeMutation(this.prisma, async (tx) => {
+      await assertVerifiedActor(tx, actor.id, actor.sessionVersion);
+      // Retry of "Become an author" recovers the existing profile and never overwrites it.
+      const existing = await tx.author.findUnique({
+        where: { userId: actor.id },
         select: { id: true },
       });
-      if (!achievement) throw new NotFoundException('Achievement not found');
-
-      // Gaps are safe: new achievements append after the highest position.
-      await tx.sellerProfileRevisionAchievement.delete({
-        where: { id: achievement.id },
+      if (existing)
+        return { sellerProfile: await this.ownerView(tx, existing.id) };
+      const author = await tx.author.create({
+        data: { ...authorData(input), userId: actor.id },
+        select: { id: true },
       });
-      return { ok: true as const };
+      return { sellerProfile: await this.ownerView(tx, author.id) };
     });
   }
-
-  async getEditingPhoto(userId: string) {
-    const sellerProfile = await this.prisma.sellerProfile.findUnique({
-      where: { userId },
-      select: {
-        editingRevision: {
-          select: {
-            profilePhotoObjectKey: true,
-            profilePhotoAssetId: true,
-          },
-        },
-      },
-    });
-    if (!sellerProfile?.editingRevision?.profilePhotoObjectKey) {
-      throw new NotFoundException('Seller profile photo not found');
-    }
-    const stored =
-      sellerProfile.editingRevision.profilePhotoAssetId && this.media?.enabled
-        ? await this.media.readPreview(
-            sellerProfile.editingRevision.profilePhotoAssetId,
-          )
-        : await this.imageStore.get(
-            sellerProfile.editingRevision.profilePhotoObjectKey,
-          );
-    if (!stored) {
-      throw new NotFoundException('Seller profile photo not found');
-    }
-    return {
-      mimeType: stored.mimeType,
-      data: stored.bytes,
-    };
-  }
-
-  async getAchievementImage(
-    achievementId: string,
-    userId?: string,
-    role?: string,
-  ) {
-    const achievement =
-      await this.prisma.sellerProfileRevisionAchievement.findUnique({
-        where: { id: achievementId },
-        select: {
-          mimeType: true,
-          objectKey: true,
-          revisionId: true,
-          mediaAssetId: true,
-          revision: {
-            select: {
-              sellerProfile: {
-                select: {
-                  userId: true,
-                  status: true,
-                  publishedRevisionId: true,
-                  user: { select: { status: true } },
-                },
-              },
-            },
-          },
-        },
+  async update(actor: MutationActor, input: SellerProfileUpdateRequest) {
+    return runTradeMutation(this.prisma, async (tx) => {
+      const author = await requireEditableAuthor(
+        tx,
+        actor.id,
+        input.expectedVersion,
+        actor.sessionVersion,
+      );
+      const updated = await tx.author.updateMany({
+        where: { id: author.id, contentVersion: input.expectedVersion },
+        data: { ...authorData(input), contentVersion: { increment: 1 } },
       });
-    if (!achievement?.mimeType || !achievement.objectKey) {
-      throw new NotFoundException('Achievement image not found');
-    }
-    const profile = achievement.revision.sellerProfile;
-    const isPublic =
-      profile.status === 'APPROVED' &&
-      profile.user.status === 'active' &&
-      profile.publishedRevisionId === achievement.revisionId;
-    if (profile.userId !== userId && role !== 'admin' && !isPublic) {
-      throw new NotFoundException('Achievement image not found');
-    }
-    const stored =
-      achievement.mediaAssetId && this.media?.enabled
-        ? await this.media.readPreview(achievement.mediaAssetId)
-        : await this.imageStore.get(achievement.objectKey);
-    if (!stored) {
-      throw new NotFoundException('Achievement image not found');
-    }
-    return { mimeType: stored.mimeType, data: stored.bytes, isPublic };
-  }
-
-  async listProducts(userId: string) {
-    const sellerProfile = await this.prisma.sellerProfile.findUnique({
-      where: { userId },
-      select: { id: true },
-    });
-
-    if (!sellerProfile) {
-      throw new NotFoundException('Seller profile not found');
-    }
-
-    const products = await this.prisma.product.findMany({
-      where: { sellerProfileId: sellerProfile.id, deletedAt: null },
-      select: productSelect,
-      orderBy: { createdAt: 'desc' },
-    });
-
-    return sellerProductListResponseSchema.parse({
-      products: products.map(toContractProduct),
+      if (updated.count !== 1) staleContent();
+      return { sellerProfile: await this.ownerView(tx, author.id) };
     });
   }
-
-  async getProduct(userId: string, productId: string) {
-    const product = await this.prisma.product.findFirst({
-      where: { id: productId, deletedAt: null, sellerProfile: { userId } },
-      select: {
-        ...productSelect,
-        editingRevision: { select: productRevisionOwnerSelect },
-        creationIntro: true,
-        creationSteps: {
-          orderBy: { position: 'asc' },
-          select: {
-            id: true,
-            position: true,
-            title: true,
-            body: true,
-            mimeType: true,
-            byteLength: true,
-            checksum: true,
-            width: true,
-            height: true,
-          },
-        },
-      },
-    });
-
-    if (!product) throw new NotFoundException('Product not found');
-    const story = storyFromRows(product.editingRevision);
-
-    const latestReason = await this.prisma.auditEvent.findFirst({
-      where: {
-        targetType: 'PRODUCT',
-        targetId: product.id,
-        reason: { not: null },
-      },
-      orderBy: { createdAt: 'desc' },
-      select: { reason: true },
-    });
-
-    return sellerProductDetailResponseSchema.parse({
-      product: toOwnerContractProduct(product, product.editingRevision),
-      ...(product.mediaOperations[0]
-        ? { publication: product.mediaOperations[0] }
-        : {}),
-      editingRevision: product.editingRevision
-        ? {
-            id: product.editingRevision.id,
-            version: product.editingRevision.version,
-            status: product.editingRevision.status,
-            updatedAt: product.editingRevision.updatedAt.toISOString(),
-          }
-        : null,
-      creationIntro: product.creationIntro ?? null,
-      creationSteps: product.creationSteps.map(toCreationStepContract),
-      story,
-      selection: selectionFromRevision(product.editingRevision),
-      lastModerationReason: latestReason?.reason ?? null,
-    });
-  }
-
-  async listPortfolioAuthors(
-    query: PortfolioAuthorsQuery,
-    options: { requireCity?: boolean } = {},
+  private async assertRequirements(
+    tx: Prisma.TransactionClient,
+    authorId: string,
   ) {
-    const cte = publicAuthorCte(query, options);
-    const pageRows = await this.prisma.$queryRaw<PublicAuthorPageRow[]>(
-      Prisma.sql`${cte}
-        SELECT "id", COUNT(*) OVER()::int AS "total"
-        FROM filtered
-        ORDER BY ${Prisma.raw(publicAuthorOrderBy(query.sort))}
-        LIMIT ${query.limit}
-        OFFSET ${(query.page - 1) * query.limit}`,
-    );
-    const total = pageRows.length
-      ? Number(pageRows[0]!.total)
-      : Number(
-          (
-            await this.prisma.$queryRaw<Array<{ total: number | bigint }>>(
-              Prisma.sql`${cte}
-                SELECT COUNT(*)::int AS "total"
-                FROM filtered`,
-            )
-          )[0]?.total ?? 0,
-        );
-
-    if (!pageRows.length) {
-      return {
-        sellers: [],
-        pagination: { page: query.page, limit: query.limit, total },
-      };
-    }
-
-    const sellers = await this.prisma.sellerProfile.findMany({
-      where: {
-        id: { in: pageRows.map((row) => row.id) },
-        status: 'APPROVED',
-        user: { status: 'active' },
-        ...(options.requireCity ? { city: publicAuthorCityWhere } : {}),
+    const author = await tx.author.findUniqueOrThrow({
+      where: { id: authorId },
+      include: {
+        user: { select: { slug: true, status: true, emailVerifiedAt: true } },
       },
-      select: {
-        ...publicSellerProfileSelect,
-        _count: {
-          select: { products: { where: portfolioCatalogProductWhere } },
-        },
-      },
-    });
-    const sellersById = new Map(sellers.map((seller) => [seller.id, seller]));
-    const pagedSellers = pageRows
-      .map((row) => sellersById.get(row.id))
-      .filter((seller): seller is (typeof sellers)[number] => Boolean(seller));
-
-    return {
-      sellers: pagedSellers.map((seller) => ({
-        sellerProfile: toPublicSellerProfile(seller),
-        workCount: seller._count.products,
-      })),
-      pagination: {
-        page: query.page,
-        limit: query.limit,
-        total,
-      },
-    };
-  }
-
-  async listPublicFacets() {
-    const cte = publicAuthorCte({ page: 1, limit: 1, sort: 'added' });
-    const [cities, tags] = await Promise.all([
-      this.prisma.$queryRaw<Array<{ city: string | null }>>(
-        Prisma.sql`${cte}
-          SELECT DISTINCT "city"
-          FROM filtered`,
-      ),
-      this.prisma.$queryRaw<Array<{ tag: string }>>(
-        Prisma.sql`${cte}
-          SELECT DISTINCT direction."category_id"::text AS "tag"
-          FROM filtered
-          INNER JOIN "seller_profile_revision_directions" direction
-            ON direction."revision_id" = filtered."published_revision_id"`,
-      ),
-    ]);
-    return {
-      cities: cities.map((row) => row.city),
-      tags: tags.map((row) => row.tag),
-    };
-  }
-
-  async getApprovedPublicAuthor(
-    slug: string,
-    options: { requireCity?: boolean } = {},
-  ) {
-    const sellerProfile = await this.prisma.sellerProfile.findFirst({
-      where: {
-        status: 'APPROVED',
-        user: { status: 'active' },
-        OR: [{ user: { slug } }, { slug, user: { slug: null } }],
-        ...(options.requireCity ? { city: publicAuthorCityWhere } : {}),
-      },
-      select: publicSellerProfileSelect,
     });
     if (
-      !sellerProfile ||
-      (options.requireCity && !sellerProfile.city?.trim())
-    ) {
-      return null;
-    }
-    return {
-      sellerProfile: toPublicSellerProfile(sellerProfile),
-    };
+      !author.fullName?.trim() ||
+      !author.country ||
+      !author.bio?.trim() ||
+      !author.discipline?.trim() ||
+      !author.user.slug ||
+      author.user.status !== 'ACTIVE' ||
+      !author.user.emailVerifiedAt
+    )
+      stateConflict();
+    if (
+      await tx.mediaAsset.count({
+        where: { authorId, kind: 'AVATAR', state: 'STAGING' },
+      })
+    )
+      stateConflict();
+    await assertReadyMedia(tx, { kind: 'author', authorId });
   }
-
-  async getPhoto(slug: string, userId?: string, role?: string) {
-    const sellerProfile = await this.prisma.sellerProfile.findFirst({
-      where: {
-        OR: [{ user: { slug } }, { slug, user: { slug: null } }],
-      },
-      select: sellerProfilePhotoSelect,
+  async submit(actor: MutationActor, expectedVersion: number) {
+    return runTradeMutation(this.prisma, async (tx) => {
+      const author = await requireEditableAuthor(
+        tx,
+        actor.id,
+        expectedVersion,
+        actor.sessionVersion,
+      );
+      await this.assertRequirements(tx, author.id);
+      await tx.author.update({
+        where: { id: author.id },
+        data: { status: 'PENDING_REVIEW', contentVersion: { increment: 1 } },
+      });
+      await recordStatusChange(
+        tx,
+        actor.id,
+        'AUTHOR',
+        author.id,
+        'AUTHOR_SUBMITTED',
+        author.status,
+        'PENDING_REVIEW',
+      );
+      return { sellerProfile: await this.ownerView(tx, author.id) };
     });
-
-    if (!sellerProfile) {
-      throw new NotFoundException('Seller profile not found');
+  }
+  async withdraw(actor: MutationActor, expectedVersion: number) {
+    return runTradeMutation(this.prisma, async (tx) => {
+      const author = await assertAuthorOwner(
+        tx,
+        actor.id,
+        actor.sessionVersion,
+      );
+      assertVersion(author.contentVersion, expectedVersion);
+      if (!['APPROVED', 'PENDING_REVIEW'].includes(author.status))
+        stateConflict();
+      await assertNoActiveSale(tx, { authorId: author.id });
+      await tx.author.update({
+        where: { id: author.id },
+        data: { status: 'DRAFT', contentVersion: { increment: 1 } },
+      });
+      await scheduleRevocation(tx, { kind: 'author', authorId: author.id });
+      await recordStatusChange(
+        tx,
+        actor.id,
+        'AUTHOR',
+        author.id,
+        'AUTHOR_WITHDRAWN',
+        author.status,
+        'DRAFT',
+      );
+      return { sellerProfile: await this.ownerView(tx, author.id) };
+    });
+  }
+  async moderate(
+    actor: MutationActor,
+    id: string,
+    input: AuthorModerationInput,
+  ) {
+    return runTradeMutation(this.prisma, async (tx) => {
+      await assertActiveAdmin(tx, actor);
+      const author = await tx.author.findUnique({ where: { id } });
+      if (!author) notFound();
+      assertVersion(author.contentVersion, input.expectedVersion);
+      const target = input.status;
+      if (target === 'APPROVED') {
+        if (author.status !== 'PENDING_REVIEW' && author.status !== 'SUSPENDED')
+          stateConflict();
+        await this.assertRequirements(tx, id);
+      } else {
+        if (
+          !input.reason?.trim() ||
+          author.status === target ||
+          (target === 'DRAFT' &&
+            author.status !== 'PENDING_REVIEW' &&
+            author.status !== 'SUSPENDED')
+        )
+          stateConflict();
+      }
+      await tx.author.update({
+        where: { id },
+        data: {
+          status: target,
+          contentVersion: { increment: 1 },
+          ...(target === 'APPROVED' ? { publishedAt: new Date() } : {}),
+        },
+      });
+      if (target === 'APPROVED')
+        await schedulePublication(tx, { kind: 'author', authorId: id });
+      else await scheduleRevocation(tx, { kind: 'author', authorId: id });
+      await recordStatusChange(
+        tx,
+        actor.id,
+        'AUTHOR',
+        id,
+        'AUTHOR_REVIEW',
+        author.status,
+        target,
+        input.reason ?? null,
+      );
+      return this.ownerView(tx, id);
+    });
+  }
+  // Called by account-ban owner in its existing trade mutation. Never reject a ban because of an open sale.
+  async suspendForAccountBan(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    actorId: string,
+    reason: string,
+  ): Promise<void> {
+    const author = await tx.author.findUnique({ where: { userId } });
+    if (!author) return;
+    if (author.status !== 'SUSPENDED') {
+      await tx.author.update({
+        where: { id: author.id },
+        data: { status: 'SUSPENDED', contentVersion: { increment: 1 } },
+      });
+      await recordStatusChange(
+        tx,
+        actorId,
+        'AUTHOR',
+        author.id,
+        'AUTHOR_BANNED',
+        author.status,
+        'SUSPENDED',
+        reason,
+      );
     }
-
-    const isOwner = sellerProfile.userId === userId;
-    const isAdmin = role === 'admin';
-    const isPublic =
-      sellerProfile.status === 'APPROVED' &&
-      sellerProfile.user.status === 'active';
-
-    if (!isOwner && !isAdmin && !isPublic) {
-      throw new NotFoundException('Seller profile not found');
-    }
-
-    const stored =
-      sellerProfile.profilePhotoAssetId && this.media?.enabled
-        ? await this.media.readPreview(sellerProfile.profilePhotoAssetId)
-        : await this.imageStore.get(
-            sellerProfile.profilePhotoObjectKey ??
-              imageKey.sellerPhoto(sellerProfile.id),
-          );
-
-    if (!stored) {
-      throw new NotFoundException('Seller profile not found');
-    }
-
-    return {
-      status: sellerProfile.status,
-      isPublic,
-      profilePhotoMimeType: stored.mimeType,
-      profilePhotoData: stored.bytes,
-    };
+    await scheduleRevocation(tx, { kind: 'author', authorId: author.id });
   }
 }

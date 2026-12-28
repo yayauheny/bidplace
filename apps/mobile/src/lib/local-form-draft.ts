@@ -140,6 +140,15 @@ export function clearAccountFormDrafts(accountId: string): void {
   // Writers gated by the session-scoped draft write lease (query-cache) drop
   // their pending write once logout retires it; this cleans the keys.
   clearFormDraftsByPrefix(`${FORM_DRAFT_PREFIX}${accountId}:`);
+  if (typeof window !== 'undefined') {
+    try {
+      window.sessionStorage.removeItem(
+        formDraftKey(accountId, 'product-create-id'),
+      );
+    } catch (error) {
+      logInfrastructureError(error, 'local-form-draft:clear-create-intent');
+    }
+  }
 }
 
 /**

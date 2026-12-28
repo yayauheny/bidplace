@@ -26,14 +26,11 @@ const legacyUrlWhere = (field) => ({
 });
 
 async function main() {
-  const [socialLink, telegramUrl, instagramUrl, websiteUrl] = await Promise.all(
+  const [telegramUrl, instagramUrl, websiteUrl] = await Promise.all(
     [
-      prisma.sellerProfile.count({
-        where: { NOT: { socialLink: { startsWith: 'https://' } } },
-      }),
-      prisma.sellerProfile.count({ where: legacyUrlWhere('telegramUrl') }),
-      prisma.sellerProfile.count({ where: legacyUrlWhere('instagramUrl') }),
-      prisma.sellerProfile.count({ where: legacyUrlWhere('websiteUrl') }),
+      prisma.author.count({ where: legacyUrlWhere('telegramUrl') }),
+      prisma.author.count({ where: legacyUrlWhere('instagramUrl') }),
+      prisma.author.count({ where: legacyUrlWhere('websiteUrl') }),
     ],
   );
 
@@ -41,7 +38,7 @@ async function main() {
     JSON.stringify(
       {
         policy: 'report-only; do not rewrite values automatically',
-        fields: { socialLink, telegramUrl, instagramUrl, websiteUrl },
+        fields: { telegramUrl, instagramUrl, websiteUrl },
       },
       null,
       2,
@@ -50,10 +47,8 @@ async function main() {
 }
 
 main()
-  .catch((error) => {
-    console.error(
-      error instanceof Error ? error.message : 'URL preflight failed',
-    );
+  .catch(() => {
+    console.error('URL preflight failed; inspect on a trusted operator machine.');
     process.exitCode = 1;
   })
   .finally(async () => prisma.$disconnect());

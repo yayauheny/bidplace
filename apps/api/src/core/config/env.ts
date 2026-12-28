@@ -62,6 +62,10 @@ const serverEnvSchema = z
       .int()
       .positive()
       .default(40 * 1024 * 1024),
+    MEDIA_AUTHOR_SOURCE_BYTES_LIMIT: z.coerce
+      .number().int().positive().max(4 * 1024 ** 3).default(256 * 1024 ** 2),
+    MEDIA_TOTAL_SOURCE_BYTES_LIMIT: z.coerce
+      .number().int().positive().max(64 * 1024 ** 3).default(2 * 1024 ** 3),
     SESSION_SECRET: z.string().min(1),
     OTP_HASH_SECRET: z.string().min(32),
     INTERNAL_TICK_SECRET: z.preprocess(
@@ -121,7 +125,7 @@ const serverEnvSchema = z
       (value) => (value === '' ? undefined : value),
       z.enum(['true', 'false']).optional(),
     ),
-    MEDIA_STORAGE_PROVIDER: z.enum(['postgres', 's3']).default('postgres'),
+    MEDIA_STORAGE_PROVIDER: z.enum(['local', 's3']).default('local'),
     S3_ENDPOINT: z.string().url().optional(),
     S3_REGION: z.string().min(1).optional(),
     S3_BUCKET: z.string().min(1).optional(),
@@ -145,6 +149,9 @@ const serverEnvSchema = z
     },
   )
   .superRefine((env, context) => {
+    if (env.MEDIA_AUTHOR_SOURCE_BYTES_LIMIT > env.MEDIA_TOTAL_SOURCE_BYTES_LIMIT) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['MEDIA_AUTHOR_SOURCE_BYTES_LIMIT'], message: 'Author source byte budget must not exceed the application source byte budget' });
+    }
     if (env.AUTH_MAIL_DAILY_BUDGET > env.AUTH_MAIL_MONTHLY_BUDGET) {
       context.addIssue({ code: z.ZodIssueCode.custom, path: ['AUTH_MAIL_DAILY_BUDGET'], message: 'Daily mail budget must not exceed monthly budget' });
     }
@@ -296,6 +303,13 @@ const serverEnvSchema = z
         });
       }
     } else {
+      if (env.APP_ENV !== 'local' && env.MEDIA_STORAGE_PROVIDER !== 's3') {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['MEDIA_STORAGE_PROVIDER'],
+          message: 'MEDIA_STORAGE_PROVIDER=s3 is required outside local development and tests',
+        });
+      }
       if (
         env.TURNSTILE_VERIFIER === 'test' &&
         !isExplicitLocalTestProfile(env)
@@ -319,7 +333,8 @@ const serverEnvSchema = z
     if (
       env.S3_PUBLIC_BUCKET ||
       env.MEDIA_PUBLIC_BASE_URL ||
-      requiresProductionSecurity(env)
+      requiresProductionSecurity(env) ||
+      env.APP_ENV === 'staging'
     ) {
       for (const key of [
         'S3_PUBLIC_BUCKET',

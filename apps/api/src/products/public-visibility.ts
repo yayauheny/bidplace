@@ -1,45 +1,50 @@
-import { Prisma } from '@bidplace/database';
+import type { Prisma } from '@bidplace/database';
 
-export const publicAuthorCityWhere = {
-  not: '',
-} satisfies Prisma.SellerProfileWhereInput['city'];
-
-export const portfolioProductContentWhere = {
-  deletedAt: null,
-  publishedRevisionId: { not: null },
+// Revocation atomically marks every obsolete PUBLIC object non-ready. Selectors compare
+// the object's generation again before exposing a URL; these predicates avoid filtering
+// rows after pagination and keep all public metadata hidden until media is available.
+const readyVariant = (variant: 'PREVIEW' | 'FULL') => ({
+  objects: {
+    some: { tier: 'PUBLIC' as const, state: 'READY' as const, variant },
+  },
+});
+const missingWorkVariant = {
+  OR: [{ NOT: readyVariant('PREVIEW') }, { NOT: readyVariant('FULL') }],
+} satisfies Prisma.MediaAssetWhereInput;
+export const publicAuthorWhere = {
+  status: 'APPROVED',
+  bio: { not: null },
+  discipline: { not: null },
   publishedAt: { not: null },
-  publishedRevision: {
-    is: {
-      title: { not: '' },
-      categoryId: { not: null },
-      images: { some: {} },
+  user: {
+    status: 'ACTIVE',
+    slug: { not: null },
+    emailVerifiedAt: { not: null },
+  },
+  mediaAssets: {
+    some: { kind: 'AVATAR', state: 'READY', ...readyVariant('PREVIEW') },
+  },
+} satisfies Prisma.AuthorWhereInput;
+export const publicWorkWhere = {
+  status: 'APPROVED',
+  deletedAt: null,
+  publishedAt: { not: null },
+  author: publicAuthorWhere,
+  mediaAssets: {
+    some: { kind: 'WORK_PHOTO', state: 'READY', ...readyVariant('PREVIEW') },
+    none: { kind: 'WORK_PHOTO', state: 'READY', ...missingWorkVariant },
+  },
+  storyBlocks: {
+    none: {
+      type: 'IMAGE',
+      OR: [
+        { mediaAsset: { is: null } },
+        {
+          mediaAsset: {
+            is: { OR: [{ state: { not: 'READY' } }, missingWorkVariant] },
+          },
+        },
+      ],
     },
   },
-} satisfies Prisma.ProductWhereInput;
-
-export const portfolioProductContentSql: Prisma.Sql = Prisma.sql`
-  p."deleted_at" IS NULL
-  AND p."published_revision_id" IS NOT NULL
-  AND p."published_at" IS NOT NULL
-  AND EXISTS (
-    SELECT 1
-    FROM "product_revisions" pr
-    WHERE pr."id" = p."published_revision_id"
-      AND NULLIF(BTRIM(pr."title"), '') IS NOT NULL
-      AND pr."category_id" IS NOT NULL
-  )
-  AND EXISTS (
-    SELECT 1
-    FROM "product_revision_images" pri
-    WHERE pri."revision_id" = p."published_revision_id"
-  )
-`;
-
-export const portfolioCatalogProductWhere = {
-  status: 'APPROVED',
-  sellerProfile: {
-    status: 'APPROVED',
-    user: { status: 'active' },
-  },
-  ...portfolioProductContentWhere,
-} satisfies Prisma.ProductWhereInput;
+} satisfies Prisma.WorkWhereInput;

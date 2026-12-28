@@ -50,6 +50,28 @@ test('auth CI selectors cover the migrated suites and use an explicit isolated d
   assert.match(workflow, /github\.head_ref == 'feature\/mvp-schema-simplification'/);
 });
 
+test('work editor CI selects actual current API suites and the current mobile editor', async () => {
+  const workflow = await readFile(resolve(root, '.github/workflows/verify.yml'), 'utf8');
+  for (const file of [
+    'test/integration/runtime-wave2.integration.spec.ts',
+    'test/integration/internal-tick.integration.spec.ts',
+    'test/integration/mvp-media.integration.spec.ts',
+    'test/integration/catalog-drafts.integration.spec.ts',
+    'test/integration/seed-contract.integration.spec.ts',
+    'test/integration/admin-moderation-pagination.integration.spec.ts',
+    'test/integration/admin-user-emergency.integration.spec.ts',
+    'test/unit/seller-capability.spec.ts',
+  ]) {
+    assert.ok(workflow.includes(file), `Missing current API test: ${file}`);
+    await readFile(resolve(root, 'apps/api', file));
+  }
+  for (const directory of ['test/unit/images', 'test/unit/core/media', 'test/unit/admin']) {
+    assert.ok(workflow.includes(directory));
+  }
+  assert.match(workflow, /test\/unit\/features\/sellers/);
+  assert.doesNotMatch(workflow, /src\/images\/images\.service\.spec\.ts|product-catalog-term-sheet\.spec\.ts|product-draft-save-race\.spec\.ts|AdminWorkCatalogProposals\.spec\.ts/);
+});
+
 test('manual production deploy accepts main and configures the same Workers CI branch', async () => {
   const workflow = await readFile(resolve(root, '.github/workflows/production-deploy.yml'), 'utf8');
   assert.match(workflow, /workflow_dispatch:/);

@@ -130,7 +130,7 @@ it('restores all author input when the optional public email is unfinished', () 
   const values = {
     ...emptyProfileDraft,
     fullName: 'Автор текста',
-    shortDescription: 'Несохранённая биография',
+    biography: 'Несохранённая биография',
     publicEmail: 'unfinished@',
   };
   window.localStorage.setItem(
@@ -156,34 +156,19 @@ it('restores all Work input when the year is temporarily invalid', () => {
   expect(view.form.getValues()).toEqual(values);
 });
 
-it('drops a stored array mixing strings with non-strings and restores its neighbours', () => {
+it('drops a malformed current text field and restores its valid neighbour', () => {
   const values = {
     ...emptyProductDraftFormValues,
     title: 'Несохранённое название',
-    materialProposals: ['ok', {}] as unknown as string[],
+    materials: ['invalid'],
   };
   window.localStorage.setItem(
     'bidplace:draft:user-a:product-draft:new',
     JSON.stringify({ base: null, values }),
   );
   const view = mountProduct();
-  expect(view.form.getValues('materialProposals')).toEqual([]);
-  expect(view.form.getValues('title')).toBe('Несохранённое название');
-});
-
-it('drops a stored ID array that mixes a string with a number', () => {
-  const values = {
-    ...emptyProductDraftFormValues,
-    title: 'Несохранённое название',
-    materialTermIds: ['a', 42] as unknown as string[],
-  };
-  window.localStorage.setItem(
-    'bidplace:draft:user-a:product-draft:new',
-    JSON.stringify({ base: null, values }),
-  );
-  const view = mountProduct();
-  expect(view.form.getValues('materialTermIds')).toEqual([]);
-  expect(view.form.getValues('title')).toBe('Несохранённое название');
+  expect(view.form.getValues('materials')).toBe('');
+  expect(view.form.getValues('title')).toBe(values.title);
 });
 
 it('does not pass unknown stored fields into the form', () => {
@@ -216,23 +201,24 @@ it('drops a stored field whose JSON shape does not match the form', () => {
   expect(view.form.getValues('uniqueness')).toBe('Несохранённое описание');
 });
 
-it('drops a cached draft written for a different server revision', () => {
-  vi.useFakeTimers();
-  const key = 'bidplace:draft:user-a:product-draft:work-1';
-  const view = mountProduct('work-1', 'revision-t1');
-  act(() =>
-    view.form.setValue('title', 'Несохранённое название', {
-      shouldDirty: true,
+it('retains stale unsaved text for copying without applying it to a newer server version', () => {
+  const key = 'bidplace:draft:user-a:product-draft:work-a';
+  window.localStorage.setItem(
+    key,
+    JSON.stringify({
+      base: 'old-version',
+      values: { ...emptyProductDraftFormValues, title: 'Unsent local text' },
     }),
   );
-  act(() => vi.advanceTimersByTime(500));
-  expect(JSON.parse(window.localStorage.getItem(key)!).values.title).toBe(
-    'Несохранённое название',
+  const view = mountProduct('work-a', 'new-version');
+  expect(view.form.getValues('title')).toBe('');
+  expect(view.restore.recoveryText).toContain('Unsent local text');
+  expect(window.localStorage.getItem(`${key}~recovery`)).toContain(
+    'Unsent local text',
   );
-  view.rerender('revision-t2');
-  act(() => vi.advanceTimersByTime(500));
-  expect(view.form.getValues('title')).toBe('Несохранённое название');
-  expect(window.localStorage.getItem(key)).toBeNull();
+  act(() => view.restore.discardRecovery());
+  expect(view.restore.recoveryText).toBeNull();
+  expect(window.localStorage.getItem(`${key}~recovery`)).toBeNull();
 });
 
 it('removes a fully saved local snapshot instead of repersisting a clean form', () => {

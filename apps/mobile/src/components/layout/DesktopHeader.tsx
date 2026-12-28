@@ -1,11 +1,9 @@
-import { useState } from 'react';
 import { Link, useRouter } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 import { designTokens } from '@bidplace/design-tokens';
 
 import { BidplaceLogo } from '../branding/BidplaceLogo';
 import { useAppTheme } from '../../providers/theme-provider';
-import { FilterSheet } from '../figma/FilterSheet';
 import { FigmaButton } from '../figma/FigmaButton';
 import { FigmaIcon } from '../figma/FigmaIcon';
 import { FigmaIconButton } from '../figma/FigmaIconButton';
@@ -22,7 +20,6 @@ const header = {
 };
 
 export function DesktopHeader({ active }: { active: boolean }) {
-  const [unavailable, setUnavailable] = useState<string | null>(null);
   const palette = useAppTheme();
   const router = useRouter();
   const navigation = useAppNavigation('desktop-navigation');
@@ -56,7 +53,10 @@ export function DesktopHeader({ active }: { active: boolean }) {
               href={`/explore?section=${route}`}
               variant="ghost"
               accessibilityCurrent={
-                navigation.pathname === '/explore' && navigation.section === route ? 'page' : undefined
+                navigation.pathname === '/explore' &&
+                navigation.section === route
+                  ? 'page'
+                  : undefined
               }
               label={route === 'works' ? 'Работы' : 'Авторы'}
             />
@@ -85,24 +85,15 @@ export function DesktopHeader({ active }: { active: boolean }) {
           </AppText>
         </MotionPressable>
         <View style={[styles.group, styles.actions]}>
-          {navigation.canModerate ? <FigmaIconButton icon="clipboard-check" label="Модерация" surface="outline" iconSize={18} onPress={()=>router.push('/admin')} /> : null}
-          {navigation.canReadAnalytics ? <FigmaIconButton icon="chart" label="Аналитика" surface="outline" iconSize={18} onPress={()=>router.push('/analytics')} /> : null}
-          {!navigation.isAdmin ? <>
-          <FigmaIconButton
-            icon="shopping-bag-01"
-            label="Корзина"
-            surface="outline"
-            iconSize={18}
-            onPress={() => setUnavailable('Корзина')}
-          />
-          <FigmaIconButton
-            icon="bell"
-            label="Уведомления"
-            surface="outline"
-            iconSize={18}
-            onPress={() => setUnavailable('Уведомления')}
-          />
-          </> : null}
+          {navigation.canModerate ? (
+            <FigmaIconButton
+              icon="clipboard-check"
+              label="Модерация"
+              surface="outline"
+              iconSize={18}
+              onPress={() => router.push('/admin')}
+            />
+          ) : null}
           <FigmaIconButton
             icon="user"
             surface="outline"
@@ -124,18 +115,6 @@ export function DesktopHeader({ active }: { active: boolean }) {
           ) : null}
         </View>
       </View>
-      <FilterSheet
-        open={unavailable !== null}
-        onClose={() => setUnavailable(null)}
-        title={unavailable ?? ''}
-        presentation="compact"
-        primaryAction={{
-          label: 'Понятно',
-          onPress: () => setUnavailable(null),
-        }}
-      >
-        <AppText role="bodySmall">Этот раздел появится после MVP.</AppText>
-      </FilterSheet>
     </View>
   );
 }

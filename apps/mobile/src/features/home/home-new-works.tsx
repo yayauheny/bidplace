@@ -68,7 +68,7 @@ export function HomeNewWorks({ works }: { works: HomeWorkItem[] }) {
               >
                 <WorkCoverCard
                   href={`/product/${item.work.publicId}`}
-                  imageUrl={image?.url ?? ''}
+                  imageUrl={image?.previewUrl ?? ''}
                   imagePresentation={image}
                   imageLabel={item.work.title}
                   title={item.work.title}

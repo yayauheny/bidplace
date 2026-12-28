@@ -90,23 +90,67 @@ describe('admin commerce actions', () => {
   });
 
   it('does not ban when lookup outlives the originating operation', async () => {
-    let resolveLookup: (value: Awaited<ReturnType<ApiClient['admin']['lookupUsers']>>) => void = () => {};
-    const lookupUsers = vi.fn<ApiClient['admin']['lookupUsers']>().mockImplementation(() => new Promise((resolve) => { resolveLookup = resolve; }));
+    let resolveLookup: (
+      value: Awaited<ReturnType<ApiClient['admin']['lookupUsers']>>,
+    ) => void = () => {};
+    const lookupUsers = vi
+      .fn<ApiClient['admin']['lookupUsers']>()
+      .mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolveLookup = resolve;
+          }),
+      );
     const banUser = vi.fn<ApiClient['commerce']['banUser']>();
     let current = true;
-    const pending = banUserByEmail({ admin: { lookupUsers }, commerce: { banUser } }, 'synthetic@example.invalid', 'Synthetic reason', () => current);
+    const pending = banUserByEmail(
+      { admin: { lookupUsers }, commerce: { banUser } },
+      'synthetic@example.invalid',
+      'Synthetic reason',
+      () => current,
+    );
     current = false;
-    resolveLookup({ users: [{ id: '11111111-1111-4111-8111-111111111111', email: 'synthetic@example.invalid', displayName: null, role: 'user', status: 'active' }] });
+    resolveLookup({
+      users: [
+        {
+          id: '11111111-1111-4111-8111-111111111111',
+          email: 'synthetic@example.invalid',
+          displayName: null,
+          role: 'user',
+          status: 'active',
+          tradeBlockedAt: null,
+          tradeBlockReason: null,
+        },
+      ],
+    });
     expect(await pending).toBeNull();
     expect(banUser).not.toHaveBeenCalled();
   });
 
   it('bans the uniquely found user while the originating operation is current', async () => {
-    const user = { id: '11111111-1111-4111-8111-111111111111', email: 'synthetic@example.invalid', displayName: null, role: 'user' as const, status: 'active' as const };
-    const lookupUsers = vi.fn<ApiClient['admin']['lookupUsers']>().mockResolvedValue({ users: [user] });
+    const user = {
+      id: '11111111-1111-4111-8111-111111111111',
+      email: 'synthetic@example.invalid',
+      displayName: null,
+      role: 'user' as const,
+      status: 'active' as const,
+      tradeBlockedAt: null,
+      tradeBlockReason: null,
+    };
+    const lookupUsers = vi
+      .fn<ApiClient['admin']['lookupUsers']>()
+      .mockResolvedValue({ users: [user] });
     const banUser = vi.fn<ApiClient['commerce']['banUser']>();
-    expect(await banUserByEmail({ admin: { lookupUsers }, commerce: { banUser } }, user.email, 'Synthetic reason', () => true)).toBe(true);
-    expect(banUser).toHaveBeenCalledWith(user.id, { reason: 'Synthetic reason' });
+    expect(
+      await banUserByEmail(
+        { admin: { lookupUsers }, commerce: { banUser } },
+        user.email,
+        'Synthetic reason',
+        () => true,
+      ),
+    ).toBe(true);
+    expect(banUser).toHaveBeenCalledWith(user.id, {
+      reason: 'Synthetic reason',
+    });
   });
-
 });

@@ -10,8 +10,12 @@ import {
 } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { portfolioKeys } from '../../lib/query-cache';
-import { flush } from '../../testing/dom';
+import {
+  clearAuthenticatedSession,
+  ownerWorkKeys,
+  portfolioKeys,
+} from '../../lib/query-cache';
+import { flush, setInput } from '../../testing/dom';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -22,12 +26,28 @@ const harness = vi.hoisted(() => ({
   listCategories: vi.fn(),
   getProduct: vi.fn(),
   updateProduct: vi.fn(),
+  withdrawProduct: vi.fn(),
+  getImage: vi.fn(),
+  auth: {
+    isAuthenticated: true,
+    isAdmin: false,
+    logout: vi.fn(),
+    user: {
+      id: 'user-a',
+      email: 'author@example.com',
+      emailVerifiedAt: '2026-09-27T00:00:00.000Z',
+      role: 'user',
+    },
+  },
   getMyProfile: vi.fn(),
   listCabinetWorks: vi.fn(),
   publicReads: { count: 0 },
 }));
 
-vi.mock('../../components/layout/PageScrollView', () => ({ PageScrollView: ({ children }: { children?: ReactNode }) => createElement('div', null, children) }));
+vi.mock('../../components/layout/PageScrollView', () => ({
+  PageScrollView: ({ children }: { children?: ReactNode }) =>
+    createElement('div', null, children),
+}));
 
 vi.mock('../../components/figma/FigmaChoiceChip', () => ({
   FigmaChoiceChip: ({
@@ -72,10 +92,6 @@ vi.mock('../../components/figma/FigmaSelectField', () => ({
       },
       value || label,
     ),
-}));
-
-vi.mock('./product-catalog-term-sheet', () => ({
-  ProductCatalogTermSheet: () => null,
 }));
 
 vi.mock('react-native-svg', () => {
@@ -133,6 +149,7 @@ vi.mock('react-native', () => ({
 }));
 
 vi.mock('expo-router', () => ({
+  useIsFocused: () => true,
   useRouter: () => ({ replace: vi.fn(), setParams: vi.fn(), push: vi.fn() }),
   useNavigation: () => ({ dispatch: vi.fn() }),
   Link: ({ children }: { children?: ReactNode }) =>
@@ -148,22 +165,12 @@ vi.mock('expo-image-picker', () => ({
 }));
 
 vi.mock('../../providers/auth-provider', () => ({
-  useAuth: () => ({
-    isAuthenticated: true,
-    isAdmin: false,
-    logout: vi.fn(),
-    user: {
-      email: 'author@example.com',
-      emailVerifiedAt: '2026-09-27T00:00:00.000Z',
-      role: 'user',
-    },
-  }),
+  useAuth: () => harness.auth,
 }));
 
 vi.mock('../../providers/api-provider', () => ({
   useApiClient: () => ({
     categories: { list: harness.listCategories },
-    catalog: { listTerms: async () => ({ terms: [] }) },
     sellers: {
       getProduct: harness.getProduct,
       getMyProfile: harness.getMyProfile,
@@ -171,9 +178,10 @@ vi.mock('../../providers/api-provider', () => ({
     products: {
       create: vi.fn(),
       update: harness.updateProduct,
+      withdraw: harness.withdrawProduct,
       submit: vi.fn(),
     },
-    images: { add: vi.fn(), remove: vi.fn(), reorder: vi.fn() },
+    images: { getImage: harness.getImage },
     portfolio: { listCabinetWorks: harness.listCabinetWorks },
   }),
 }));
@@ -224,8 +232,16 @@ vi.mock('../../components/ui', () => {
     );
   }
   return {
-    AppDialog: ({ children }: { children?: ReactNode }) =>
-      createElement('div', null, children),
+    AppDialog: ({
+      open,
+      title,
+      children,
+    }: {
+      open: boolean;
+      title?: string;
+      children?: ReactNode;
+    }) =>
+      open ? createElement('div', { role: 'dialog' }, title, children) : null,
     AppText: ({ children }: { children?: ReactNode }) =>
       createElement('span', null, children),
     FormSection: ({ children }: { children?: ReactNode }) =>
@@ -277,55 +293,63 @@ function PublicProbe() {
   });
 }
 
-function product() {
+const coverImage = {
+  id: '55555555-5555-4555-8555-555555555555',
+  kind: 'WORK_PHOTO',
+  state: 'READY',
+  position: 0,
+  previewUrl: '/api/images/55555555-5555-4555-8555-555555555555',
+  fullUrl: null,
+  width: 640,
+  height: 480,
+};
+function product(overrides: Record<string, unknown> = {}) {
   return {
     id: productId,
     publicId: 'draftwork01',
     sellerProfileId: '44444444-4444-4444-8444-444444444444',
     categoryId,
     title: 'Saved title',
-    story: '',
+    story: null,
     technique: 'Oil',
-    materials: '',
-    dimensions: '',
-    weight: null,
+    materials: null,
+    dimensions: null,
     year: null,
     condition: null,
-    uniqueness: '',
+    uniqueness: null,
     provenance: null,
-    city: null,
-    packaging: null,
     deliveryInfo: null,
     publishedAt: null,
     status: 'DRAFT',
-    images: [],
+    contentVersion: 2,
+    publicationReady: false,
+    images: [coverImage],
+    storyImages: [],
+    storyBlocks: [],
+    lastModerationReason: null,
     createdAt: '2026-09-27T00:00:00.000Z',
     updatedAt: '2026-09-28T00:00:00.000Z',
+    ...overrides,
   };
 }
-
-function cabinetWork(status: 'DRAFT' | 'PENDING_REVIEW') {
+function cabinetWork(overrides: Record<string, unknown> = {}) {
   return {
     id: productId,
     publicId: 'draftwork01',
-    title: status === 'DRAFT' ? 'Saved title' : 'Normalized title',
-    status,
-    editingRevisionStatus: status === 'DRAFT' ? 'DRAFT' : null,
+    title: 'Saved title',
+    status: 'DRAFT',
+    contentVersion: 2,
+    publicationReady: false,
     updatedAt: '2026-09-28T00:00:00.000Z',
-    moderationMessage: status === 'PENDING_REVIEW' ? 'Проверьте подпись' : null,
-    coverImage:
-      status === 'PENDING_REVIEW'
-        ? {
-            id: '55555555-5555-4555-8555-555555555555',
-            position: 0,
-            url: '/api/images/55555555-5555-4555-8555-555555555555',
-            mimeType: 'image/png',
-            byteLength: 4,
-            checksum: 'a'.repeat(64),
-            width: null,
-            height: null,
-          }
-        : null,
+    moderationMessage: null,
+    coverImage,
+    ...overrides,
+  };
+}
+function cabinetPage(overrides: Record<string, unknown> = {}) {
+  return {
+    works: [cabinetWork(overrides)],
+    pagination: { page: 1, limit: 20, hasMore: false },
   };
 }
 
@@ -344,7 +368,7 @@ function mount() {
         { client: queryClient },
         createElement(PublicProbe),
         createElement(AuthorCabinetScreen),
-        createElement(ProductDraftScreen, { productId }),
+        createElement(ProductDraftScreen, { productId, stepParam: '1' }),
       ),
     );
   });
@@ -374,45 +398,53 @@ async function until(
 
 beforeEach(() => {
   harness.publicReads.count = 0;
+  harness.auth.isAuthenticated = true;
   harness.listCategories.mockReset();
   harness.getProduct.mockReset();
   harness.updateProduct.mockReset();
+  harness.withdrawProduct.mockReset();
   harness.getMyProfile.mockReset();
   harness.listCabinetWorks.mockReset();
+  harness.getImage.mockReset();
+  harness.getImage.mockResolvedValue(
+    new Blob(['photo'], { type: 'image/png' }),
+  );
+  Object.assign(URL, {
+    createObjectURL: vi.fn(() => 'blob:private-work'),
+    revokeObjectURL: vi.fn(),
+  });
   harness.listCategories.mockResolvedValue({
-    categories: [{ id: categoryId, slug: 'painting', name: 'Painting' }],
+    categories: [
+      { id: categoryId, slug: 'painting', name: 'Painting', active: true },
+    ],
   });
-  harness.getProduct.mockResolvedValue({
-    product: product(),
-    editingRevision: {
-      id: '22222222-2222-4222-8222-222222222222',
-      version: 1,
-      status: 'DRAFT',
-      updatedAt: '2026-09-27T00:00:00.000Z',
-    },
-    creationIntro: null,
-    creationSteps: [],
-    lastModerationReason: null,
-  });
+  harness.getProduct.mockResolvedValue({ product: product() });
   harness.getMyProfile.mockResolvedValue({
     sellerProfile: {
       id: '44444444-4444-4444-8444-444444444444',
+      userId: '11111111-1111-4111-8111-111111111112',
       slug: 'author',
       fullName: 'Author Name',
       status: 'APPROVED',
+      contentVersion: 4,
+      publicationReady: true,
+      country: 'BY',
+      city: null,
+      discipline: 'Ceramics',
+      biography: 'Maker',
+      telegramUrl: null,
+      instagramUrl: null,
+      websiteUrl: null,
+      publicEmail: null,
+      showContactsToBuyer: true,
+      avatar: null,
+      profilePhotoUrl: null,
+      lastModerationReason: null,
+      createdAt: '2026-09-27T00:00:00.000Z',
       updatedAt: '2026-09-27T00:00:00.000Z',
     },
-    editingRevision: null,
   });
-  let cabinetCalls = 0;
-  harness.listCabinetWorks.mockImplementation(async () => {
-    cabinetCalls += 1;
-    return {
-      works: [cabinetWork(cabinetCalls === 1 ? 'DRAFT' : 'PENDING_REVIEW')],
-      pagination: { page: 1, limit: 20, total: 1 },
-    };
-  });
-  harness.updateProduct.mockResolvedValue({ product: product() });
+  harness.listCabinetWorks.mockResolvedValue(cabinetPage());
 });
 
 afterEach(() => {
@@ -420,7 +452,39 @@ afterEach(() => {
 });
 
 describe('owner work cache', () => {
-  it('updates the retained cabinet after a work save and refreshes public work queries', async () => {
+  async function beginSave(view: ReturnType<typeof mount>) {
+    await until(
+      view.container,
+      () =>
+        view.container.querySelector('[aria-label="Название"]') !== null &&
+        view.container.textContent?.includes('Черновик') === true,
+      'cabinet and editor',
+    );
+    setInput(view.container, 'Название', 'New title');
+    await until(
+      view.container,
+      () =>
+        [...view.container.querySelectorAll('button')].some(
+          (button) =>
+            button.textContent === 'Сохранить и продолжить' && !button.disabled,
+        ),
+      'save action',
+    );
+    const save = [...view.container.querySelectorAll('button')].find(
+      (button) => button.textContent === 'Сохранить и продолжить',
+    );
+    act(() => save?.click());
+    await until(
+      view.container,
+      () => harness.updateProduct.mock.calls.length === 1,
+      'actual versioned save request',
+    );
+    expect(harness.updateProduct).toHaveBeenCalledWith(
+      productId,
+      expect.objectContaining({ title: 'New title', expectedVersion: 2 }),
+    );
+  }
+  it('updates the retained cabinet and owner detail after a private draft save without churning public caches', async () => {
     let resolveSave: (value: {
       product: ReturnType<typeof product>;
     }) => void = () => undefined;
@@ -431,50 +495,98 @@ describe('owner work cache', () => {
         }),
     );
     const view = mount();
-    await until(
-      view.container,
-      () =>
-        view.container.textContent?.includes('Черновик') === true &&
-        [...view.container.querySelectorAll('button')].some(
-          (button) => button.textContent === 'Сохранить изменения',
-        ),
-      'cabinet and editor',
-    );
+    await beginSave(view);
     const publicReads = harness.publicReads.count;
-    const save = [...view.container.querySelectorAll('button')].find(
-      (button) => button.textContent === 'Сохранить изменения',
+    harness.listCabinetWorks.mockResolvedValue(
+      cabinetPage({ title: 'Normalized title', contentVersion: 3 }),
     );
-    act(() => save?.click());
-    await flush();
     await act(async () => {
       resolveSave({
-        product: {
-          ...product(),
-          title: 'Normalized title',
-          status: 'PENDING_REVIEW',
-        },
+        product: product({ title: 'Normalized title', contentVersion: 3 }),
       });
       await Promise.resolve();
     });
     await until(
       view.container,
-      () => view.container.textContent?.includes('На модерации') === true,
-      'cabinet status',
+      () => view.container.textContent?.includes('Normalized title') === true,
+      'updated retained cabinet',
     );
-    expect(view.container.textContent).toContain('Normalized title');
-    expect(view.container.textContent).toContain('Проверьте подпись');
-    expect(view.container.textContent).toContain('Normalized title');
+    expect(view.container.textContent).toContain('Черновик');
     expect(view.container.textContent).not.toContain(
       'Обложка работы не добавлена',
     );
-    expect(harness.publicReads.count).toBeGreaterThan(publicReads);
+    expect(
+      view.queryClient.getQueryData(ownerWorkKeys.detail(productId)),
+    ).toMatchObject({
+      product: { title: 'Normalized title', contentVersion: 3 },
+    });
+    expect(harness.listCabinetWorks.mock.calls.length).toBe(2);
+    expect(harness.publicReads.count).toBe(publicReads);
     expect(view.queryClient.getQueryData(['portfolio-works'])).toEqual({
       marker: true,
     });
     view.unmount();
   });
-
-  it('does not refetch the cabinet after the session is cleared', async () => {
+  it('refreshes public queries on an actual withdrawal, but preserves the current draft and cover', async () => {
+    harness.getProduct.mockResolvedValue({
+      product: product({
+        status: 'APPROVED',
+        publicationReady: true,
+        publishedAt: '2026-09-28T00:00:00.000Z',
+      }),
+    });
+    harness.listCabinetWorks.mockResolvedValue(
+      cabinetPage({ status: 'APPROVED', publicationReady: true }),
+    );
+    const view = mount();
+    await until(
+      view.container,
+      () =>
+        [...view.container.querySelectorAll('button')].some(
+          (button) => button.textContent === 'Снять и редактировать',
+        ),
+      'withdraw action',
+    );
+    const publicReads = harness.publicReads.count;
+    harness.withdrawProduct.mockResolvedValue({
+      product: product({ contentVersion: 3 }),
+    });
+    harness.listCabinetWorks.mockResolvedValue(
+      cabinetPage({ contentVersion: 3 }),
+    );
+    act(() =>
+      [...view.container.querySelectorAll('button')]
+        .find((button) => button.textContent === 'Снять и редактировать')
+        ?.click(),
+    );
+    await until(
+      view.container,
+      () => view.container.querySelector('[role="dialog"]') !== null,
+      'withdraw confirmation',
+    );
+    act(() =>
+      [
+        ...view.container.querySelectorAll<HTMLButtonElement>(
+          '[role="dialog"] button',
+        ),
+      ]
+        .find((button) => button.textContent === 'Снять и редактировать')
+        ?.click(),
+    );
+    await until(
+      view.container,
+      () => harness.publicReads.count > publicReads,
+      'public refresh after withdrawal',
+    );
+    expect(harness.withdrawProduct).toHaveBeenCalledWith(productId, 2);
+    expect(
+      view.queryClient.getQueryData(ownerWorkKeys.detail(productId)),
+    ).toMatchObject({
+      product: { status: 'DRAFT', contentVersion: 3, images: [coverImage] },
+    });
+    view.unmount();
+  });
+  it('does not rehydrate or refetch the cabinet from a late save after clearing the session', async () => {
     let resolveSave: (value: {
       product: ReturnType<typeof product>;
     }) => void = () => undefined;
@@ -485,26 +597,27 @@ describe('owner work cache', () => {
         }),
     );
     const view = mount();
-    await until(
-      view.container,
-      () => view.container.textContent?.includes('Черновик') === true,
-      'cabinet',
-    );
-    const reads = harness.listCabinetWorks.mock.calls.length;
-    view.queryClient.setQueryData(['user', 'me'], null);
-    const save = [...view.container.querySelectorAll('button')].find(
-      (button) => button.textContent === 'Сохранить изменения',
-    );
-    act(() => save?.click());
-    await flush();
+    await beginSave(view);
+    harness.auth.isAuthenticated = false;
     await act(async () => {
-      resolveSave({ product: { ...product(), status: 'PENDING_REVIEW' } });
+      await clearAuthenticatedSession(view.queryClient);
+    });
+    const reads = harness.listCabinetWorks.mock.calls.length;
+    await act(async () => {
+      resolveSave({
+        product: product({ title: 'Late private content', contentVersion: 3 }),
+      });
       await Promise.resolve();
     });
     await flush();
     expect(harness.listCabinetWorks.mock.calls.length).toBe(reads);
-    expect(view.container.textContent).toContain('Черновик');
-    expect(view.container.textContent).not.toContain('На модерации');
+    expect(
+      view.queryClient.getQueryData(ownerWorkKeys.detail(productId)),
+    ).toBeUndefined();
+    expect(
+      view.queryClient.getQueryData(ownerWorkKeys.cabinet),
+    ).toBeUndefined();
+    expect(view.container.textContent).not.toContain('Late private content');
     view.unmount();
   });
 });

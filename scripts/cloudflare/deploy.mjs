@@ -12,16 +12,16 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   authMailBudgets,
-  optionalAuthPolicySettings,
+  optionalPolicySettings,
   workerSecrets,
   optionalContainerSettings,
 } from '../../deploy/cloudflare/src/environment.ts';
 import {
   containerReleaseReady,
   databaseGuardFailure,
-  nicknameGateSql,
 } from '../../deploy/cloudflare/src/release-gate.ts';
 import {
+  baselineGateSql,
   configPath,
   configureTickSchedule,
   deploymentConfig,
@@ -35,7 +35,7 @@ const GATE_ONLY_ENV = [
   ...workerSecrets,
   ...optionalContainerSettings,
   ...authMailBudgets,
-  ...optionalAuthPolicySettings,
+  ...optionalPolicySettings,
   'DATABASE_URL_UNPOOLED',
   'NEON_DIRECT_URL',
   'CLOUDFLARE_API_TOKEN',
@@ -167,7 +167,7 @@ export function writeProductionConfig(rules, env = process.env) {
   full.env.production.vars.SERVICE_RULES_CONTACT = contact;
   full.env.production.vars.SERVICE_RULES_TEXT = text;
   const { vars } = full.env.production;
-  for (const name of [...authMailBudgets, ...optionalAuthPolicySettings]) {
+  for (const name of [...authMailBudgets, ...optionalPolicySettings]) {
     // --keep-vars preserves omitted bindings. Explicitly clear removed overrides.
     vars[name] = env[name] || vars[name] || '';
   }
@@ -288,13 +288,13 @@ export function runDirectSql(sql, databaseUrl) {
       throw new Error(
         'Migration refused because other database sessions can still commit',
       );
-    if (failure === 'nicknames')
+    if (failure === 'author-slug')
       throw new Error(
-        'Opening access refused because account and profile nicknames differ',
+        'Opening access refused because an approved author has no canonical account slug',
       );
     if (failure === 'migration')
       throw new Error(
-        'Opening access refused because the slug migration is not recorded',
+        'Opening access refused because a baseline migration is not recorded',
       );
     throw new Error('Database guard failed; inspect on a trusted machine');
   }
@@ -472,7 +472,7 @@ function main() {
           'Opening access requires NEON_DIRECT_URL; value is not logged',
         );
       assertClosedRelease(releaseId, file);
-      runDirectSql(nicknameGateSql, process.env.NEON_DIRECT_URL);
+      runDirectSql(baselineGateSql, process.env.NEON_DIRECT_URL);
     }
     execFileSync('pnpm', ['cloudflare:check'], {
       cwd: root,

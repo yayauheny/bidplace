@@ -10,7 +10,6 @@ import { z } from 'zod';
 import { normalizeInstagram, normalizeTelegram } from './contact-normalization';
 
 type PublicLinkField =
-  | 'socialLink'
   | 'telegramUrl'
   | 'instagramUrl'
   | 'websiteUrl'
@@ -19,7 +18,6 @@ type PublicLinkField =
 export type ProfileFieldErrors = Partial<Record<PublicLinkField, string>>;
 
 const profileDraftErrorFields = [
-  'socialLink',
   'telegramUrl',
   'instagramUrl',
   'websiteUrl',
@@ -62,16 +60,13 @@ export const profileDraftFieldsSchema = z
     slug: z.string(),
     fullName: z.string(),
     discipline: z.string(),
-    directionCategoryIds: z.array(z.string()),
     country: z.string(),
     city: z.string(),
-    practice: z.string(),
-    socialLink: z.string(),
     telegramUrl: z.string(),
     instagramUrl: z.string(),
     websiteUrl: z.string(),
     publicEmail: z.string(),
-    shortDescription: z.string(),
+    biography: z.string(),
   })
   .strict();
 
@@ -83,12 +78,6 @@ export const profileDraftSchema = profileDraftFieldsSchema
       .trim()
       .toUpperCase()
       .refine((v) => !v || isCountryCode(v), 'Выберите страну из списка'),
-    socialLink: z
-      .string()
-      .refine(
-        acceptsOptionalPublicLink,
-        'Введите HTTPS-ссылку, начиная с https://',
-      ),
     telegramUrl: z
       .string()
       .refine(
@@ -117,21 +106,17 @@ export const emptyProfileDraft: z.input<typeof profileDraftSchema> = {
   slug: '',
   fullName: '',
   discipline: '',
-  directionCategoryIds: [],
   country: '',
   city: '',
-  practice: '',
-  socialLink: '',
   telegramUrl: '',
   instagramUrl: '',
   websiteUrl: '',
   publicEmail: '',
-  shortDescription: '',
+  biography: '',
 };
 
 export function getProfileFieldErrors(fields: {
   city: string;
-  socialLink: string;
   telegramUrl: string;
   instagramUrl: string;
   websiteUrl: string;

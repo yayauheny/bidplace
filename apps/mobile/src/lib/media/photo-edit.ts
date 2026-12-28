@@ -1,4 +1,5 @@
-import type { PhotoCrop } from '@bidplace/contracts';
+import { randomUUID } from 'expo-crypto';
+export type PhotoCrop = { x: number; y: number; width: number; height: number };
 import { deleteGeneratedImage } from './temporary-image';
 import { Platform } from 'react-native';
 import {
@@ -58,7 +59,7 @@ export async function localPhotoBlob(blob: Blob) {
   const { File, Paths } = await import('expo-file-system');
   const file = new File(
     Paths.cache,
-    `photo-${crypto.randomUUID()}.${blob.type === 'image/png' ? 'png' : 'jpg'}`,
+    `photo-${randomUUID()}.${blob.type === 'image/png' ? 'png' : 'jpg'}`,
   );
   file.write(new Uint8Array(await blob.arrayBuffer()));
   return {
@@ -72,12 +73,11 @@ export async function localPhotoBlob(blob: Blob) {
 export async function preparePhotoEdit(
   input: ImageUploadInput,
   edit: PhotoEdit,
-  purpose: 'work' | 'avatar',
 ) {
   const source = await readImageUpload(input, 25 * 1024 * 1024);
   const transforms =
     edit.rotate !== 0 || edit.flipHorizontal || edit.flipVertical;
-  if (!transforms && (purpose === 'work' || !edit.crop))
+  if (!transforms && !edit.crop)
     return { input, blob: source, dispose: () => undefined };
   if (!input.width || !input.height)
     throw new ImagePreparationError('INVALID_DIMENSIONS');
@@ -91,7 +91,7 @@ export async function preparePhotoEdit(
     if (edit.flipVertical) context.flip(FlipType.Vertical);
     if (edit.rotate) context.rotate(edit.rotate);
     const size = transformedPhotoSize(input.width, input.height, edit.rotate);
-    if (purpose === 'avatar' && edit.crop)
+    if (edit.crop)
       context.crop(photoPixelCrop(edit.crop, size.width, size.height));
     const rendered = await context.renderAsync();
     try {

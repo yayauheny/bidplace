@@ -10,8 +10,7 @@ export type WorkCoverCardGridItem = {
     publicId: string;
     title: string;
     images: Array<{
-      url: string;
-      crop?: import('@bidplace/contracts').PhotoCrop | null;
+      previewUrl: string;
       width?: number | null;
       height?: number | null;
     }>;
@@ -80,7 +79,7 @@ function WorkCoverGridCard({
     <WorkCoverCard
       variant={variant}
       href={`/product/${item.work.publicId}`}
-      imageUrl={image?.url ?? ''}
+      imageUrl={image?.previewUrl ?? ''}
       imagePresentation={image}
       imageLabel={item.work.title}
       title={item.work.title}

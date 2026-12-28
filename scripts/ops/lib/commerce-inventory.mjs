@@ -109,7 +109,7 @@ export async function collectInventory(prisma) {
       countBy(prisma.order, 'status'),
       prisma.listing.findMany({
         where: { status: { in: DECISION_STATUSES } },
-        select: { id: true, status: true, productId: true },
+        select: { id: true, status: true, workId: true },
         orderBy: [{ status: 'asc' }, { id: 'asc' }],
       }),
     ]);

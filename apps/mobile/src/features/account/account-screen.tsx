@@ -49,11 +49,7 @@ function accountCta(status: string | null): {
 } | null {
   if (status === null)
     return { label: 'Стать автором', href: '/profile?intro=1' };
-  if (
-    status === 'DRAFT' ||
-    status === 'CHANGES_REQUESTED' ||
-    status === 'REJECTED'
-  ) {
+  if (status === 'DRAFT') {
     return { label: 'Продолжить заявку', href: '/profile' };
   }
   if (status === 'PENDING_REVIEW') {
@@ -78,10 +74,10 @@ export function AccountScreen() {
 
   const approved = capability.status === 'APPROVED';
   const suspended = capability.status === 'SUSPENDED';
-  // Опубликованная identity живёт только в публичном author кэше; owner DTO
-  // несёт editing overlay (seller-profile.mapper) и для identity не читается.
+  const publiclyReady =
+    approved && capability.profile?.publicationReady === true;
   const identity = useAccountPublicIdentity({
-    enabled: approved,
+    enabled: publiclyReady,
     slug: capability.profile?.slug ?? null,
   });
 
@@ -134,22 +130,26 @@ export function AccountScreen() {
     : undefined;
   const columns = gridColumnsFromWidth(gridWidth, GRID_POLICY);
 
-  // Identity: APPROVED → публичная published (A, не editing B); иначе аккаунт.
-  const publishedAuthor = approved ? identity.author : null;
+  const publishedAuthor = publiclyReady ? identity.author : null;
   // Нет displayName/публикованного имени — primary остаётся один @slug,
   // дублирующей secondary-строки не выводим.
   const displayName =
-    publishedAuthor?.fullName ?? (approved ? null : user?.displayName) ?? null;
-  const identitySlug = publishedAuthor?.slug ?? (approved ? null : accountSlug);
+    publishedAuthor?.fullName ??
+    (approved && !publiclyReady
+      ? capability.profile?.fullName
+      : user?.displayName) ??
+    null;
+  const identitySlug =
+    publishedAuthor?.slug ??
+    (publiclyReady ? null : (ownerSlug ?? accountSlug));
   const name: string =
     displayName ?? (identitySlug ? `@${identitySlug}` : 'Личный аккаунт');
   const handle = displayName ? identitySlug : null;
   const photoUrl = publishedAuthor ? publishedAuthor.profilePhotoUrl : null;
-  const sharePath =
-    publishedAuthor?.sharePath ??
-    ((ownerSlug ?? accountSlug)
-      ? authorSharePath(ownerSlug ?? accountSlug ?? '')
-      : null);
+  const sharePath = publiclyReady
+    ? (publishedAuthor?.sharePath ??
+      (ownerSlug ? authorSharePath(ownerSlug) : null))
+    : null;
 
   return (
     <FormPageShell variant="account">
@@ -190,12 +190,13 @@ export function AccountScreen() {
             <FigmaButton
               label="Сделки"
               variant="outline"
-              onPress={() => router.push('/account/deals')}
+              disabled
+              onPress={() => undefined}
             />
           </View>
         </View>
 
-        {approved && identity.isLoading ? (
+        {publiclyReady && identity.isLoading ? (
           // Transient loading сохраняет геометрию identity-блока.
           <View
             style={{
@@ -230,7 +231,7 @@ export function AccountScreen() {
               />
             </View>
           </View>
-        ) : approved && identity.isError ? (
+        ) : publiclyReady && identity.isError ? (
           // Локальная ошибка identity: retry рядом, кабинет работает дальше.
           <View
             style={{
@@ -275,6 +276,11 @@ export function AccountScreen() {
             }
           />
         )}
+        {approved && !publiclyReady ? (
+          <AppText role="bodySmall" tone="secondary">
+            Профиль готовится к публикации
+          </AppText>
+        ) : null}
         {suspended ? (
           <AppText role="bodySmall" tone="danger">
             Профиль ограничен
@@ -309,9 +315,15 @@ export function AccountScreen() {
                     isSuspended={suspended}
                     visibilityPending={visibility.mutation.isPending}
                     onHide={() =>
-                      void visibility.begin({ workId: work.id, action: 'hide' })
+                      void visibility.begin({
+                        workId: work.id,
+                        action: 'hide',
+                        expectedVersion: work.contentVersion,
+                      })
                     }
-                    onRestore={() => visibility.restore(work.id)}
+                    onRestore={() =>
+                      visibility.restore(work.id, work.contentVersion)
+                    }
                   />
                 )}
               />
@@ -384,11 +396,11 @@ export function AccountScreen() {
       <AppDialog
         open={claimNoticeOpen}
         title="Поделиться профилем"
-        description="Чтобы поделиться публичной ссылкой, сначала выберите никнейм в профиле автора."
+        description="Ссылка станет доступна, когда профиль автора будет опубликован."
         onClose={() => setClaimNoticeOpen(false)}
       >
         <FigmaButton
-          label="Выбрать никнейм"
+          label="Открыть профиль"
           variant="solid"
           size="matrix"
           width="full"

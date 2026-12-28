@@ -1,5 +1,5 @@
-import type { MediaPurpose } from '@bidplace/database';
-import type { RawImageUpload } from './image-policy';
+import type { MediaKind } from '@bidplace/database';
+import type { RawImageUpload } from './image-upload-policy';
 
 export type ProcessedMedia = {
   variant: 'SOURCE' | 'PREVIEW' | 'FULL';
@@ -14,7 +14,10 @@ export type ProcessedMedia = {
 export abstract class ImageProcessor {
   abstract process(
     file: RawImageUpload,
-    purpose: MediaPurpose,
-    preserveSource?: boolean,
+    kind: MediaKind,
   ): Promise<ProcessedMedia[]>;
+  abstract derivative(
+    bytes: Buffer,
+    variant: 'PREVIEW' | 'FULL',
+  ): Promise<ProcessedMedia>;
 }

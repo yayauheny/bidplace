@@ -22,4 +22,12 @@ describe('integration database bootstrap', () => {
       'Refusing to use non-test integration database "bidplace"',
     );
   });
+
+  it.each([
+    'postgresql://synthetic:synthetic@db.example.invalid/bidplace_integration?schema=public',
+    'postgresql://synthetic:synthetic@localhost/bidplace_integration?host=db.example.invalid',
+  ])('refuses remote targets even when the database name looks disposable', async (url) => {
+    process.env.INTEGRATION_DATABASE_URL = url;
+    await expect(createIntegrationDatabaseContext()).rejects.toThrow('Loopback integration database required');
+  });
 });

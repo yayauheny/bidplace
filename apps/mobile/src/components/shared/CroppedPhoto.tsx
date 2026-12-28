@@ -3,8 +3,8 @@ import { View } from 'react-native';
 import {
   transformedPhotoSize,
   type PhotoEdit,
+  type PhotoCrop,
 } from '../../lib/media/photo-edit';
-import type { PhotoCrop } from '@bidplace/contracts';
 import { ResilientRemoteImage } from '../ui';
 
 export function croppedPhotoGeometry(

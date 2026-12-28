@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TickService } from '../../src/core/tick/tick.service';
 import { createHttpTestApp, type HttpTestApp } from './http-test-app';
 import {
@@ -11,16 +11,20 @@ const secret = 'synthetic-internal-tick-test-key-32';
 let database: IntegrationDatabaseContext;
 let http: HttpTestApp;
 let tick: TickService;
+const tickResponseSchema = z.object({
+  skipped: z.boolean(),
+  jobs: z.array(z.object({ name: z.string(), processed: z.number(), failed: z.boolean() })),
+});
 beforeAll(async () => {
-  vi.stubEnv('INTERNAL_TICK_SECRET', secret);
   database = await createIntegrationDatabaseContext();
-  http = await createHttpTestApp(database.databaseUrl);
+  http = await createHttpTestApp(database.databaseUrl, undefined, {
+    env: { INTERNAL_TICK_SECRET: secret },
+  });
   tick = http.app.get(TickService, { strict: false });
 });
 afterAll(async () => {
   await http?.close();
   await database?.cleanup();
-  vi.unstubAllEnvs();
 });
 function request(
   path = '/api/internal/tick',
@@ -43,17 +47,14 @@ describe('private tick HTTP and database boundary', () => {
     expect(await tick.lastSucceededAt()).toBeNull();
     const first = await request('/api/internal/tick', secret);
     expect(first.status).toBe(200);
-    expect(await first.json()).toEqual({
-      skipped: false,
-      jobs: [
-        { name: 'antifraud-cleanup', processed: 0, failed: false },
-        { name: 'notifications.send', processed: 0, failed: false },
-        { name: 'commerce.activate', processed: 0, failed: false },
-        { name: 'commerce.close', processed: 0, failed: false },
-        { name: 'commerce.offers', processed: 0, failed: false },
-        { name: 'commerce.reminders', processed: 0, failed: false },
-      ],
-    });
+    const body = tickResponseSchema.parse(await first.json());
+    expect(body.skipped).toBe(false);
+    expect(body.jobs).toHaveLength(3);
+    expect(body.jobs).toEqual(expect.arrayContaining([
+      { name: 'antifraud-cleanup', processed: 0, failed: false },
+      { name: 'auth-challenge-cleanup', processed: 0, failed: false },
+      { name: 'media', processed: 0, failed: false },
+    ]));
     const at = await tick.lastSucceededAt();
     expect(at).toBeInstanceOf(Date);
     const [dbNow] = await database.prisma.$queryRaw<
@@ -99,18 +100,15 @@ describe('private tick HTTP and database boundary', () => {
     });
     const result = await request('/api/internal/tick', secret);
     expect(result.status).toBe(200);
-    expect(await result.json()).toEqual({
-      skipped: false,
-      jobs: [
-        { name: 'antifraud-cleanup', processed: 0, failed: false },
-        { name: 'notifications.send', processed: 0, failed: false },
-        { name: 'commerce.activate', processed: 0, failed: false },
-        { name: 'commerce.close', processed: 0, failed: false },
-        { name: 'commerce.offers', processed: 0, failed: false },
-        { name: 'commerce.reminders', processed: 0, failed: false },
-        { name: 'broken', processed: 0, failed: true },
-      ],
-    });
+    const body = tickResponseSchema.parse(await result.json());
+    expect(body.skipped).toBe(false);
+    expect(body.jobs).toHaveLength(4);
+    expect(body.jobs).toEqual(expect.arrayContaining([
+      { name: 'antifraud-cleanup', processed: 0, failed: false },
+      { name: 'auth-challenge-cleanup', processed: 0, failed: false },
+      { name: 'media', processed: 0, failed: false },
+      { name: 'broken', processed: 0, failed: true },
+    ]));
     expect(await tick.lastSucceededAt()).toEqual(before);
   });
 });

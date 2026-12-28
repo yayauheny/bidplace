@@ -1,166 +1,89 @@
 import {
-  BadRequestException,
   Body,
   Controller,
   Get,
+  Header,
   Param,
-  Patch,
   ParseUUIDPipe,
+  Patch,
   Post,
-  Req,
-  Res,
-  UploadedFiles,
+  Query,
   UseGuards,
-  UseInterceptors,
 } from '@nestjs/common';
-import { Buffer } from 'node:buffer';
-import { FilesInterceptor } from '@nestjs/platform-express';
 import {
   sellerProfileCreateRequestSchema,
   sellerProfileUpdateRequestSchema,
+  versionRequestSchema,
+  sellerProductsQuerySchema,
+  type AuthPrincipal,
 } from '@bidplace/contracts';
-
-import {
-  SessionAuthGuard,
-  CurrentUser,
-  OptionalSessionAuthGuard,
-  VerifiedEmailGuard,
-} from '../auth';
-import { RateLimit, RateLimitGuard } from '../antifraud';
-import {
-  getImageCacheControl,
-  productImageUploadLimits,
-  acceptSupportedUploadMimeType,
-  type RawImageUpload,
-  validateProductImageUploads,
-} from '../images/image-policy';
-import {
-  parseSellerProfileWriteBody,
-  type ContentTypeRequest,
-} from './seller-profile-write-body';
+import { SessionAuthGuard, CurrentUser, VerifiedEmailGuard } from '../auth';
+import { parseBody, parseQuery } from '../core/validation';
+import { ProductsService } from '../products/products.service';
+import { mutationActor } from '../products/product-write-guard';
 import { SellersService } from './sellers.service';
 
 @Controller()
+@UseGuards(SessionAuthGuard)
 export class SellersController {
-  constructor(private readonly sellers: SellersService) {}
-
-  @Get('seller/profile')
-  @UseGuards(SessionAuthGuard)
-  getMine(@CurrentUser() auth: { sub: string }) {
+  constructor(
+    private readonly sellers: SellersService,
+    private readonly products: ProductsService,
+  ) {}
+  @Get(['seller/profile', 'author/application'])
+  @Header('Cache-Control', 'private, no-store')
+  getMine(@CurrentUser() auth: AuthPrincipal) {
     return this.sellers.getMine(auth.sub);
   }
 
   @Post('seller/profile')
-  @UseGuards(SessionAuthGuard, VerifiedEmailGuard, RateLimitGuard)
-  @RateLimit({
-    keyPrefix: 'images:profile-photo-upload',
-    limit: 10,
-    windowMs: 60_000,
-    scope: 'user',
-  })
-  @UseInterceptors(
-    FilesInterceptor('profilePhoto', 1, {
-      limits: {
-        fileSize: productImageUploadLimits.maxFileBytes,
-        files: 1,
-      },
-      fileFilter: (_request, file, done) =>
-        acceptSupportedUploadMimeType(file.mimetype, done),
-    }),
-  )
-  async create(
-    @CurrentUser() auth: { sub: string },
-    @Req() request: ContentTypeRequest,
-    @Body() body: unknown,
-    @UploadedFiles() files: RawImageUpload[] = [],
-  ) {
-    if (!files.length) {
-      throw new BadRequestException('Profile photo is required');
-    }
-
-    const validatedFiles = await validateProductImageUploads(files);
-
+  @UseGuards(VerifiedEmailGuard)
+  create(@CurrentUser() auth: AuthPrincipal, @Body() body: unknown) {
     return this.sellers.create(
-      auth.sub,
-      parseSellerProfileWriteBody(
-        sellerProfileCreateRequestSchema,
-        body,
-        request,
-      ),
-      validatedFiles[0]!,
+      mutationActor(auth),
+      parseBody(sellerProfileCreateRequestSchema, body),
     );
   }
 
   @Patch('seller/profile')
-  @UseGuards(SessionAuthGuard, VerifiedEmailGuard, RateLimitGuard)
-  @RateLimit({
-    keyPrefix: 'images:profile-photo-upload',
-    limit: 10,
-    windowMs: 60_000,
-    scope: 'user',
-  })
-  @UseInterceptors(
-    FilesInterceptor('profilePhoto', 1, {
-      limits: {
-        fileSize: productImageUploadLimits.maxFileBytes,
-        files: 1,
-      },
-      fileFilter: (_request, file, done) =>
-        acceptSupportedUploadMimeType(file.mimetype, done),
-    }),
-  )
-  async update(
-    @CurrentUser() auth: { sub: string },
-    @Req() request: ContentTypeRequest,
-    @Body() body: unknown,
-    @UploadedFiles() files: RawImageUpload[] = [],
-  ) {
+  @UseGuards(VerifiedEmailGuard)
+  update(@CurrentUser() auth: AuthPrincipal, @Body() body: unknown) {
     return this.sellers.update(
-      auth.sub,
-      parseSellerProfileWriteBody(
-        sellerProfileUpdateRequestSchema,
-        body,
-        request,
-      ),
-      files.length ? (await validateProductImageUploads(files))[0] : undefined,
+      mutationActor(auth),
+      parseBody(sellerProfileUpdateRequestSchema, body),
+    );
+  }
+
+  @Post('author/application/submit')
+  @UseGuards(VerifiedEmailGuard)
+  submit(@CurrentUser() auth: AuthPrincipal, @Body() body: unknown) {
+    return this.sellers.submit(
+      mutationActor(auth),
+      parseBody(versionRequestSchema, body).expectedVersion,
+    );
+  }
+
+  @Post('seller/profile/withdraw')
+  @UseGuards(VerifiedEmailGuard)
+  withdraw(@CurrentUser() auth: AuthPrincipal, @Body() body: unknown) {
+    return this.sellers.withdraw(
+      mutationActor(auth),
+      parseBody(versionRequestSchema, body).expectedVersion,
     );
   }
 
   @Get('seller/products')
-  @UseGuards(SessionAuthGuard)
-  listProducts(@CurrentUser() auth: { sub: string }) {
-    return this.sellers.listProducts(auth.sub);
+  @Header('Cache-Control', 'private, no-store')
+  listProducts(@CurrentUser() auth: AuthPrincipal, @Query() query: unknown) {
+    const { page, limit } = parseQuery(sellerProductsQuerySchema, query);
+    return this.products.listProducts(auth.sub, page, limit);
   }
-
   @Get('seller/products/:id')
-  @UseGuards(SessionAuthGuard)
+  @Header('Cache-Control', 'private, no-store')
   getProduct(
-    @CurrentUser() auth: { sub: string },
+    @CurrentUser() auth: AuthPrincipal,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
   ) {
-    return this.sellers.getProduct(auth.sub, id);
-  }
-
-  @Get('sellers/:slug/photo')
-  @UseGuards(OptionalSessionAuthGuard)
-  async getPhoto(
-    @Param('slug') slug: string,
-    @CurrentUser() auth: { sub: string; role: string } | undefined,
-    @Res()
-    response: {
-      setHeader(name: string, value: string): void;
-      type(value: string): void;
-      send(value: Buffer): void;
-    },
-  ) {
-    const photo = await this.sellers.getPhoto(slug, auth?.sub, auth?.role);
-    response.setHeader(
-      'Cache-Control',
-      getImageCacheControl({
-        isPublic: photo.isPublic,
-      }),
-    );
-    response.type(photo.profilePhotoMimeType);
-    response.send(Buffer.from(photo.profilePhotoData));
+    return this.products.getProduct(auth.sub, id);
   }
 }

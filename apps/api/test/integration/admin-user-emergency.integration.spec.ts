@@ -1,18 +1,15 @@
-import { adminUsersLookupResponseSchema, adminUserStatusResponseSchema } from '@bidplace/contracts';
-import { randomUUID } from 'node:crypto';
-
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import type { PrismaClient } from '@bidplace/database';
-
+import { createHash, randomUUID } from 'node:crypto';
+import { hash } from 'argon2';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  adminUserStatusResponseSchema,
+  adminUsersLookupResponseSchema,
+} from '@bidplace/contracts';
+import { lockTradeMutationGate } from '../../src/core/database';
 import {
   createIntegrationDatabaseContext,
   type IntegrationDatabaseContext,
 } from './test-database';
-import {
-  createPermissionFixture,
-  fixturePasswordHash,
-  resetPermissionFixture,
-} from './permission-fixtures';
 import {
   createHttpTestApp,
   HttpTestClient,
@@ -21,217 +18,459 @@ import {
 
 let database: IntegrationDatabaseContext;
 let http: HttpTestApp;
-let prisma: PrismaClient;
+let adminClient: HttpTestClient;
+let adminId: string;
+let passwordHash: string;
+const password = 'Synthetic-password-123!';
+async function createUser(role: 'USER' | 'ADMIN' = 'USER') {
+  const key = randomUUID().replaceAll('-', '');
+  return database.prisma.user.create({
+    data: {
+      email: `${key}@admin-fixture.test`,
+      slug: `u${key}`,
+      role,
+      passwordHash,
+      emailVerifiedAt: new Date(),
+      displayName: 'Synthetic account',
+      contactPhone: '+375291234567',
+    },
+  });
+}
+let nextIp = 1;
+function client() {
+  return new HttpTestClient(
+    http.baseUrl,
+    'http://localhost:8081',
+    `192.0.2.${nextIp++}`,
+  );
+}
+async function login(user: { email: string }) {
+  const c = client();
+  expect(
+    (await c.post('/auth/login', { email: user.email, password })).status,
+  ).toBe(201);
+  return c;
+}
+async function challenge(user: { id: string; email: string }) {
+  return database.prisma.authChallenge.create({
+    data: {
+      purpose: 'LOGIN_EMAIL',
+      userId: user.id,
+      email: user.email,
+      flowBindingHash: createHash('sha256').update(randomUUID()).digest('hex'),
+      proofHash: createHash('sha256').update(randomUUID()).digest('hex'),
+      expiresAt: new Date(Date.now() + 60_000),
+    },
+  });
+}
 
 beforeAll(async () => {
   database = await createIntegrationDatabaseContext();
-  prisma = database.prisma;
+  passwordHash = await hash(password);
   http = await createHttpTestApp(database.databaseUrl);
-});
-
-afterEach(async () => resetPermissionFixture(prisma));
-
+  const admin = await createUser('ADMIN');
+  adminId = admin.id;
+  adminClient = await login(admin);
+}, 60_000);
 afterAll(async () => {
   await http?.close();
   await database?.cleanup();
 });
 
-async function createAdmin(): Promise<{
-  id: string;
-  email: string;
-  password: string;
-}> {
-  const user = await prisma.user.create({
-    data: {
-      email: `admin.emergency.${randomUUID()}@wave3.test`,
-      passwordHash: fixturePasswordHash,
-      displayName: 'Emergency admin',
-      role: 'admin',
-    },
-    select: { id: true, email: true },
-  });
-
-  return { ...user, password: 'password123' };
-}
-
-async function login(
-  client: HttpTestClient,
-  user: { email: string; password: string },
-): Promise<string> {
-  const response = await client.post('/auth/login', {
-    email: user.email,
-    password: user.password,
-  });
-  expect(response.status).toBe(201);
-  return response.headers.getSetCookie()[0]!;
-}
-
-describe('admin user emergency controls HTTP transport', () => {
-  it.each(['demoted', 'banned'] as const)('refuses queued session revoke after the admin is %s', async (revocation) => {
-    const fixture = await createPermissionFixture(prisma);
-    const admin = await createAdmin();
-    const client = new HttpTestClient(http.baseUrl, 'http://localhost:8081', revocation === 'demoted' ? '198.51.100.80' : '198.51.100.81');
-    await login(client, admin);
-    const before = await prisma.user.findUniqueOrThrow({ where: { id: fixture.buyer.id } });
-    let release!: () => void;
-    let acquired!: () => void;
-    const released = new Promise<void>((resolve) => { release = resolve; });
-    const ready = new Promise<void>((resolve) => { acquired = resolve; });
-    const holder = prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM users WHERE id = ${admin.id}::uuid FOR UPDATE`;
-      acquired();
-      await released;
-      await tx.user.update({ where: { id: admin.id }, data:
-        revocation === 'demoted' ? { role: 'user' } : { status: 'banned', sessionVersion: { increment: 1 } },
-      });
-    }, { timeout: 15_000 });
-    await ready;
-    const pending = client.post(`/admin/users/${fixture.buyer.id}/revoke-sessions`, { reason: 'Queued revoke' });
-    try {
-      await expect.poll(async () => {
-        const [row] = await prisma.$queryRaw<Array<{ waiting: boolean }>>`
-          SELECT EXISTS (
-            SELECT 1 FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
-            JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_stat_activity a ON a.pid = l.pid
-            WHERE c.relname = 'users' AND n.nspname = current_schema() AND a.wait_event_type = 'Lock'
-          ) AS waiting
-        `;
-        return row?.waiting;
-      }, { timeout: 5_000 }).toBe(true);
-    } finally {
-      release();
-      try {
-        await holder;
-      } finally {
-        await pending;
-      }
-    }
-    expect((await pending).status).toBe(403);
-    expect(await prisma.user.findUniqueOrThrow({ where: { id: fixture.buyer.id } })).toEqual(before);
-    expect(await prisma.auditEvent.count({ where: { targetId: fixture.buyer.id } })).toBe(0);
-  });
-
-  it('looks up users, bans and unbans with session invalidation', async () => {
-    const fixture = await createPermissionFixture(prisma);
-    const admin = await createAdmin();
-    const client = new HttpTestClient(http.baseUrl, 'http://localhost:8081');
-
-    await login(client, admin);
-
-    const lookup = await client.get(
-      `/admin/users?email=${encodeURIComponent(fixture.buyer.email)}`,
+describe('real admin account controls', () => {
+  it('requires an active admin, exact email lookup and no-store without leaking private contact/password', async () => {
+    const user = await createUser();
+    const ordinary = await login(user);
+    expect(
+      (
+        await client().get(
+          `/admin/users?email=${encodeURIComponent(user.email)}`,
+        )
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await ordinary.get(
+          `/admin/users?email=${encodeURIComponent(user.email)}`,
+        )
+      ).status,
+    ).toBe(403);
+    const response = await adminClient.get(
+      `/admin/users?email=${encodeURIComponent(user.email.toUpperCase())}`,
     );
-    expect(lookup.status).toBe(200);
-    expect((adminUsersLookupResponseSchema.parse(await lookup.json())).users).toEqual([
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toContain('no-store');
+    const body = adminUsersLookupResponseSchema.parse(await response.json());
+    expect(body.users).toEqual([
       expect.objectContaining({
-        id: fixture.buyer.id,
-        email: fixture.buyer.email,
+        id: user.id,
+        email: user.email,
         status: 'active',
+        tradeBlockedAt: null,
+        tradeBlockReason: null,
       }),
     ]);
+    expect(JSON.stringify(body)).not.toContain(user.passwordHash!);
+    expect(JSON.stringify(body)).not.toContain(user.contactPhone!);
+    expect(
+      (await adminClient.get('/admin/users?email=absent@example.test')).status,
+    ).toBe(200);
+  });
 
-    const buyerClient = new HttpTestClient(http.baseUrl, 'http://localhost:8081');
-    const buyerCookie = await login(buyerClient, fixture.buyer);
-
-    const ban = await client.patch(`/admin/users/${fixture.buyer.id}/status`, {
-      status: 'banned',
-      reason: 'Abuse during pilot',
+  it('applies and releases a manual hold only once, without revoking sessions', async () => {
+    const user = await createUser();
+    const path = `/admin/users/${user.id}/trade-block`;
+    const first = await adminClient.patch(path, {
+      blocked: true,
+      reason: 'Manual review',
     });
-    expect(ban.status).toBe(200);
-    expect((adminUserStatusResponseSchema.parse(await ban.json())).status).toBe('banned');
-
-    const bannedLogin = await buyerClient.post('/auth/login', {
-      email: fixture.buyer.email,
-      password: fixture.buyer.password,
+    expect(first.status).toBe(200);
+    const blocked = adminUserStatusResponseSchema.parse(await first.json());
+    expect(blocked).toMatchObject({
+      status: 'active',
+      tradeBlockReason: 'Manual review',
     });
-    expect(bannedLogin.status).toBe(401);
-
-    const staleMe = await buyerClient.get('/auth/me', {
-      headers: { cookie: buyerCookie.split(';', 1)[0]! },
+    expect(blocked.tradeBlockedAt).not.toBeNull();
+    expect(
+      (
+        await adminClient.patch(path, {
+          blocked: true,
+          reason: 'Manual review',
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      await database.prisma.auditEvent.count({
+        where: { targetId: user.id, action: 'TRADE_BLOCKED' },
+      }),
+    ).toBe(1);
+    expect(
+      (await database.prisma.user.findUniqueOrThrow({ where: { id: user.id } }))
+        .sessionVersion,
+    ).toBe(user.sessionVersion);
+    const release = await adminClient.patch(path, {
+      blocked: false,
+      reason: 'Reviewed',
     });
-    expect(staleMe.status).toBe(401);
+    expect(
+      adminUserStatusResponseSchema.parse(await release.json()),
+    ).toMatchObject({ tradeBlockedAt: null, tradeBlockReason: null });
+    expect(
+      (await adminClient.patch(path, { blocked: false, reason: 'Reviewed' }))
+        .status,
+    ).toBe(200);
+    expect(
+      await database.prisma.auditEvent.count({
+        where: { targetId: user.id, action: 'TRADE_UNBLOCKED' },
+      }),
+    ).toBe(1);
+  });
 
-    const auditBan = await prisma.auditEvent.findFirst({
-      where: {
-        targetType: 'USER',
-        targetId: fixture.buyer.id,
-        newStatus: 'banned',
+  it('revokes sessions and outstanding account proofs exactly once even after retry', async () => {
+    const user = await createUser();
+    const ordinary = await login(user);
+    const proof = await challenge(user);
+    const path = `/admin/users/${user.id}/revoke-sessions`;
+    const body = { reason: 'Incident', idempotencyKey: randomUUID() };
+    expect((await adminClient.post(path, body)).status).toBe(200);
+    expect((await adminClient.post(path, body)).status).toBe(200);
+    expect(
+      (await adminClient.post(path, { ...body, reason: 'Changed reason' }))
+        .status,
+    ).toBe(409);
+    expect(
+      (await database.prisma.user.findUniqueOrThrow({ where: { id: user.id } }))
+        .sessionVersion,
+    ).toBe(user.sessionVersion + 1);
+    expect(
+      (
+        await database.prisma.authChallenge.findUniqueOrThrow({
+          where: { id: proof.id },
+        })
+      ).consumedAt,
+    ).not.toBeNull();
+    expect(
+      await database.prisma.auditEvent.count({
+        where: { targetId: user.id, action: 'SESSIONS_REVOKED' },
+      }),
+    ).toBe(1);
+    expect((await ordinary.get('/auth/me')).status).toBe(401);
+    expect(
+      (
+        await adminClient.post(`/admin/users/${adminId}/revoke-sessions`, {
+          ...body,
+          idempotencyKey: randomUUID(),
+        })
+      ).status,
+    ).toBe(403);
+  });
+
+  it('bans even with open trade facts, suspends the author, schedules exact revokes, and never auto restores on unban', async () => {
+    const user = await createUser();
+    const ordinary = await login(user);
+    const proof = await challenge(user);
+    const author = await database.prisma.author.create({
+      data: {
+        userId: user.id,
+        status: 'APPROVED',
+        fullName: 'Synthetic author',
+        country: 'BY',
+        bio: 'Synthetic biography',
+        discipline: 'Ceramics',
+        publishedAt: new Date(),
       },
     });
-    expect(auditBan?.reason).toBe('Abuse during pilot');
-
-    const unban = await client.patch(`/admin/users/${fixture.buyer.id}/status`, {
-      status: 'active',
-      reason: 'False positive',
+    const category = await database.prisma.category.findFirstOrThrow();
+    const work = await database.prisma.work.create({
+      data: {
+        authorId: author.id,
+        categoryId: category.id,
+        publicId: randomUUID().replaceAll('-', '').slice(0, 11),
+        title: 'Synthetic work',
+        status: 'APPROVED',
+        publishedAt: new Date(),
+      },
     });
-    expect(unban.status).toBe(200);
-
-    const loginAfterUnban = await buyerClient.post('/auth/login', {
-      email: fixture.buyer.email,
-      password: fixture.buyer.password,
+    const asset = await database.prisma.mediaAsset.create({
+      data: {
+        authorId: author.id,
+        workId: work.id,
+        kind: 'WORK_PHOTO',
+        state: 'READY',
+        position: 0,
+        generation: 1,
+      },
     });
-    expect(loginAfterUnban.status).toBe(201);
+    const checksum = 'a'.repeat(64);
+    const publicObject = await database.prisma.mediaObject.create({
+      data: {
+        assetId: asset.id,
+        tier: 'PUBLIC',
+        variant: 'PREVIEW',
+        pipelineVersion: 'p2',
+        publicationGeneration: 1,
+        objectKey: `assets/${asset.id}/g1/p2/preview.webp`,
+        publicUrl: `https://media.example.test/assets/${asset.id}/g1/p2/preview.webp`,
+        state: 'READY',
+        mimeType: 'image/webp',
+        byteLength: 1,
+        width: 1,
+        height: 1,
+        sha256: checksum,
+      },
+    });
+    const privateObject = await database.prisma.mediaObject.create({
+      data: {
+        assetId: asset.id,
+        tier: 'PRIVATE',
+        variant: 'PREVIEW',
+        pipelineVersion: 'p2',
+        objectKey: `private/${asset.id}/preview.webp`,
+        state: 'READY',
+        mimeType: 'image/webp',
+        byteLength: 1,
+        width: 1,
+        height: 1,
+        sha256: checksum,
+      },
+    });
+    const avatar = await database.prisma.mediaAsset.create({
+      data: {
+        authorId: author.id,
+        kind: 'AVATAR',
+        state: 'READY',
+        generation: 1,
+      },
+    });
+    for (const [assetId, variant] of [
+      [avatar.id, 'PREVIEW'],
+      [asset.id, 'FULL'],
+    ] as const)
+      await database.prisma.mediaObject.create({
+        data: {
+          assetId,
+          tier: 'PUBLIC',
+          variant,
+          pipelineVersion: 'p2',
+          publicationGeneration: 1,
+          objectKey: `assets/${assetId}/g1/p2/${variant.toLowerCase()}.webp`,
+          publicUrl: `https://media.example.test/assets/${assetId}/g1/p2/${variant.toLowerCase()}.webp`,
+          state: 'READY',
+          mimeType: 'image/webp',
+          byteLength: 1,
+          width: 1,
+          height: 1,
+          sha256: checksum,
+        },
+      });
+    const guest = client();
+    expect((await guest.get(`/authors/${user.slug}`)).status).toBe(200);
+    expect((await guest.get(`/works/${work.publicId}`)).status).toBe(200);
+    const listing = await database.prisma.listing.create({
+      data: {
+        workId: work.id,
+        type: 'FIXED',
+        status: 'LIVE',
+        currency: 'BYN',
+        priceMinor: 1000,
+        startsAt: new Date(),
+      },
+    });
+    await adminClient.patch(`/admin/users/${user.id}/trade-block`, {
+      blocked: true,
+      reason: 'Review',
+    });
+    const path = `/admin/users/${user.id}/status`;
+    expect(
+      (await adminClient.patch(path, { status: 'banned', reason: 'Abuse' }))
+        .status,
+    ).toBe(200);
+    expect(
+      (await adminClient.patch(path, { status: 'banned', reason: 'Abuse' }))
+        .status,
+    ).toBe(200);
+    expect(
+      (await database.prisma.user.findUniqueOrThrow({ where: { id: user.id } }))
+        .status,
+    ).toBe('BANNED');
+    expect(
+      await database.prisma.author.findUniqueOrThrow({
+        where: { id: author.id },
+      }),
+    ).toMatchObject({
+      status: 'SUSPENDED',
+      contentVersion: author.contentVersion + 1,
+    });
+    expect(
+      (
+        await database.prisma.mediaAsset.findUniqueOrThrow({
+          where: { id: asset.id },
+        })
+      ).generation,
+    ).toBe(2);
+    expect(
+      (
+        await database.prisma.mediaObject.findUniqueOrThrow({
+          where: { id: publicObject.id },
+        })
+      ).state,
+    ).toBe('DELETE_PENDING');
+    expect(
+      (
+        await database.prisma.mediaObject.findUniqueOrThrow({
+          where: { id: privateObject.id },
+        })
+      ).state,
+    ).toBe('READY');
+    expect(
+      await database.prisma.mediaJob.count({
+        where: { objectId: publicObject.id, action: 'REVOKE' },
+      }),
+    ).toBe(1);
+    expect(
+      (
+        await database.prisma.listing.findUniqueOrThrow({
+          where: { id: listing.id },
+        })
+      ).status,
+    ).toBe('LIVE');
+    expect(
+      await database.prisma.auditEvent.count({
+        where: { targetId: user.id, action: 'COMMERCE_REVIEW_REQUIRED' },
+      }),
+    ).toBe(1);
+    expect((await guest.get(`/authors/${user.slug}`)).status).toBe(404);
+    expect((await guest.get(`/works/${work.publicId}`)).status).toBe(404);
+    expect(
+      (await guest.get(`/images/${asset.id}?variant=PREVIEW&generation=1`))
+        .status,
+    ).toBe(404);
+    expect((await guest.get(`/works/${work.publicId}/lot`)).status).toBe(404);
+    expect(
+      (
+        await database.prisma.authChallenge.findUniqueOrThrow({
+          where: { id: proof.id },
+        })
+      ).consumedAt,
+    ).not.toBeNull();
+    expect((await ordinary.get('/auth/me')).status).toBe(401);
+    expect(
+      (
+        await adminClient.patch(path, {
+          status: 'active',
+          reason: 'Lift account ban',
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await database.prisma.author.findUniqueOrThrow({
+          where: { id: author.id },
+        })
+      ).status,
+    ).toBe('SUSPENDED');
+    expect(
+      (await database.prisma.user.findUniqueOrThrow({ where: { id: user.id } }))
+        .tradeBlockedAt,
+    ).not.toBeNull();
+    expect((await guest.get(`/authors/${user.slug}`)).status).toBe(404);
+    expect((await ordinary.get('/auth/me')).status).toBe(401);
   });
 
-  it('revokes sessions without changing user status', async () => {
-    const fixture = await createPermissionFixture(prisma);
-    const admin = await createAdmin();
-    const client = new HttpTestClient(http.baseUrl, 'http://localhost:8081');
-
-    await login(client, admin);
-
-    const buyerClient = new HttpTestClient(http.baseUrl, 'http://localhost:8081');
-    const buyerCookie = await login(buyerClient, fixture.buyer);
-
-    const revoke = await client.post(
-      `/admin/users/${fixture.buyer.id}/revoke-sessions`,
-      { reason: 'Compromised account' },
-    );
-    expect(revoke.status).toBe(201);
-    expect((adminUserStatusResponseSchema.parse(await revoke.json())).status).toBe('active');
-
-    const staleMe = await buyerClient.get('/auth/me', {
-      headers: { cookie: buyerCookie.split(';', 1)[0]! },
+  it('rechecks a queued admin session after the shared gate before mutating the user', async () => {
+    const admin = await createUser('ADMIN');
+    const c = await login(admin);
+    const target = await createUser();
+    let release!: () => void;
+    let acquired!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
     });
-    expect(staleMe.status).toBe(401);
-
-    const relogin = await buyerClient.post('/auth/login', {
-      email: fixture.buyer.email,
-      password: fixture.buyer.password,
+    const ready = new Promise<void>((resolve) => {
+      acquired = resolve;
     });
-    expect(relogin.status).toBe(201);
-  });
-
-  it('rejects banning another admin account', async () => {
-    const targetAdmin = await createAdmin();
-    const admin = await createAdmin();
-    const client = new HttpTestClient(http.baseUrl, 'http://localhost:8081');
-
-    await login(client, admin);
-
-    const ban = await client.patch(`/admin/users/${targetAdmin.id}/status`, {
-      status: 'banned',
-      reason: 'Attempt admin ban',
+    const holder = database.prisma.$transaction(async (tx) => {
+      await lockTradeMutationGate(tx);
+      acquired();
+      await held;
+      await tx.user.update({
+        where: { id: admin.id },
+        data: { sessionVersion: { increment: 1 } },
+      });
     });
-    expect(ban.status).toBe(403);
-  });
-
-  it('rejects self ban and self session revoke', async () => {
-    const admin = await createAdmin();
-    const client = new HttpTestClient(http.baseUrl, 'http://localhost:8081');
-
-    await login(client, admin);
-
-    const selfBan = await client.patch(`/admin/users/${admin.id}/status`, {
-      status: 'banned',
-      reason: 'Self ban',
+    await Promise.race([ready, holder]);
+    const pending = c.patch(`/admin/users/${target.id}/trade-block`, {
+      blocked: true,
+      reason: 'Stale actor',
     });
-    expect(selfBan.status).toBe(403);
-
-    const selfRevoke = await client.post(
-      `/admin/users/${admin.id}/revoke-sessions`,
-      { reason: 'Self revoke' },
-    );
-    expect(selfRevoke.status).toBe(403);
+    try {
+      await expect
+        .poll(
+          async () =>
+            (
+              await database.prisma.$queryRaw<
+                { waiting: boolean }[]
+              >`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted) AS waiting`
+            )[0]?.waiting,
+          { timeout: 2000 },
+        )
+        .toBe(true);
+    } finally {
+      release();
+      await holder;
+    }
+    expect((await pending).status).toBe(403);
+    expect(
+      (
+        await database.prisma.user.findUniqueOrThrow({
+          where: { id: target.id },
+        })
+      ).tradeBlockedAt,
+    ).toBeNull();
+    expect(
+      await database.prisma.auditEvent.count({
+        where: { targetId: target.id },
+      }),
+    ).toBe(0);
   });
 });

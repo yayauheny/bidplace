@@ -7,18 +7,11 @@ deploy-скрипта и ручного workflow совпадает: `main`. Б�
 ниже сохраняют историю и не являются обязательным deployment. Результаты:
 [deployment verification](../audits/current/14-CLOUDFLARE-DEPLOYMENT-VERIFICATION.md).
 
-## Тестовый production: демо-каталог
+## Демо-каталог
 
-Ручной workflow `Import demo catalog` (`.github/workflows/demo-catalog.yml`)
-запускается из `main` с `confirm=import-production-demo`. Он использует существующие
-secrets Environment `prod`, сначала выполняет dry run, затем добавляет 12 авторов
-и 48 работ с изображениями в private R2. Общая блокировка concurrency исключает
-параллельный production deploy. Скрипт: `pnpm ops:demo-catalog` (dry run),
-`pnpm ops:demo-catalog --apply --confirm-production` (запись). Среда оператора
-должна передать прямой `DATABASE_URL` и полный набор `S3_*`; dotenv не загружается.
-Повторный запуск сохраняет существующие записи и ручные правки. Локальный
-разрушающий `db:seed` для production не использовать. Данные и изображения
-являются демонстрационными; учётные записи без пароля используют `.invalid`.
+The legacy production demo-import workflow and CLI have been retired. The clean
+baseline seeds only its flat category catalog through a migration. Synthetic
+authors, media and accounts belong exclusively to disposable test databases.
 
 ## Текущий production path
 
@@ -336,8 +329,11 @@ Workers Paid включает 3 000 исходящих писем на акка�
 
 Перед каждым обычным deployment — backup и просмотр новых migrations, затем оператор
 на trusted machine запускает `pnpm cloudflare:migrate production --confirm-production` с отдельно безопасно
-переданным `DATABASE_URL` migration role. Для `20261008040000_add_user_slug`
-этот прежний порядок не использовать. Механизм ниже локальный: production не
+переданным `DATABASE_URL` migration role. Новый MVP baseline предназначен для
+чистой БД и не совместим со старой схемой: перед любым реальным переключением
+нужны проверенные backup, отдельная staging БД и решение владельца об обнулении
+production. Не накатывать clean baseline поверх старых таблиц.
+Механизм ниже локальный: production не
 переключался, образ API не заменялся и контейнер production не останавливался.
 
 Канал управления — переменная Worker `RELEASE_HOLD` и секрет Worker
@@ -345,7 +341,7 @@ Workers Paid включает 3 000 исходящих писем на акка�
 без этого секрета нет: неверный или пустой `Authorization: Bearer` даёт 404 и не
 вызывает контейнер. `sleepAfter` и `max_instances` блокировкой не являются.
 
-Порядок выпуска `20261008040000_add_user_slug`:
+Порядок выпуска с закрытым доступом:
 
 1. Создать `RELEASE_CONTROL` длиной не короче 32 символов в GitHub Environment
    `prod` и в операторском хранилище секретов. Значение не печатать и не
@@ -376,15 +372,15 @@ Workers Paid включает 3 000 исходящих писем на акка�
    состоянии `active`, `idle in transaction` или `idle in transaction (aborted)`.
    Обычный `idle` не блокирует: мёртвый процесс новую команду уже не начнёт, а
    незавершённая транзакция ещё видна как `idle in transaction` и миграцию
-   останавливает. Транзакция, успевшая закоммититься во время SIGTERM, видна
-   копированию slug. После копирования прежний процесс дописать строку не может.
+   останавливает. Транзакция, успевшая закоммититься во время SIGTERM, завершена
+   до начала миграции; прежний процесс больше не может записать строку.
    Затем deploy публикует новый образ с `RELEASE_HOLD=closed` и `RELEASE_ID`
    этого коммита. Доступ остаётся закрыт. Установленный Wrangler 4.147.0 сначала
    загружает Worker, и только потом отправляет образ контейнера и запускает его
    rollout. Если публикация контейнера срывается, команда завершается ошибкой,
    но новая версия Worker уже может быть живой. `RELEASE_ID` и любая переменная
    образа этого не доказывают.
-5. Проверить никнеймы отдельным запуском: `release_hold=open`,
+5. Проверить целостность baseline отдельным запуском: `release_hold=open`,
    `keep_container=false`, `confirm_migration` пустой. Перед открытием скрипт
    требует, чтобы `https://bid.place/api` всё ещё отвечал 503 `no-store`, а
    `RELEASE_ID` совпадал с этим коммитом. Затем читает `wrangler deployments status`,
@@ -393,17 +389,17 @@ Workers Paid включает 3 000 исходящих писем на акка�
    Открытие разрешено только когда в реестре есть тег этого Worker version,
    приложение контейнера изменено не раньше этого deployment, rollout не активен,
    состояние `ready` или `active`, а публичный API ещё закрыт. На прямом Neon
-   URL нужна записанная миграция `20261008040000_add_user_slug` и ноль строк,
-   где `users.slug` отличается от `seller_profiles.slug`. Только после этого
+   URL нужны все четыре завершённые baseline migrations
+   (`identity`, `catalog`, `media`, `commerce`, версия 20261228) и ноль
+   одобренных авторов без канонического `users.slug`. Только после этого
    Worker получает `RELEASE_HOLD=open` без замены образа. Ошибка любого шага не
    заменяет текущий Worker, поэтому закрытая блокировка сохраняется.
 6. После открытого доступа следующий обычный выпуск образа использует
    `release_hold=keep`. Он сохраняет текущее значение `RELEASE_HOLD` через
    `--keep-vars`. Пустой `release_hold` workflow отклоняет.
 
-`seller_profiles.slug` этой миграцией не удаляется. Удаление — отдельная
-миграция после равенства никнеймов и после того, как ни один живой запрос не
-читает старую колонку.
+The former nickname-copy migration and the duplicate profile slug are historical:
+the new baseline has one account slug. Release guards must use the active schema.
 
 Script не загружает repository dotenv;
 schema/migrations копируются во временный каталог. Не брать runtime Worker
@@ -491,8 +487,10 @@ Smart Tiered Cache может уменьшить R2 misses между PoPs; вк
 - `/` и прямой deep link открывают SPA; JS/CSS/font requests 200, correct API origin.
 - `/api/health` 200, `/api/health/ready` 200 и DB ok. Unknown API path даёт Nest 404,
   не SPA 200. Anonymous cache MISS → HIT на одной странице/PoP; Cookie/Bearer
-  requests не shared cache. Filters остаются разными ключами; TTL 30/60s,
-  categories 1800s. JSON revoke visibility может отставать максимум на короткий TTL.
+  requests не shared cache. Only the static category catalog is eligible
+  for shared JSON cache (1800s). Dynamic work/author lists, details, home and
+  facets bypass previous cache entries and use `Cache-Control: no-store`;
+  hide/ban visibility is read from the current origin without a TTL delay.
 - Register → email OTP → verified login → owner/admin permissions, forgot/reset →
   письмо, logout → old session invalid. Protected anonymous/stranger requests rejected.
 - Author → draft Work → image private R2 → submit → moderation → approve delivery

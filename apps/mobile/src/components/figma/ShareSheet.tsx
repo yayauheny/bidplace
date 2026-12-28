@@ -28,7 +28,11 @@ export function ShareSheet({
   open: boolean;
   onClose: () => void;
   sharePath: string;
-  workCard?: { imageId: string; publicId: string; crop: { x: number; y: number; width: number; height: number } | null; card: Omit<WorkCard, 'link'> };
+  workCard?: {
+    imageUrl: string;
+    publicId: string;
+    card: Omit<WorkCard, 'link'>;
+  };
 }) {
   return (
     <AppDialog
@@ -37,12 +41,28 @@ export function ShareSheet({
       title="Поделиться"
       onClose={onClose}
     >
-      {open ? <ShareContent key={sharePath} sharePath={sharePath} workCard={workCard} /> : null}
+      {open ? (
+        <ShareContent
+          key={sharePath}
+          sharePath={sharePath}
+          workCard={workCard}
+        />
+      ) : null}
     </AppDialog>
   );
 }
 
-function ShareContent({ sharePath, workCard }: { sharePath: string; workCard?: { imageId: string; publicId: string; crop: { x: number; y: number; width: number; height: number } | null; card: Omit<WorkCard, 'link'> } }) {
+function ShareContent({
+  sharePath,
+  workCard,
+}: {
+  sharePath: string;
+  workCard?: {
+    imageUrl: string;
+    publicId: string;
+    card: Omit<WorkCard, 'link'>;
+  };
+}) {
   const [qr, setQr] = useState<string>();
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -102,7 +122,20 @@ function ShareContent({ sharePath, workCard }: { sharePath: string; workCard?: {
   };
   return (
     <View style={{ gap: shareContentGap }}>
-      {workCard ? <ShareCardExport key={JSON.stringify([workCard.publicId, workCard.imageId, workCard.crop, workCard.card.title, workCard.card.handle, workCard.card.description])} publicId={workCard.publicId} imageId={workCard.imageId} crop={workCard.crop} card={workCard.card} url={target.url} /> : null}
+      {workCard ? (
+        <ShareCardExport
+          key={JSON.stringify([
+            workCard.publicId,
+            workCard.imageUrl,
+            workCard.card.title,
+            workCard.card.handle,
+            workCard.card.description,
+          ])}
+          imageUrl={workCard.imageUrl}
+          card={workCard.card}
+          url={target.url}
+        />
+      ) : null}
       <View
         style={{
           width: designTokens.size.shareQr,

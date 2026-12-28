@@ -13,8 +13,7 @@ type Item = {
     publicId: string;
     title: string;
     images: Array<{
-      url: string;
-      crop?: import('@bidplace/contracts').PhotoCrop | null;
+      previewUrl: string;
       width?: number | null;
       height?: number | null;
     }>;
@@ -36,12 +35,10 @@ function actionStyle(palette: SemanticColorMap) {
 export function CreatorWorkCard({
   item,
   isOwner,
-  onUnavailable,
   onHide,
 }: {
   item: Item;
   isOwner: boolean;
-  onUnavailable: (feature: string) => void;
   onHide: (id: string) => void;
 }) {
   const palette = useAppTheme();
@@ -51,7 +48,7 @@ export function CreatorWorkCard({
     <View style={{ position: 'relative' }}>
       <WorkCoverCard
         href={`/product/${item.work.publicId}`}
-        imageUrl={image?.url ?? ''}
+        imageUrl={image?.previewUrl ?? ''}
         imagePresentation={image}
         imageLabel={item.work.title}
         title={item.work.title}
@@ -94,19 +91,6 @@ export function CreatorWorkCard({
             </MotionPressable>
           </>
         ) : null}
-        <MotionPressable
-          accessibilityRole="button"
-          accessibilityLabel={`Нравится работа ${item.work.title}`}
-          onPress={() => onUnavailable('Избранные работы')}
-          preset="icon"
-          style={actionStyle(palette)}
-        >
-          <FigmaIcon
-            name="heart"
-            size={20}
-            strokeWidthPx={designTokens.stroke.iconHeavy}
-          />
-        </MotionPressable>
       </View>
     </View>
   );

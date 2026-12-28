@@ -1,3 +1,4 @@
+import { randomUUID } from 'expo-crypto';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
@@ -11,7 +12,7 @@ import { ProductBlockActions } from './product-block-actions';
 import { FigmaButton } from '../../components/figma/FigmaButton';
 import { PrivateStoryImage } from '../../components/shared/PrivateStoryImage';
 import { useAppTheme } from '../../providers/theme-provider';
-import type { EditableStoryBlock } from './use-product-story-editor';
+import type { EditableStoryBlock } from './story-local-draft';
 
 // Figma 4563:32790: retain the accepted toolbar geometry.
 const STORY_TOOLBAR = { radius: 31, stroke: 0.5 };
@@ -31,20 +32,10 @@ function storyBlockGapBefore(
     : STORY_MIXED_BLOCK_GAP;
 }
 
-type GalleryImage = {
-  id: string;
-  mediaAssetId?: string | null;
-  url: string;
-};
-
 export type ProductDraftStoryStepProps = {
-  productId: string;
   authEpoch: number;
   isCreationFlow: boolean;
-  storyNeedsDraft: boolean;
-  onStartDraft?: () => void;
   blocks: EditableStoryBlock[];
-  images: GalleryImage[];
   editable: boolean;
   canAddText: boolean;
   canAddImage: boolean;
@@ -67,13 +58,9 @@ export type ProductDraftStoryStepProps = {
 };
 
 export function ProductDraftStoryStep({
-  productId,
   authEpoch,
   isCreationFlow,
-  storyNeedsDraft,
-  onStartDraft,
   blocks,
-  images,
   editable,
   canAddText,
   canAddImage,
@@ -97,7 +84,7 @@ export function ProductDraftStoryStep({
     setActiveBlock(key);
     setOpenBlock((open) => (open === key ? open : null));
   };
-  const [emptyKey] = useState(() => crypto.randomUUID());
+  const [emptyKey] = useState(() => randomUUID());
   const virtual = blocks.length === 0 && editable;
   const renderedBlocks: EditableStoryBlock[] = virtual
     ? [{ key: emptyKey, type: 'PARAGRAPH', text: '' }]
@@ -106,7 +93,6 @@ export function ProductDraftStoryStep({
     const key = onAddText(type, text, virtual ? emptyKey : undefined);
     if (typeof key === 'string') setFocusKey(key);
   };
-  const availableGallery = images.filter((image) => image.mediaAssetId);
   const hasBlocks = blocks.some(
     (block) => block.type === 'IMAGE' || Boolean(block.text.trim()),
   );
@@ -124,29 +110,9 @@ export function ProductDraftStoryStep({
         </AppText>
       </View>
 
-      {storyNeedsDraft ? (
-        <View style={styles.draftNotice}>
-          <AppText role="bodySmall" tone="secondary">
-            Для изменения опубликованной истории создайте новую редакцию работы.
-            Опубликованная версия останется прежней до модерации.
-          </AppText>
-          <SecondaryButton
-            label="Начать редактирование истории"
-            disabled={savePending || !onStartDraft}
-            onPress={() => onStartDraft?.()}
-          />
-        </View>
-      ) : null}
-
       <View onTouchStart={() => setOpenBlock(null)} style={styles.blocks}>
         {renderedBlocks.map((block, index) => {
           const disabled = !editable || savePending;
-          const galleryImageId =
-            block.type === 'IMAGE'
-              ? availableGallery.find(
-                  (item) => item.mediaAssetId === block.mediaAssetId,
-                )?.id
-              : undefined;
           const textBlock = block.type !== 'IMAGE';
           const selected = activeBlock === block.key;
           const blockPosition = {
@@ -196,9 +162,7 @@ export function ProductDraftStoryStep({
                     style={styles.fullWidth}
                   >
                     <PrivateStoryImage
-                      productId={productId}
                       mediaAssetId={block.mediaAssetId}
-                      galleryImageId={galleryImageId}
                       authEpoch={authEpoch}
                       label={block.altText ?? 'Фото истории работы'}
                       style={styles.image}
@@ -291,7 +255,7 @@ export function ProductDraftStoryStep({
             </AppText>
           </View>
         ) : null}
-        {!isCreationFlow && !editable && !storyNeedsDraft ? (
+        {!isCreationFlow && !editable ? (
           <View style={styles.notice}>
             <AppText role="bodySmall" tone="secondary">
               История сейчас недоступна для изменений.

@@ -4,10 +4,11 @@ import {
   sellerProfileCreateRequestSchema,
   sellerProfileResponseSchema,
   sellerProfileUpdateRequestSchema,
+  versionRequestSchema,
+  sellerProductsQuerySchema,
   type SellerProfileCreateRequest,
   type SellerProfileUpdateRequest,
 } from '@bidplace/contracts';
-
 import { parseRequest } from './errors/parse-request';
 import { requestJson, type RequestContext } from './request';
 
@@ -20,11 +21,12 @@ export function createSellersClient(context: RequestContext) {
         sellerProfileResponseSchema,
       );
     },
-    listProducts() {
+    listProducts(query?: { page?: number; limit?: number }) {
       return requestJson(
         context,
         '/api/seller/products',
         sellerProductListResponseSchema,
+        { query: sellerProductsQuerySchema.parse(query ?? {}) },
       );
     },
     getProduct(id: string) {
@@ -34,33 +36,36 @@ export function createSellersClient(context: RequestContext) {
         sellerProductDetailResponseSchema,
       );
     },
-    createProfile(input: SellerProfileCreateRequest, profilePhoto: Blob) {
+    createProfile(input: SellerProfileCreateRequest) {
       return requestJson(
         context,
         '/api/seller/profile',
         sellerProfileResponseSchema,
         {
           method: 'POST',
-          body: {
-            data: parseRequest(sellerProfileCreateRequestSchema, input),
-            profilePhoto,
-          },
-          asFormData: true,
+          body: parseRequest(sellerProfileCreateRequestSchema, input),
         },
       );
     },
-    updateProfile(input: SellerProfileUpdateRequest, profilePhoto?: Blob) {
+    updateProfile(input: SellerProfileUpdateRequest) {
       return requestJson(
         context,
         '/api/seller/profile',
         sellerProfileResponseSchema,
         {
           method: 'PATCH',
-          body: {
-            data: parseRequest(sellerProfileUpdateRequestSchema, input),
-            profilePhoto,
-          },
-          asFormData: true,
+          body: parseRequest(sellerProfileUpdateRequestSchema, input),
+        },
+      );
+    },
+    withdrawProfile(expectedVersion: number) {
+      return requestJson(
+        context,
+        '/api/seller/profile/withdraw',
+        sellerProfileResponseSchema,
+        {
+          method: 'POST',
+          body: parseRequest(versionRequestSchema, { expectedVersion }),
         },
       );
     },

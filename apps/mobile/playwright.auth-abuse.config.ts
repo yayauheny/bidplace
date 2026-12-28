@@ -21,7 +21,10 @@ const evidenceDir = requiredAbsolutePath('E2E_EVIDENCE_DIR');
 const proxyPort = requiredPort('E2E_AUTH_COOKIE_PROXY_PORT');
 const controlPort = requiredPort('E2E_AUTH_COOKIE_PROXY_CONTROL_PORT');
 
-if (mailPath.endsWith('/apps/mobile/e2e/.email.jsonl') || mailPath.endsWith('/e2e/.email.jsonl')) {
+if (
+  mailPath.endsWith('/apps/mobile/e2e/.email.jsonl') ||
+  mailPath.endsWith('/e2e/.email.jsonl')
+) {
   throw new Error('Task mail must not use the ignored e2e mailbox');
 }
 if (apiBaseURL.port !== proxyPort) {
@@ -48,6 +51,7 @@ export default defineConfig({
     'auth-layout.spec.ts',
     'auth-abuse.spec.ts',
     'auth-wave1-live.spec.ts',
+    'portfolio-wave2-live.spec.ts',
   ],
   timeout: 60_000,
   workers: 1,
@@ -80,8 +84,10 @@ function requiredLoopbackURL(name: string): URL {
     throw new Error(`${name} must stay on loopback`);
   }
   if (!url.port) throw new Error(`${name} must include a port`);
-  if (url.username || url.password) throw new Error(`${name} must not include credentials`);
-  if (url.pathname !== '/' && url.pathname !== '') throw new Error(`${name} must be an origin`);
+  if (url.username || url.password)
+    throw new Error(`${name} must not include credentials`);
+  if (url.pathname !== '/' && url.pathname !== '')
+    throw new Error(`${name} must be an origin`);
   if (url.search) throw new Error(`${name} must not include a query`);
   if (url.hash) throw new Error(`${name} must not include a hash`);
   return url;
@@ -97,7 +103,8 @@ function requiredPort(name: string): string {
 
 function requiredAbsolutePath(name: string): string {
   const value = process.env[name]?.trim() ?? '';
-  if (!value.startsWith('/')) throw new Error(`${name} must be an absolute path`);
+  if (!value.startsWith('/'))
+    throw new Error(`${name} must be an absolute path`);
   return value;
 }
 
@@ -113,7 +120,9 @@ function requiredTaskDatabase(value: string | undefined): string {
     throw new Error('E2E_DATABASE_URL must stay on loopback');
   }
   if (!url.port || url.port === '5432') {
-    throw new Error('E2E_DATABASE_URL must use a caller-owned port other than 5432');
+    throw new Error(
+      'E2E_DATABASE_URL must use a caller-owned port other than 5432',
+    );
   }
   const database = url.pathname.replace(/^\//, '');
   if (!/^[a-z0-9_]+$/.test(database) || BLOCKED_TASK_DATABASES.has(database)) {

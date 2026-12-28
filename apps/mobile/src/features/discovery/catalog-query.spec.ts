@@ -8,10 +8,7 @@ import {
   toPortfolioAuthorsListQuery,
   toPortfolioAuthorsRouteState,
 } from '../sellers/portfolio-authors-query';
-import {
-  nextCatalogPage,
-  uniqueCatalogItems,
-} from './catalog-pagination';
+import { nextCatalogPage, uniqueCatalogItems } from './catalog-pagination';
 import { AUTHOR_SORT_OPTIONS } from '../sellers/author-sort';
 
 describe('catalog URL query mappers', () => {
@@ -65,8 +62,10 @@ describe('catalog URL query mappers', () => {
 
 describe('catalog pagination', () => {
   it('derives the next server page and stops at total', () => {
-    expect(nextCatalogPage({ page: 1, limit: 12, total: 13 })).toBe(2);
-    expect(nextCatalogPage({ page: 2, limit: 12, total: 13 })).toBeUndefined();
+    expect(nextCatalogPage({ page: 1, limit: 12, hasMore: true })).toBe(2);
+    expect(
+      nextCatalogPage({ page: 2, limit: 12, hasMore: false }),
+    ).toBeUndefined();
   });
 
   it('keeps the first occurrence when pages overlap', () => {

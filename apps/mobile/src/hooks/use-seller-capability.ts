@@ -53,6 +53,11 @@ export function useSellerCapability() {
     retry: false,
     staleTime: sellerProfileStaleMs,
     gcTime: sellerProfileGcMs,
+    refetchInterval: ({ state }) =>
+      state.data?.sellerProfile.status === 'APPROVED' &&
+      !state.data.sellerProfile.publicationReady
+        ? 10_000
+        : false,
   });
   const profile: SellerProfile | null = query.data?.sellerProfile ?? null;
   const { absent, isError } = classifySellerProfileQuery(query);

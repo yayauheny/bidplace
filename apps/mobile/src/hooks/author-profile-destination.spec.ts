@@ -10,8 +10,8 @@ describe('author profile destination', () => {
     [null, '/profile?intro=1'],
     ['DRAFT', '/profile'],
     ['PENDING_REVIEW', '/profile'],
-    ['CHANGES_REQUESTED', '/profile'],
-    ['REJECTED', '/profile'],
+    ['DRAFT', '/profile'],
+    ['DRAFT', '/profile'],
     ['APPROVED', '/cabinet'],
     ['SUSPENDED', '/cabinet'],
   ] as const)('routes %s to %s', (status, destination) => {

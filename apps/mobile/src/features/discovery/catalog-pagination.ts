@@ -1,11 +1,9 @@
 export function nextCatalogPage(pagination: {
   page: number;
   limit: number;
-  total: number;
+  hasMore: boolean;
 }) {
-  return pagination.page * pagination.limit < pagination.total
-    ? pagination.page + 1
-    : undefined;
+  return pagination.hasMore ? pagination.page + 1 : undefined;
 }
 
 export function uniqueCatalogItems<Item>(

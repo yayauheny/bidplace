@@ -25,7 +25,7 @@ export const authMailBudgets = [
 ] as const;
 
 // Missing overrides use the API's validated policy defaults.
-export const optionalAuthPolicySettings = [
+export const optionalPolicySettings = [
   'AUTH_MAIL_ADDRESS_DAILY_LIMIT',
   'AUTH_MAIL_IP_HOURLY_LIMIT',
   'AUTH_MAIL_RESEND_DELAYS_SECONDS',
@@ -39,6 +39,8 @@ export const optionalAuthPolicySettings = [
   'AUTH_LOGIN_TURNSTILE_AFTER',
   'AUTH_LOGIN_PAUSE_AFTER',
   'AUTH_LOGIN_PAUSE_SECONDS',
+  'MEDIA_AUTHOR_SOURCE_BYTES_LIMIT',
+  'MEDIA_TOTAL_SOURCE_BYTES_LIMIT',
 ] as const;
 
 export const containerVariables = [
@@ -84,7 +86,7 @@ export const optionalContainerSettings = [
   'TELEGRAM_REDIRECT_URI',
 ] as const;
 
-const optionalRuntimeSettings = [...optionalContainerSettings, ...optionalAuthPolicySettings] as const;
+const optionalRuntimeSettings = [...optionalContainerSettings, ...optionalPolicySettings] as const;
 
 export type RuntimeEnvironment = Partial<
   Record<(typeof optionalRuntimeSettings)[number], string>

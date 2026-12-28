@@ -27,6 +27,10 @@ export function usePortfolioWorks(state: PortfolioWorksRouteState) {
     getNextPageParam: (page) => nextCatalogPage(page.pagination),
     enabled: true,
     retry: retryTransientPublicQuery,
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: 'always',
+    refetchInterval: 60_000,
   });
   const items = uniqueCatalogItems(
     query.data?.pages.flatMap((page) => page.works) ?? [],

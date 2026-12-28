@@ -1,49 +1,29 @@
-import { z } from 'zod';
-
 import {
-  type AnalyticsFoundationQuery,
-  analyticsFoundationQuerySchema,
-  analyticsFoundationResponseSchema,
-  adminAnalyticsOverviewSchema,
   adminQueueQuerySchema,
   adminHistoryQuerySchema,
   adminHistoryResponseSchema,
   adminModerationSummariesSchema,
   adminSellerDetailSchema,
   adminProductDetailSchema,
-  type AdminQueueQuery,
-  catalogTermSchema,
-  catalogTermWriteSchema,
-  catalogCategoryWriteSchema,
-  catalogProposalMapSchema,
-  catalogProposalRejectSchema,
-  categorySchema,
-  adminAnalyticsQuerySchema,
-  adminCuratorSelectionRequestSchema,
-  adminCuratorSelectionResponseSchema,
-  adminOkResponseSchema,
-  adminReleaseHoldRequestSchema,
   adminProductStatusUpdateRequestSchema,
+  adminProductStatusResponseSchema,
   adminSellerStatusResponseSchema,
-  adminSellerProfilesResponseSchema,
-  adminProductsResponseSchema,
-  adminModerationListQuerySchema,
   adminSellerStatusUpdateRequestSchema,
+  adminUserCardSchema,
   adminUserRevokeSessionsRequestSchema,
   adminUserStatusResponseSchema,
   adminUserStatusUpdateRequestSchema,
+  adminUserTradeBlockRequestSchema,
   adminUsersLookupQuerySchema,
   adminUsersLookupResponseSchema,
-  productResponseSchema,
-  type AdminAnalyticsQuery,
-  type AdminModerationListQueryInput,
+  type AdminQueueQuery,
   type AdminProductStatusUpdateRequest,
   type AdminSellerStatusUpdateRequest,
   type AdminUserRevokeSessionsRequest,
   type AdminUserStatusUpdateRequest,
+  type AdminUserTradeBlockRequest,
   type AdminUsersLookupQuery,
 } from '@bidplace/contracts';
-
 import {
   requestBlob,
   requestJson,
@@ -52,16 +32,6 @@ import {
   type RequestContext,
 } from './request';
 import { parseRequest } from './errors/parse-request';
-
-function moderationListQuery(query: AdminModerationListQueryInput) {
-  const parsed = adminModerationListQuerySchema.parse(query);
-  return {
-    limit: parsed.limit,
-    filter: parsed.filter,
-    search: parsed.search,
-    cursor: parsed.cursor,
-  };
-}
 
 export function createAdminClient(context: RequestContext) {
   return {
@@ -74,7 +44,7 @@ export function createAdminClient(context: RequestContext) {
         '/api/admin/seller-profiles/summary',
         adminModerationSummariesSchema,
         {
-          query: adminQueueQuerySchema.parse(query),
+          query: parseRequest(adminQueueQuerySchema, query),
           ...signalRequestOptions(options),
         },
       );
@@ -88,7 +58,7 @@ export function createAdminClient(context: RequestContext) {
         '/api/admin/products/summary',
         adminModerationSummariesSchema,
         {
-          query: adminQueueQuerySchema.parse(query),
+          query: parseRequest(adminQueueQuerySchema, query),
           ...signalRequestOptions(options),
         },
       );
@@ -119,7 +89,7 @@ export function createAdminClient(context: RequestContext) {
         `/api/admin/seller-profiles/${id}/history`,
         adminHistoryResponseSchema,
         {
-          query: adminHistoryQuerySchema.parse(query),
+          query: parseRequest(adminHistoryQuerySchema, query),
           ...signalRequestOptions(options),
         },
       );
@@ -134,89 +104,16 @@ export function createAdminClient(context: RequestContext) {
         `/api/admin/products/${id}/history`,
         adminHistoryResponseSchema,
         {
-          query: adminHistoryQuerySchema.parse(query),
+          query: parseRequest(adminHistoryQuerySchema, query),
           ...signalRequestOptions(options),
         },
       );
     },
-    listSellerProfiles(
-      query: AdminModerationListQueryInput = {},
-      options?: ReadCallOptions,
-    ) {
-      return requestJson(
-        context,
-        '/api/admin/seller-profiles',
-        adminSellerProfilesResponseSchema,
-        {
-          query: moderationListQuery(query),
-          ...signalRequestOptions(options),
-        },
-      );
-    },
-    listProducts(
-      query: AdminModerationListQueryInput = {},
-      options?: ReadCallOptions,
-    ) {
-      return requestJson(
-        context,
-        '/api/admin/products',
-        adminProductsResponseSchema,
-        {
-          query: moderationListQuery(query),
-          ...signalRequestOptions(options),
-        },
-      );
-    },
-    getSellerRevisionPhoto(
-      profileId: string,
-      revisionId: string,
-      options?: ReadCallOptions,
-    ) {
+    getProductImage(assetId: string, options?: ReadCallOptions) {
       return requestBlob(
         context,
-        `/api/admin/seller-profiles/${profileId}/revisions/${revisionId}/photo`,
+        `/api/images/${assetId}`,
         signalRequestOptions(options),
-      );
-    },
-    getAchievementImage(id: string, options?: ReadCallOptions) {
-      return requestBlob(context, `/api/author-achievements/${id}/image`, signalRequestOptions(options));
-    },
-    getProductImage(imageId: string, options?: ReadCallOptions) {
-      return requestBlob(
-        context,
-        `/api/images/${imageId}`,
-        signalRequestOptions(options),
-      );
-    },
-    getAnalyticsFoundation(
-      query: AnalyticsFoundationQuery,
-      options?: ReadCallOptions,
-    ) {
-      return requestJson(
-        context,
-        '/api/admin/analytics/foundation',
-        analyticsFoundationResponseSchema,
-        {
-          query: analyticsFoundationQuerySchema.parse(query),
-          ...signalRequestOptions(options),
-        },
-      );
-    },
-    getAnalyticsOverview(query: AdminAnalyticsQuery = { period: '7d' }) {
-      const parsed = adminAnalyticsQuerySchema.parse(query);
-
-      return requestJson(
-        context,
-        '/api/admin/analytics/overview',
-        adminAnalyticsOverviewSchema,
-        {
-          query: {
-            period: parsed.period,
-            from: parsed.from,
-            to: parsed.to,
-            drilldown: parsed.drilldown,
-          },
-        },
       );
     },
     updateSellerStatus(id: string, input: AdminSellerStatusUpdateRequest) {
@@ -234,32 +131,30 @@ export function createAdminClient(context: RequestContext) {
       return requestJson(
         context,
         `/api/admin/products/${id}/status`,
-        productResponseSchema,
+        adminProductStatusResponseSchema,
         {
           method: 'PATCH',
           body: parseRequest(adminProductStatusUpdateRequestSchema, input),
         },
       );
     },
-    releaseHold(id: string, input: { note: string }) {
-      return requestJson(
-        context,
-        `/api/admin/users/${id}/release-hold`,
-        adminOkResponseSchema,
-        {
-          method: 'POST',
-          body: parseRequest(adminReleaseHoldRequestSchema, input),
-        },
-      );
-    },
-    lookupUsers(query: AdminUsersLookupQuery) {
-      const parsed = parseRequest(adminUsersLookupQuerySchema, query);
-
+    lookupUsers(query: AdminUsersLookupQuery, options?: ReadCallOptions) {
       return requestJson(
         context,
         '/api/admin/users',
         adminUsersLookupResponseSchema,
-        { query: { email: parsed.email } },
+        {
+          query: parseRequest(adminUsersLookupQuerySchema, query),
+          ...signalRequestOptions(options),
+        },
+      );
+    },
+    getUserCard(id: string, options?: ReadCallOptions) {
+      return requestJson(
+        context,
+        `/api/admin/users/${id}`,
+        adminUserCardSchema,
+        signalRequestOptions(options),
       );
     },
     updateUserStatus(id: string, input: AdminUserStatusUpdateRequest) {
@@ -273,6 +168,17 @@ export function createAdminClient(context: RequestContext) {
         },
       );
     },
+    updateTradeBlock(id: string, input: AdminUserTradeBlockRequest) {
+      return requestJson(
+        context,
+        `/api/admin/users/${id}/trade-block`,
+        adminUserStatusResponseSchema,
+        {
+          method: 'PATCH',
+          body: parseRequest(adminUserTradeBlockRequestSchema, input),
+        },
+      );
+    },
     revokeUserSessions(id: string, input: AdminUserRevokeSessionsRequest) {
       return requestJson(
         context,
@@ -282,66 +188,6 @@ export function createAdminClient(context: RequestContext) {
           method: 'POST',
           body: parseRequest(adminUserRevokeSessionsRequestSchema, input),
         },
-      );
-    },
-    createCatalogTerm(input: { role: 'MATERIAL' | 'TECHNIQUE'; name: string }) {
-      return requestJson(
-        context,
-        '/api/admin/catalog/terms',
-        z.object({ term: catalogTermSchema }).strict(),
-        {
-          method: 'POST',
-          body: parseRequest(catalogTermWriteSchema, input),
-        },
-      );
-    },
-    createCatalogCategory(name: string) {
-      return requestJson(context, '/api/admin/categories', z.object({
-        category: categorySchema,
-      }).strict(), {
-        method: 'POST',
-        body: parseRequest(catalogCategoryWriteSchema, { name }),
-      });
-    },
-    mapCatalogProposal(proposalId: string, input: { categoryId?: string; termId?: string }) {
-      return requestJson(context, `/api/admin/catalog/proposals/${proposalId}/map`,
-        adminOkResponseSchema, {
-          method: 'POST',
-          body: parseRequest(catalogProposalMapSchema, input),
-        });
-    },
-    rejectCatalogProposal(proposalId: string, reason: string) {
-      return requestJson(context, `/api/admin/catalog/proposals/${proposalId}/reject`,
-        adminOkResponseSchema, {
-          method: 'POST',
-          body: parseRequest(catalogProposalRejectSchema, { reason }),
-        });
-    },
-    setCuratorSelection(
-      publicId: string,
-      curatorSlug: string,
-      note: string | null,
-    ) {
-      return requestJson(
-        context,
-        '/api/admin/curator-selection',
-        adminCuratorSelectionResponseSchema,
-        {
-          method: 'PUT',
-          body: adminCuratorSelectionRequestSchema.parse({
-            publicId,
-            curatorSlug,
-            note,
-          }),
-        },
-      );
-    },
-    clearCuratorSelection() {
-      return requestJson(
-        context,
-        '/api/admin/curator-selection',
-        adminOkResponseSchema,
-        { method: 'DELETE' },
       );
     },
   };

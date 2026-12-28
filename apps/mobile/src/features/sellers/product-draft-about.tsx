@@ -1,120 +1,46 @@
-import { useState } from 'react';
 import { View } from 'react-native';
-
-import { designTokens } from '@bidplace/design-tokens';
 import { useFormContext, useFormState, useWatch } from 'react-hook-form';
-
-import { normalizeCatalogName, type SellerProductDetailResponse } from '@bidplace/contracts';
-
+import { designTokens } from '@bidplace/design-tokens';
 import { FormPageColumns } from '../../components/layout';
-import { FigmaSelectField } from '../../components/figma/FigmaSelectField';
 import { FigmaChoiceChip } from '../../components/figma/FigmaChoiceChip';
-import { ProductCatalogTermSheet } from './product-catalog-term-sheet';
+import { AppText, FormSection, PrimaryButton } from '../../components/ui';
 import {
-  AppText,
-  FormSection,
-  PrimaryButton,
-  SecondaryButton,
-} from '../../components/ui';
-import { ProductDraftTextField, useProductDraftWriteGuard } from './product-draft-fields';
+  ProductDraftTextField,
+  useProductDraftWriteGuard,
+} from './product-draft-fields';
 import {
   emptyProductDraftFormValues,
   productDraftRequiredErrors,
-  productDraftTermLabels,
   type ProductDraftFormValues,
 } from './product-draft-form';
-import {
-  productWizardStep,
-  productWizardStepOneIncompleteMessage,
-} from './product-draft-wizard';
-
-export type ProductDraftAboutStepProps = {
-  isCreationFlow: boolean;
-  wizardStep: number;
-  editable: boolean;
-  categories: Array<{ id: string; name: string; slug: string }>;
-  selection?: SellerProductDetailResponse['selection'];
-  onCatalogOpen: (role: 'MATERIAL' | 'TECHNIQUE' | null) => void;
-  catalog: Record<'MATERIAL' | 'TECHNIQUE', {
-    terms: SellerProductDetailResponse['selection']['materialTerms'];
-    loading: boolean;
-    error: boolean;
-    onRetry: () => void;
-  }>;
-  stepOneAttempted: boolean;
-  saveIsPending: boolean;
-  saveIsError: boolean;
-  saveMessage?: string | null;
-  onSavePress: () => void;
-  wizardCanOpenImages: boolean;
-  onContinueToImages: () => void;
-};
 
 export function ProductDraftAboutStep({
-  isCreationFlow,
-  wizardStep,
   editable,
   categories,
-  selection,
-  onCatalogOpen,
-  catalog,
   stepOneAttempted,
   saveIsPending,
-  saveIsError,
   saveMessage,
   onSavePress,
-  wizardCanOpenImages,
-  onContinueToImages,
-}: ProductDraftAboutStepProps) {
-  const [openRole, setOpenRole] = useState<'MATERIAL' | 'TECHNIQUE' | null>(null);
+}: {
+  editable: boolean;
+  categories: Array<{ id: string; name: string; slug: string }>;
+  stepOneAttempted: boolean;
+  saveIsPending: boolean;
+  saveMessage?: string | null;
+  onSavePress: () => void;
+}) {
   const guard = useProductDraftWriteGuard();
   const { control, setValue } = useFormContext<ProductDraftFormValues>();
-  const [
-    categoryId = '',
-    title = '',
-    materialTermIds = [],
-    techniqueTermIds = [],
-    materialProposals = [],
-    techniqueProposals = [],
-    categoryProposal = '',
-  ] = useWatch({
+  const [categoryId = '', title = ''] = useWatch({
     control,
-    name: [
-      'categoryId',
-      'title',
-      'materialTermIds',
-      'techniqueTermIds',
-      'materialProposals',
-      'techniqueProposals',
-      'categoryProposal',
-    ],
+    name: ['categoryId', 'title'],
   });
-  const activeRoleQuery = catalog[openRole ?? 'MATERIAL'];
-  const knownTerms = openRole === 'MATERIAL'
-    ? (selection?.materialTerms ?? [])
-    : (selection?.techniqueTerms ?? []);
   const { errors } = useFormState({ control, name: 'year' });
-  const requiredErrors = productDraftRequiredErrors({
+  const required = productDraftRequiredErrors({
     ...emptyProductDraftFormValues,
     categoryId,
     title,
   });
-  const hiddenSelectedCategory =
-    selection?.category?.id === categoryId &&
-    !categories.some((category) => category.id === categoryId)
-      ? selection.category
-      : null;
-  const rejectedCategoryProposal = selection?.proposals.find(
-    (proposal) =>
-      proposal.kind === 'CATEGORY' &&
-      proposal.selected &&
-      proposal.status === 'REJECTED' &&
-      proposal.normalizedName === normalizeCatalogName(categoryProposal),
-  );
-  const yearError = typeof errors.year?.message === 'string' ? errors.year.message : undefined;
-  const canSaveStepOne = !requiredErrors.categoryId && !requiredErrors.title && !yearError;
-  const titleLabel = isCreationFlow ? 'Сохранить и продолжить' : 'Сохранить изменения';
-
   return (
     <>
       <FormPageColumns
@@ -124,25 +50,17 @@ export function ProductDraftAboutStep({
             title="Характеристики"
             description="Параметры помогают точно описать работу."
           >
-            <FigmaSelectField
+            <ProductDraftTextField
+              name="technique"
               label="Техники"
-              placeholder="Выберите или предложите"
-              value={productDraftTermLabels(techniqueTermIds, techniqueProposals, catalog.TECHNIQUE.terms, selection?.techniqueTerms ?? [])}
-              disabled={!editable}
-              onPress={() => {
-                onCatalogOpen('TECHNIQUE');
-                setOpenRole('TECHNIQUE');
-              }}
+              placeholder="Необязательно"
+              editable={editable}
             />
-            <FigmaSelectField
+            <ProductDraftTextField
+              name="materials"
               label="Материалы"
-              placeholder="Выберите или предложите"
-              value={productDraftTermLabels(materialTermIds, materialProposals, catalog.MATERIAL.terms, selection?.materialTerms ?? [])}
-              disabled={!editable}
-              onPress={() => {
-                onCatalogOpen('MATERIAL');
-                setOpenRole('MATERIAL');
-              }}
+              placeholder="Необязательно"
+              editable={editable}
             />
             <ProductDraftTextField
               name="dimensions"
@@ -156,23 +74,25 @@ export function ProductDraftAboutStep({
               placeholder="Необязательно"
               keyboardType="number-pad"
               editable={editable}
-              error={stepOneAttempted ? yearError : null}
+              error={stepOneAttempted ? errors.year?.message : null}
+            />
+            <ProductDraftTextField
+              name="condition"
+              label="Состояние"
+              placeholder="Необязательно"
+              editable={editable}
             />
           </FormSection>
         }
       >
-
-        <FormSection
-          title={isCreationFlow ? undefined : "О работе"}
-          description={isCreationFlow ? undefined : "Основная информация для каталога и страницы предмета."}
-        >
+        <FormSection>
           <ProductDraftTextField
             name="title"
             label="Название"
             placeholder="Название"
             editable={editable}
             required
-            error={stepOneAttempted ? requiredErrors.title : undefined}
+            error={stepOneAttempted ? required.title : undefined}
           />
           <ProductDraftTextField
             name="uniqueness"
@@ -180,15 +100,36 @@ export function ProductDraftAboutStep({
             placeholder="Необязательно"
             editable={editable}
           />
+          <ProductDraftTextField
+            name="story"
+            label="Описание работы"
+            placeholder="Необязательно"
+            editable={editable}
+            multiline
+          />
+          <ProductDraftTextField
+            name="provenance"
+            label="Происхождение"
+            placeholder="Необязательно"
+            editable={editable}
+            multiline
+          />
+          <ProductDraftTextField
+            name="deliveryInfo"
+            label="Условия передачи"
+            placeholder="Необязательно"
+            editable={editable}
+            multiline
+          />
         </FormSection>
         <FormSection title="Категория">
-          {hiddenSelectedCategory ? (
-            <AppText role="bodySmall" tone="secondary">
-              Ранее выбрана категория «{hiddenSelectedCategory.name}», сейчас она скрыта.
-              Можно оставить её или выбрать другую.
-            </AppText>
-          ) : null}
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: designTokens.space.x2 }}>
+          <View
+            style={{
+              flexDirection: 'row',
+              flexWrap: 'wrap',
+              gap: designTokens.space.x2,
+            }}
+          >
             {categories.map((category) => (
               <FigmaChoiceChip
                 key={category.id}
@@ -196,107 +137,42 @@ export function ProductDraftAboutStep({
                 selected={categoryId === category.id}
                 disabled={!editable}
                 onPress={() => {
-                  if (guard.current) return;
-                  if (category.slug !== 'other') {
-                    setValue('categoryProposal', '', { shouldDirty: true, shouldValidate: true });
-                  }
-                  setValue('categoryId', category.id, {
-                    shouldDirty: true,
-                    shouldTouch: true,
-                    shouldValidate: true,
-                  });
+                  if (!guard.current)
+                    setValue('categoryId', category.id, {
+                      shouldDirty: true,
+                      shouldTouch: true,
+                      shouldValidate: true,
+                    });
                 }}
               />
             ))}
           </View>
-          {categories.find((category) => category.id === categoryId)?.slug === 'other' ||
-          (categoryId === selection?.category?.id && selection?.category?.slug === 'other') ? (
-            <>
-              <ProductDraftTextField
-                name="categoryProposal"
-                label="Предложить категорию"
-                placeholder="Укажите название, если нужной категории нет"
-                editable={editable}
-              />
-              {rejectedCategoryProposal ? (
-                <AppText role="bodySmall" tone="danger">
-                  {rejectedCategoryProposal.rejectionReason
-                    ? `Отклонено: ${rejectedCategoryProposal.rejectionReason}`
-                    : 'Предложение категории отклонено. Измените или удалите его.'}
-                </AppText>
-              ) : null}
-            </>
-          ) : null}
-          {stepOneAttempted && requiredErrors.categoryId ? (
+          {stepOneAttempted && required.categoryId ? (
             <AppText role="bodySmall" tone="danger">
-              {requiredErrors.categoryId}
+              {required.categoryId}
             </AppText>
           ) : null}
         </FormSection>
       </FormPageColumns>
-
-      {!isCreationFlow || wizardStep === productWizardStep.about ? (
-        <AppText role="bodySmall" tone="secondary">
-          Дата размещения установится автоматически при первой публичной публикации.
-        </AppText>
-      ) : null}
-
-      {editable && (!isCreationFlow || wizardStep === productWizardStep.about) ? (
+      <AppText role="bodySmall" tone="secondary">
+        Дата размещения установится автоматически при публичной публикации.
+      </AppText>
+      {editable ? (
         <PrimaryButton
-          label={titleLabel}
+          label="Сохранить и продолжить"
           loading={saveIsPending}
           width="block"
           onPress={onSavePress}
         />
       ) : null}
-
-      {isCreationFlow &&
-      wizardStep === productWizardStep.about &&
-      stepOneAttempted &&
-      !canSaveStepOne ? (
-        <AppText role="bodySmall" tone="danger">
-          {productWizardStepOneIncompleteMessage}
+      {saveMessage ? (
+        <AppText
+          role="bodySmall"
+          tone="danger"
+          accessibilityLiveRegion="polite"
+        >
+          {saveMessage}
         </AppText>
-      ) : null}
-
-      {isCreationFlow && wizardStep === productWizardStep.about && wizardCanOpenImages ? (
-        <SecondaryButton
-          label="Продолжить к изображениям"
-          width="block"
-          onPress={onContinueToImages}
-        />
-      ) : null}
-
-      {(saveMessage || saveIsError) && (!isCreationFlow || wizardStep === productWizardStep.about) ? (
-        <AppText role="bodySmall" tone="danger" accessibilityLiveRegion="polite">
-          {saveMessage ?? 'Не удалось сохранить предмет.'}
-        </AppText>
-      ) : null}
-      {openRole ? (
-        <ProductCatalogTermSheet
-          role={openRole}
-          open
-          selectedIds={openRole === 'MATERIAL' ? materialTermIds : techniqueTermIds}
-          proposals={openRole === 'MATERIAL' ? materialProposals : techniqueProposals}
-          availableTerms={activeRoleQuery.terms}
-          knownTerms={knownTerms}
-          knownProposals={selection?.proposals ?? []}
-          loading={activeRoleQuery.loading}
-          error={activeRoleQuery.error}
-          editable={editable}
-          onRetry={activeRoleQuery.onRetry}
-          onClose={() => {
-            setOpenRole(null);
-            onCatalogOpen(null);
-          }}
-          onApply={(ids, names) => {
-            if (guard.current) return;
-            const idField = openRole === 'MATERIAL' ? 'materialTermIds' : 'techniqueTermIds';
-            const proposalField = openRole === 'MATERIAL' ? 'materialProposals' : 'techniqueProposals';
-            setValue(idField, ids, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
-            setValue(proposalField, names, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
-          }}
-        />
       ) : null}
     </>
   );

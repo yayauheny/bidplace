@@ -1,76 +1,40 @@
 import type { PrismaClient } from '@bidplace/database';
+import type {
+  AdminSellerStatusUpdateRequest,
+  AdminProductStatusUpdateRequest,
+} from '@bidplace/contracts';
 
-const revisionReviewStatuses = new Set([
-  'APPROVED',
-  'CHANGES_REQUESTED',
-  'REJECTED',
-]);
-
+// Current-row requests shared by trade/deletion regressions in Wave 3.
 export async function sellerModerationRequest(
   prisma: PrismaClient,
-  profileId: string,
-  status: string,
+  authorId: string,
+  status: AdminSellerStatusUpdateRequest['status'],
   reason?: string,
-) {
-  const profile = await prisma.sellerProfile.findUniqueOrThrow({
-    where: { id: profileId },
-    select: {
-      status: true,
-      updatedAt: true,
-      editingRevision: {
-        select: { id: true, status: true, updatedAt: true },
-      },
-    },
+): Promise<AdminSellerStatusUpdateRequest> {
+  const { contentVersion } = await prisma.author.findUniqueOrThrow({
+    where: { id: authorId },
+    select: { contentVersion: true },
   });
-  return moderationRequest(profile, status, reason);
+  return {
+    status,
+    expectedVersion: contentVersion,
+    ...(reason === undefined ? {} : { reason }),
+  };
 }
 
 export async function productModerationRequest(
   prisma: PrismaClient,
-  productId: string,
-  status: string,
+  workId: string,
+  status: AdminProductStatusUpdateRequest['status'],
   reason?: string,
-) {
-  const product = await prisma.product.findUniqueOrThrow({
-    where: { id: productId },
-    select: {
-      status: true,
-      updatedAt: true,
-      editingRevision: {
-        select: { id: true, status: true, updatedAt: true },
-      },
-    },
+): Promise<AdminProductStatusUpdateRequest> {
+  const { contentVersion } = await prisma.work.findUniqueOrThrow({
+    where: { id: workId },
+    select: { contentVersion: true },
   });
-  return moderationRequest(product, status, reason);
-}
-
-function moderationRequest(
-  record: {
-    status: string;
-    updatedAt: Date;
-    editingRevision: { id: string; status: string; updatedAt: Date } | null;
-  },
-  status: string,
-  reason?: string,
-) {
-  const revision = record.editingRevision;
-  const target =
-    revision &&
-    revision.status === 'PENDING_REVIEW' &&
-    revisionReviewStatuses.has(status)
-      ? {
-          kind: 'revision' as const,
-          id: revision.id,
-          updatedAt: revision.updatedAt.toISOString(),
-        }
-      : {
-          kind: 'parent' as const,
-          status: record.status,
-          updatedAt: record.updatedAt.toISOString(),
-        };
   return {
     status,
+    expectedVersion: contentVersion,
     ...(reason === undefined ? {} : { reason }),
-    target,
   };
 }

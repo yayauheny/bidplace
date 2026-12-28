@@ -1,698 +1,545 @@
-import { useRef, useState } from 'react';
-import { zodResolver } from '@hookform/resolvers/zod';
+import { randomUUID } from 'expo-crypto';
 import { useQueryClient } from '@tanstack/react-query';
-import { FormProvider, useForm } from 'react-hook-form';
-
-import type { SellerProductDetailResponse, User } from '@bidplace/contracts';
+import { FormProvider } from 'react-hook-form';
+import { View } from 'react-native';
+import type { MediaAssetDto } from '@bidplace/contracts';
+import { STORY_LIMITS } from '@bidplace/contracts';
 import { designTokens } from '@bidplace/design-tokens';
-
 import { AppShell, FormPageShell } from '../../components/layout';
 import { InfrastructurePageStatus } from '../../components/shared/InfrastructurePageStatus';
-import {
-  combineInfrastructurePageStatus,
-  infrastructurePageFetchStatus,
-} from '../../components/shared/infrastructure-page-status';
 import {
   AppDialog,
   AppText,
   PageState,
   PrimaryButton,
   SecondaryButton,
-  TextButton,
 } from '../../components/ui';
-import {
-  getUserFacingErrorMessage,
-  isNotFoundError,
-  readFormFailure,
-} from '../../errors';
-import { useApiClient } from '../../providers/api-provider';
-import { canWritePrivateCache, authKeys } from '../../lib/query-cache';
-import {
-  FORM_DRAFT_PREFIX,
-  clearFormDraft,
-  clearFormDraftsByPrefix,
-  formDraftKey,
-  readFormDraft,
-  writeFormDraft,
-} from '../../lib/local-form-draft';
+import { isNotFoundError } from '../../errors';
 import { usePrivateCacheEpoch } from '../../lib/use-private-cache-epoch';
-import { ownerWorkQueryKeys } from './owner-work-query';
-import { useLocalFormRestore } from './local-form-restore';
+import { canWritePrivateCache } from '../../lib/query-cache';
+import { originalPhotoEdit } from '../../lib/media/photo-edit';
 import { ProductDraftAboutStep } from './product-draft-about';
 import { ProductDraftWriteGuard } from './product-draft-fields';
-import {
-  emptyProductDraftFormValues,
-  productDraftFieldsSchema,
-  productDraftFormSchema,
-  productToDraftFormValues,
-} from './product-draft-form';
 import { ProductDraftImagesStep } from './product-draft-images';
 import { ProductDraftReviewStep } from './product-draft-review';
-import {
-  canOwnerEditProduct,
-  isNewerModerationDecision,
-  ownerModerationReasonNotice,
-  ownerProductSubmitLabel,
-} from './product-draft-state';
 import { ProductDraftStoryStep } from './product-draft-story';
 import { ProductDraftScreenChrome } from './product-draft-screen-chrome';
-import { useProductDraftData } from './product-draft-data';
-import { useProductDraftSaveSession } from './product-draft-save';
-import { useProductDraftBrowserHistoryGuard } from './product-draft-browser-guard';
 import { PhotoEditor } from './photo-editor';
-import { useProductDraftImageActions } from './product-draft-image-actions';
-import { useProductDraftNavigation } from './product-draft-navigation';
-import { storyLocalDraftSchema } from './story-local-draft';
-import {
-  useProductStoryEditor,
-  type ProductStoryEditor,
-} from './use-product-story-editor';
 import {
   canOpenProductWizardStep,
-  productWizardStep,
   type ProductWizardStepParam,
 } from './product-draft-wizard';
+import { PrivateStoryImage } from '../../components/shared/PrivateStoryImage';
+import { useProductDraftEditor } from './use-product-draft-editor';
 
-export function ProductDraftScreen({
+export function ProductDraftScreen(props: {
+  productId?: string;
+  flow?: string;
+  stepParam?: ProductWizardStepParam;
+}) {
+  const client = useQueryClient();
+  const epoch = usePrivateCacheEpoch(client);
+  if (!canWritePrivateCache(client, epoch))
+    return (
+      <AppShell>
+        <InfrastructurePageStatus status="loading" onRetry={() => undefined} />
+      </AppShell>
+    );
+  return (
+    <ProductDraftEditor
+      key={`${epoch}:${props.productId ?? 'new'}`}
+      {...props}
+    />
+  );
+}
+function ProductDraftEditor({
   productId,
-  flow,
   stepParam,
 }: {
   productId?: string;
   flow?: string;
   stepParam?: ProductWizardStepParam;
 }) {
-  const api = useApiClient();
-  const queryClient = useQueryClient();
-  const authEpoch = usePrivateCacheEpoch(queryClient);
-  const storyEditorSlot = useRef<ProductStoryEditor | null>(null);
-  const retireGuardSlot = useRef<() => Promise<void>>(async () => undefined);
-  const form = useForm({
-    defaultValues: emptyProductDraftFormValues,
-    resolver: zodResolver(productDraftFormSchema),
-    mode: 'onChange',
-    shouldUnregister: false,
-  });
-
-  const data = useProductDraftData({
-    api,
-    queryClient,
-    productId,
-    authEpoch,
+  const {
+    capability,
+    categories,
+    detail,
+    product,
+    base,
+    content,
     form,
-  });
-  const { productDetail, existingProduct, editorStatus, storyNeedsDraft } =
-    data;
-  const [copiedRecovery, setCopiedRecovery] = useState<string | null>(null);
-  const [recoveryManualVisible, setRecoveryManualVisible] = useState(false);
-  const [discardPhotosOperation, setDiscardPhotosOperation] = useState<
-    number | null
-  >(null);
-
-  // Read the installed session (not an auth context) so the owner specs can
-  // mount the screen with only a query cache, like the rest of the save flow.
-  const accountId = canWritePrivateCache(queryClient, authEpoch)
-    ? (queryClient.getQueryData<User | null>(authKeys.session)?.id ?? null)
-    : null;
-
-  const session = useProductDraftSaveSession({
-    api,
-    queryClient,
-    form,
-    productId,
-    authEpoch,
-    storyEditorSlot,
-    retireGuardSlot,
-    onSavedProduct: (product) => {
-      data.notePersisted(product);
-      if (!productId) {
-        restore.noteEntityCreated(product.id, product.updatedAt);
-        migrateStoryDraft(accountId, product.id);
-      }
-    },
-    onSubmittedProduct: (product, isCurrent) => {
-      if (isCurrent()) restore.clearDraft();
-      if (accountId) {
-        // Submit retires every story draft of this product — the current
-        // revision's active copy, older revision copies and recovery copies
-        // share the product key prefix.
-        clearFormDraftsByPrefix(
-          `${FORM_DRAFT_PREFIX}${accountId}:product-story:${product.id}`,
-        );
-      }
-      return data.noteSubmitted(product, isCurrent);
-    },
-  });
-
-  const restore = useLocalFormRestore({
-    form,
-    accountId,
-    scope: 'product-draft',
-    entityId: session.persistedProductId() ?? 'new',
-    baseToken: existingProduct
-      ? (productDetail.data?.editingRevision?.updatedAt ??
-        existingProduct.updatedAt)
-      : null,
-    serverValues: existingProduct
-      ? productToDraftFormValues(existingProduct, productDetail.data?.selection)
-      : null,
-    fields: productDraftFieldsSchema,
-    queryClient,
-    canWrite: () => canWritePrivateCache(queryClient, authEpoch),
-  });
-
-  const storyEditor = useProductStoryEditor({
-    api,
-    productId,
-    revisionId: productDetail.data?.editingRevision?.id,
-    // The snapshot's owner revision, from the same response: the hook must
-    // never present another revision's snapshot as this revision's baseline.
-    storyRevisionId: productDetail.data?.editingRevision?.id,
-    authEpoch,
-    accountId,
-    queryClient,
-    canChange: () => !session.transitionLock.current,
-    story: productDetail.data?.story,
-    onSaved: (savedStory) => {
-      if (!productId || !canWritePrivateCache(queryClient, authEpoch)) return;
-      queryClient.setQueryData<SellerProductDetailResponse>(
-        ownerWorkQueryKeys.detail(productId),
-        (current) =>
-          current &&
-          current.editingRevision?.id ===
-            productDetail.data?.editingRevision?.id
-            ? { ...current, story: savedStory }
-            : current,
-      );
-    },
-  });
-  storyEditorSlot.current = storyEditor;
-
-  const imageActions = useProductDraftImageActions({
-    api,
-    queryClient,
-    authEpoch,
-    existingProduct,
-    editorStatus,
-    session,
-    storyEditor,
-  });
-
-  const uploadUnfinished =
-    imageActions.photoCards.some((file) => file.status !== 'done') ||
-    !imageActions.photoOrderConfirmed;
-  const uploadBusy =
-    imageActions.choosingImages ||
-    imageActions.upload.isPending ||
-    imageActions.photosBusy;
-
-  const browserGuard = useProductDraftBrowserHistoryGuard({
-    uploadPending: uploadBusy,
-    isDirty: form.formState.isDirty,
-    storyDirty: storyEditor.dirty,
-    storyPending: (storyEditor.saving || storyEditor.uploading),
-    draftEffectivelyClean: () =>
-      !form.formState.isDirty && storyEditor.isEffectivelyClean(),
-    productId,
-    session,
-  });
-  retireGuardSlot.current = browserGuard.retireBrowserGuard;
-
-  const isCreationFlow = flow === 'creation' || !productId;
-
-  const wizardNavigation = useProductDraftNavigation({
-    uploadBusy,
-    uploadUnfinished,
-    productId,
-    stepParam,
-    isCreationFlow,
-    existingProduct,
-    productDetailLoading: productDetail.isLoading,
-    form,
-    storyEditor,
-    session,
-    retireGuard: () => retireGuardSlot.current(),
-  });
-  const { wizardDraft, wizardStep, stepOneAttempted } = wizardNavigation;
-
-  const categoriesStatus = infrastructurePageFetchStatus(data.categories);
-  const productFetchStatus = productId
-    ? infrastructurePageFetchStatus(productDetail)
-    : 'ready';
-  const pageStatus = combineInfrastructurePageStatus(
-    productId ? [categoriesStatus, productFetchStatus] : [categoriesStatus],
-  );
-  const retryDraftPage = () => {
-    void data.categories.refetch();
-    void productDetail.refetch();
-  };
-
+    storyForm,
+    blocks,
+    guard,
+    editable,
+    busy,
+    wizard,
+    draft,
+    step,
+    dirty,
+    attempted,
+    error,
+    restore,
+    storyRestore,
+    createConflict,
+    setCreateConflict,
+    openExistingDraft,
+    refreshOpen,
+    setRefreshOpen,
+    refresh,
+    withdrawOpen,
+    setWithdrawOpen,
+    withdraw,
+    deleteOpen,
+    setDeleteOpen,
+    deleteDraft,
+    chooseStory,
+    setChooseStory,
+    editor,
+    setEditor,
+    pendingPhoto,
+    discardPhoto,
+    setDiscardPhoto,
+    leaveWithoutPhoto,
+    go,
+    close,
+    submit,
+    changeBlocks,
+    appendImage,
+    chooseImage,
+    editImage,
+    confirmEditor,
+    retryUpload,
+    changeImage,
+  } = useProductDraftEditor({ productId, stepParam });
   if (
-    productId &&
-    isNotFoundError(productDetail.error) &&
-    pageStatus !== 'loading'
-  ) {
+    capability.isLoading ||
+    categories.isLoading ||
+    (Boolean(productId) && detail.isLoading) ||
+    (Boolean(product) && !base)
+  )
     return (
-      <FormPageShell hideDock>
-        <PageState title="Предмет не найден" />
-      </FormPageShell>
+      <AppShell>
+        <InfrastructurePageStatus status="loading" onRetry={() => undefined} />
+      </AppShell>
     );
-  }
-
-  if (
-    pageStatus !== 'ready' ||
-    !data.categories.data ||
-    (productId &&
-      (productDetail.isError || !productDetail.data || !existingProduct))
-  ) {
+  if (capability.isError || categories.isError || detail.isError) {
+    if (isNotFoundError(detail.error))
+      return (
+        <FormPageShell hideDock>
+          <PageState title="Предмет не найден" />
+        </FormPageShell>
+      );
     return (
       <AppShell>
         <InfrastructurePageStatus
-          status={pageStatus === 'loading' ? 'loading' : 'error'}
-          onRetry={retryDraftPage}
+          status="error"
+          onRetry={() => {
+            void capability.refetch();
+            void categories.refetch();
+            if (productId) void detail.refetch();
+          }}
         />
       </AppShell>
     );
   }
-
-  const moderationReopened = Boolean(
-    data.submittedRevision &&
-    productDetail.data?.editingRevision &&
-    isNewerModerationDecision(
-      data.submittedRevision,
-      productDetail.data.editingRevision,
-    ),
-  );
-  const editable =
-    canOwnerEditProduct(existingProduct?.status, data.editingRevisionStatus) &&
-    (!data.moderationHold || moderationReopened);
-  const moderationNotice = ownerModerationReasonNotice(
-    editorStatus,
-    productDetail.data?.lastModerationReason,
-  );
-  const submitLabel = ownerProductSubmitLabel(editorStatus);
-  const storyWizardView =
-    isCreationFlow && wizardStep === productWizardStep.story;
-
-  if (imageActions.editingPhoto?.source) {
-    const card = imageActions.editingPhoto;
+  if (!productId && capability.status !== 'APPROVED')
+    return (
+      <FormPageShell hideDock>
+        <PageState
+          title="Создание работы пока недоступно"
+          message="Заполните профиль автора и дождитесь одобрения."
+        />
+        <PrimaryButton label="Открыть профиль" href="/profile" />
+      </FormPageShell>
+    );
+  if (editor)
     return (
       <PhotoEditor
-        input={card.prepared?.input ?? card.source!}
-        confirmed={card.edit}
-        position={imageActions.photoCards.findIndex(
-          (photo) => photo.id === card.id,
-        )}
-        count={imageActions.photoCards.length}
-        pending={imageActions.choosingImages}
-        error={imageActions.imageSelectionError}
-        onConfirm={(edit) => void imageActions.confirmPhotoEdit(edit)}
-        onCancel={imageActions.closePhotoEdit}
+        input={editor.input}
+        confirmed={originalPhotoEdit}
+        pending={busy}
+        error={error}
+        onConfirm={confirmEditor}
+        onCancel={() => {
+          if (!busy) setEditor(null);
+        }}
       />
     );
-  }
-
+  const availableImages: MediaAssetDto[] = [
+    ...(content?.images ?? []),
+    ...(content?.storyImages ?? []),
+  ];
+  const photoError = pendingPhoto
+    ? (error ?? 'Загрузка фотографии ещё не подтверждена.')
+    : null;
   return (
     <FormProvider {...form}>
-      <ProductDraftWriteGuard guard={session.transitionLock}>
+      <ProductDraftWriteGuard guard={guard.transitionLock}>
         <FormPageShell
           hideDock
-          variant={isCreationFlow ? 'creation' : 'default'}
-          contentGap={
-            storyWizardView ? designTokens.space.x3 : undefined
-          }
+          variant={wizard ? 'creation' : 'default'}
+          contentGap={step === 3 ? designTokens.space.x3 : undefined}
           bottomAction={
-            isCreationFlow && wizardStep === productWizardStep.images ? (
+            wizard && step === 2 ? (
               <PrimaryButton
-                label={
-                  uploadBusy
-                    ? 'Продолжить'
-                    : uploadUnfinished
-                      ? imageActions.photoCards.some(
-                          (card) => card.status === 'local',
-                        )
-                        ? `Загрузить ${imageActions.photoCards.filter((card) => card.status === 'local').length} фото`
-                        : imageActions.photoCards.some(
-                              (card) => card.status === 'error',
-                            )
-                          ? 'Продолжить'
-                          : 'Сохранить порядок'
-                      : 'Продолжить'
-                }
-                width="block"
+                label="Продолжить"
                 size="creationAction"
+                width="block"
                 disabled={
-                  uploadBusy ||
-                  session.inputsLocked ||
-                  (imageActions.photoCards.some(
-                    (card) => card.status === 'error',
-                  ) &&
-                    !imageActions.photoCards.some(
-                      (card) => card.status === 'local',
-                    )) ||
-                  (!uploadUnfinished &&
-                    !canOpenProductWizardStep(
-                      productWizardStep.story,
-                      wizardDraft,
-                      false,
-                    ))
+                  busy || Boolean(pendingPhoto) || !content?.images.length
                 }
-                onPress={() =>
-                  uploadUnfinished
-                    ? void imageActions.startUpload()
-                    : void wizardNavigation.moveToWizardStep(
-                        productWizardStep.story,
-                      )
-                }
+                onPress={() => go(3)}
               />
             ) : undefined
           }
         >
           <ProductDraftScreenChrome
-            isCreationFlow={isCreationFlow}
-            storyWizardView={storyWizardView}
-            wizardSubmitted={data.wizardSubmitted}
-            wizardStep={wizardStep}
-            hasExistingProduct={Boolean(existingProduct)}
-            canOpenStep={(step) =>
-              !uploadBusy &&
-              canOpenProductWizardStep(step, wizardDraft, uploadUnfinished)
+            isCreationFlow={wizard}
+            storyWizardView={wizard && step === 3}
+            wizardSubmitted={false}
+            wizardStep={step}
+            hasExistingProduct={Boolean(content)}
+            canOpenStep={(next) =>
+              canOpenProductWizardStep(next, draft, Boolean(pendingPhoto))
             }
-            onStepPress={(step) => void wizardNavigation.moveToWizardStep(step)}
-            storyBarDisabled={
-              (storyEditor.saving || storyEditor.uploading) || session.inputsLocked || uploadBusy
+            onStepPress={(next) => go(next)}
+            storyBarDisabled={busy || Boolean(pendingPhoto)}
+            closeLabel={dirty ? 'Сохранить и закрыть' : 'Закрыть'}
+            closeLoading={busy}
+            closeDisabled={busy}
+            onClose={close}
+            moderationNotice={
+              content?.lastModerationReason
+                ? {
+                    title: 'Комментарий модератора',
+                    body: content.lastModerationReason,
+                  }
+                : null
             }
-            closeLabel={
-              form.formState.isDirty || storyEditor.dirty
-                ? 'Сохранить и закрыть'
-                : 'Закрыть'
-            }
-            closeLoading={session.save.isPending || (storyEditor.saving || storyEditor.uploading)}
-            closeDisabled={
-              session.submit.isPending ||
-              (storyEditor.saving || storyEditor.uploading) ||
-              session.inputsLocked
-            }
-            onClose={() => {
-              if (!uploadBusy && uploadUnfinished)
-                setDiscardPhotosOperation(session.snapshotOperation());
-              else void wizardNavigation.saveAndClose();
-            }}
-            delivery={productDetail.data?.publication}
-            moderationNotice={moderationNotice}
-            editorStatus={editorStatus}
-            onRefreshStatus={() => void productDetail.refetch()}
+            editorStatus={content?.status}
+            onRefreshStatus={() => void detail.refetch()}
             editable={editable}
-            submitLabel={submitLabel}
-            submitPending={session.submit.isPending}
-            submitDisabled={
-              existingProduct
-                ? existingProduct.images.length < 1 ||
-                  session.save.isPending ||
-                  uploadBusy ||
-                  uploadUnfinished ||
-                  session.inputsLocked
-                : false
-            }
-            onSubmit={() => void session.submitCurrentForm()}
-            submitErrorVisible={Boolean(session.submit.isError)}
-            lockedVisible={
-              Boolean(existingProduct) && !editable && !isCreationFlow
-            }
+            submitLabel="Отправить на модерацию"
+            submitPending={busy}
+            submitDisabled={busy || !content?.images.length}
+            onSubmit={submit}
+            submitErrorVisible={false}
+            lockedVisible={Boolean(content) && !editable}
           />
-
-          {restore.storageError || storyEditor.storageError ? (
+          {[restore, storyRestore].map((draft, index) =>
+            draft.recoveryText ? (
+              <View key={index} style={{ gap: designTokens.space.x2 }}>
+                <AppText role="bodySmall" tone="secondary">
+                  Несохранённый текст относится к более ранней версии. Его можно
+                  скопировать, но он не будет применён автоматически.
+                </AppText>
+                <AppText role="bodySmall" selectable>
+                  {draft.recoveryText}
+                </AppText>
+                <SecondaryButton
+                  label="Удалить сохранённую копию текста"
+                  onPress={draft.discardRecovery}
+                />
+              </View>
+            ) : null,
+          )}
+          {restore.storageError || storyRestore.storageError ? (
             <AppText role="bodySmall" tone="danger">
-              {restore.storageError ?? storyEditor.storageError}
+              {restore.storageError ?? storyRestore.storageError}
             </AppText>
           ) : null}
-          {storyEditor.recoveryText ? (
-            // The recovered copy of another revision's draft cannot be
-            // applied automatically; copying it out is the honest action.
-            // The copied status belongs to one payload only: a new recovered
-            // text must not keep claiming it is already copied.
-            <TextButton
-              label={
-                copiedRecovery === storyEditor.recoveryText
-                  ? 'Скопировано'
-                  : 'Скопировать сохранённый текст'
-              }
-              onPress={() => {
-                const text = storyEditor.recoveryText!;
-                const clipboard = navigator.clipboard;
-                if (!clipboard?.writeText) {
-                  setRecoveryManualVisible(true);
-                  return;
-                }
-                void clipboard.writeText(text).then(
-                  () => setCopiedRecovery(text),
-                  () => setRecoveryManualVisible(true),
-                );
-              }}
-            />
-          ) : null}
-
-          {!isCreationFlow || wizardStep === productWizardStep.about ? (
+          {wizard && step === 1 ? (
             <ProductDraftAboutStep
-              isCreationFlow={isCreationFlow}
-              wizardStep={wizardStep}
-              editable={editable && !session.inputsLocked}
-              categories={data.categories.data.categories}
-              selection={productDetail.data?.selection}
-              onCatalogOpen={data.setCatalogOpenRole}
-              catalog={{
-                MATERIAL: {
-                  terms: data.materialsCatalog.data?.terms ?? [],
-                  loading: data.materialsCatalog.isPending,
-                  error: data.materialsCatalog.isError,
-                  onRetry: () => void data.materialsCatalog.refetch(),
-                },
-                TECHNIQUE: {
-                  terms: data.techniquesCatalog.data?.terms ?? [],
-                  loading: data.techniquesCatalog.isPending,
-                  error: data.techniquesCatalog.isError,
-                  onRetry: () => void data.techniquesCatalog.refetch(),
-                },
-              }}
-              stepOneAttempted={stepOneAttempted}
-              saveIsPending={session.save.isPending}
-              saveIsError={session.save.isError && !session.formAlert}
-              saveMessage={session.formAlert}
-              onSavePress={() => void wizardNavigation.saveAbout()}
-              wizardCanOpenImages={canOpenProductWizardStep(
-                productWizardStep.images,
-                wizardDraft,
-              )}
-              onContinueToImages={() =>
-                void wizardNavigation.moveToWizardStep(productWizardStep.images)
-              }
+              editable={!busy}
+              categories={categories.data?.categories ?? []}
+              stepOneAttempted={attempted}
+              saveIsPending={busy}
+              saveMessage={error}
+              onSavePress={() => go(2, true)}
             />
           ) : null}
-
-          {existingProduct &&
-          (!isCreationFlow || wizardStep === productWizardStep.images) ? (
+          {wizard && step === 2 && content ? (
             <ProductDraftImagesStep
-              images={existingProduct.images}
-              productStatus={editorStatus}
-              editable={editable && !session.inputsLocked}
-              isCreationFlow={isCreationFlow}
-              wizardStep={wizardStep}
-              reorderPending={imageActions.reorderImages.isPending}
-              removePending={imageActions.removeImage.isPending}
-              uploadPending={uploadBusy || imageActions.removeImage.isPending}
-              photoCards={imageActions.photoCards}
-              photoOrderError={imageActions.photoOrderError}
-              photoPreparationError={imageActions.photoPreparationError}
-              photoOperationPending={
-                imageActions.photosBusy || imageActions.upload.isPending
-              }
-              photoOrderConfirmed={imageActions.photoOrderConfirmed}
-              onEditPhoto={(id) => void imageActions.editPhoto(id)}
-              onPhotoLoadState={imageActions.photoLoadState}
-              onMovePhotoTo={imageActions.movePhotoTo}
-              onStartUpload={() => void imageActions.startUpload()}
-              onRemovePhoto={(id) => void imageActions.removePhoto(id)}
-              uploadError={imageActions.upload.isError}
-              uploadMessage={
-                imageActions.upload.error
-                  ? (readFormFailure(imageActions.upload.error, [])
-                      .formMessage ??
-                    getUserFacingErrorMessage(
-                      imageActions.upload.error,
-                      'Не удалось загрузить изображения.',
-                    ))
-                  : null
-              }
-              imageSelectionError={imageActions.imageSelectionError}
-              removeOrReorderError={
-                imageActions.removeImage.isError ||
-                imageActions.reorderImages.isError
-              }
-              onRetryUpload={(id?: string) => imageActions.retryUpload(id)}
-              onCancelUpload={imageActions.cancelUpload}
-              onChooseImages={() => void imageActions.chooseImages()}
-              onMoveImage={imageActions.reorder}
-              onDeleteImage={(imageId) =>
-                imageActions.setImagePendingDelete(imageId)
-              }
+              images={content.images}
+              authEpoch={guard.authEpoch}
+              editable={editable}
+              busy={busy || Boolean(pendingPhoto)}
+              onChooseImage={() => void chooseImage('WORK_PHOTO')}
+              onEdit={editImage}
+              onMove={(id, index) => changeImage('move', id, index)}
+              onRemove={(id) => changeImage('remove', id)}
             />
           ) : null}
-
-          {existingProduct &&
-          (!isCreationFlow || wizardStep === productWizardStep.story) ? (
+          {wizard && step === 3 && content ? (
             <ProductDraftStoryStep
-              productId={existingProduct.id}
-              authEpoch={authEpoch}
-              isCreationFlow={isCreationFlow}
-              images={existingProduct.images}
-              blocks={storyEditor.blocks}
-              storyNeedsDraft={storyNeedsDraft}
-              onStartDraft={
-                editable
-                  ? () => void session.persistCurrentForm('ordinary')
-                  : undefined
+              authEpoch={guard.authEpoch}
+              isCreationFlow
+              blocks={blocks}
+              editable={!busy}
+              canAddText={
+                blocks.filter((block) => block.type !== 'IMAGE').length <
+                STORY_LIMITS.maxTextBlocks
               }
-              editable={editable && !session.inputsLocked && !storyNeedsDraft}
-              savePending={storyEditor.saving || session.save.isPending}
-              uploading={storyEditor.uploading}
-              saveError={storyEditor.error}
-              retryUpload={storyEditor.retryUpload}
-              canAddText={storyEditor.canAddText}
-              canAddImage={storyEditor.canAddImage}
-              onAddText={storyEditor.addText}
-              onEditText={storyEditor.editText}
-              onEditAlt={storyEditor.editAlt}
-              onRemove={storyEditor.remove}
-              onMove={storyEditor.move}
-              onChooseImage={() => void imageActions.chooseStoryImage()}
-              onRetryUpload={() => void storyEditor.addImage()}
-              onSaveAndContinue={() =>
-                void wizardNavigation.saveStoryAndContinue()
+              canAddImage={
+                blocks.filter((block) => block.type === 'IMAGE').length <
+                STORY_LIMITS.maxImages
               }
-            />
-          ) : null}
-
-          {isCreationFlow &&
-          wizardStep === productWizardStep.review &&
-          existingProduct ? (
-            <ProductDraftReviewStep
-              categories={data.categories.data.categories}
-              selection={productDetail.data?.selection}
-              catalog={{
-                materialTerms: data.materialsCatalog.data?.terms ?? [],
-                techniqueTerms: data.techniquesCatalog.data?.terms ?? [],
+              savePending={busy}
+              uploading={busy}
+              saveError={error}
+              retryUpload={Boolean(pendingPhoto)}
+              onAddText={(type, text = '', key = randomUUID()) => {
+                const next = [
+                  ...storyForm.getValues().blocks,
+                  { key, type, text },
+                ];
+                changeBlocks(next);
+                return key;
               }}
-              productId={existingProduct.id}
-              authEpoch={authEpoch}
-              images={existingProduct.images}
-              blocks={storyEditor.blocks}
-              editable={editable && !session.inputsLocked}
-              submitLabel={submitLabel}
-              wizardSubmitted={data.wizardSubmitted}
-              submitPending={
-                session.submit.isPending ||
-                session.save.isPending ||
-                (storyEditor.saving || storyEditor.uploading)
+              onEditText={(key, text) =>
+                changeBlocks(
+                  blocks.map((block) =>
+                    block.key === key && block.type !== 'IMAGE'
+                      ? { ...block, text }
+                      : block,
+                  ),
+                )
               }
-              submitError={session.submit.isError}
-              onSubmitPress={() => void session.submitCurrentForm()}
-              onBackToStory={() =>
-                void wizardNavigation.moveToWizardStep(productWizardStep.story)
+              onEditAlt={(key, altText) =>
+                changeBlocks(
+                  blocks.map((block) =>
+                    block.key === key && block.type === 'IMAGE'
+                      ? { ...block, altText }
+                      : block,
+                  ),
+                )
               }
+              onRemove={(key) =>
+                changeBlocks(blocks.filter((block) => block.key !== key))
+              }
+              onMove={(key, direction) => {
+                const index = blocks.findIndex((block) => block.key === key);
+                const target = index + direction;
+                if (index < 0 || target < 0 || target >= blocks.length) return;
+                const next = [...blocks];
+                [next[index], next[target]] = [next[target]!, next[index]!];
+                changeBlocks(next);
+              }}
+              onChooseImage={() => setChooseStory(true)}
+              onRetryUpload={retryUpload}
+              onSaveAndContinue={() => go(4)}
             />
           ) : null}
-
+          {step === 4 && content ? (
+            <ProductDraftReviewStep
+              categories={categories.data?.categories ?? []}
+              authEpoch={guard.authEpoch}
+              images={content.images}
+              blocks={blocks}
+              editable={editable}
+              submitPending={busy}
+              submitError={error}
+              onSubmitPress={submit}
+              onBackToStory={() => go(3)}
+            />
+          ) : null}
+          {error && step === 2 ? (
+            <AppText role="bodySmall" tone="danger">
+              {error}
+            </AppText>
+          ) : null}
+          {photoError && step !== 3 ? (
+            <>
+              <AppText role="bodySmall" tone="danger">
+                {photoError}
+              </AppText>
+              <SecondaryButton
+                label="Повторить загрузку фото"
+                disabled={busy}
+                onPress={retryUpload}
+              />
+            </>
+          ) : null}
+          {pendingPhoto ? (
+            <SecondaryButton
+              label="Отменить загрузку и обновить"
+              disabled={busy}
+              onPress={() => setRefreshOpen(true)}
+            />
+          ) : null}
+          {content &&
+          (content.status === 'APPROVED' ||
+            content.status === 'PENDING_REVIEW') &&
+          capability.status === 'APPROVED' ? (
+            <PrimaryButton
+              label="Снять и редактировать"
+              disabled={busy}
+              onPress={() => setWithdrawOpen(true)}
+            />
+          ) : null}
+          {content && editable ? (
+            <SecondaryButton
+              label="Удалить черновик"
+              disabled={busy || Boolean(pendingPhoto)}
+              onPress={() => setDeleteOpen(true)}
+            />
+          ) : null}
+          {content && error ? (
+            <SecondaryButton
+              label="Обновить данные"
+              disabled={busy}
+              onPress={() => setRefreshOpen(true)}
+            />
+          ) : null}
           <AppDialog
-            open={recoveryManualVisible}
-            title="Автоматическое копирование недоступно"
-            description="Выделите и скопируйте сохранённый текст вручную."
-            onClose={() => setRecoveryManualVisible(false)}
+            open={Boolean(createConflict)}
+            title="Черновик уже изменён"
+            description="Серверная версия не будет перезаписана. Скопируйте нужный несохранённый текст перед открытием существующей работы."
+            onClose={() => setCreateConflict(null)}
           >
             <AppText role="bodySmall" selectable>
-              {storyEditor.recoveryText}
+              {Object.entries(form.getValues())
+                .filter(([, value]) => value.trim())
+                .map(([name, value]) => `${name}: ${value}`)
+                .join('\n')}
             </AppText>
+            <PrimaryButton
+              label="Открыть сохранённую работу"
+              onPress={openExistingDraft}
+            />
             <SecondaryButton
-              label="Закрыть"
-              onPress={() => setRecoveryManualVisible(false)}
+              label="Остаться"
+              onPress={() => setCreateConflict(null)}
             />
           </AppDialog>
-
           <AppDialog
-            open={
-              discardPhotosOperation !== null &&
-              session.isCurrentOperation(discardPhotosOperation)
-            }
-            title="Отбросить локальные изменения фото?"
-            description="Принятые сервером фотографии сохранятся. Незагруженные файлы и локальные правки будут удалены."
-            onClose={() => setDiscardPhotosOperation(null)}
+            open={chooseStory}
+            title="Добавить фото в историю"
+            onClose={() => setChooseStory(false)}
           >
-            {imageActions.imageSelectionError ? (
-              <AppText role="bodySmall" tone="danger" accessibilityRole="alert">
-                {imageActions.imageSelectionError}
+            {availableImages.map((image) => (
+              <View key={image.id} style={{ gap: designTokens.space.x2 }}>
+                <PrivateStoryImage
+                  mediaAssetId={image.id}
+                  authEpoch={guard.authEpoch}
+                  label="Фото работы"
+                  style={{ width: 100, height: 100 }}
+                />
+                <SecondaryButton
+                  label="Использовать это фото"
+                  onPress={() => {
+                    appendImage(image.id);
+                    setChooseStory(false);
+                  }}
+                />
+                {image.kind === 'STORY_PHOTO' &&
+                !blocks.some(
+                  (block) =>
+                    block.type === 'IMAGE' && block.mediaAssetId === image.id,
+                ) ? (
+                  <SecondaryButton
+                    label="Удалить неиспользуемое фото"
+                    disabled={busy}
+                    onPress={() => {
+                      setChooseStory(false);
+                      changeImage('remove', image.id);
+                    }}
+                  />
+                ) : null}
+              </View>
+            ))}
+            {(content?.storyImages.length ?? 0) >= STORY_LIMITS.maxImages ? (
+              <AppText role="bodySmall" tone="secondary">
+                Достигнут лимит фото истории. Используйте загруженные фото или
+                удалите неиспользуемое.
               </AppText>
             ) : null}
             <PrimaryButton
-              label="Отбросить изменения"
-              onPress={() => {
-                const operation = discardPhotosOperation;
-                if (
-                  operation === null ||
-                  !session.isCurrentOperation(operation)
-                )
-                  return;
-                void imageActions.cancelUpload().then((discarded) => {
-                  if (!discarded || !session.isCurrentOperation(operation))
-                    return;
-                  setDiscardPhotosOperation(null);
-                  void wizardNavigation.saveAndClose();
-                });
-              }}
-            />
-            <SecondaryButton
-              label="Продолжить редактирование"
-              onPress={() => setDiscardPhotosOperation(null)}
+              label="Загрузить новое фото"
+              disabled={
+                (content?.storyImages.length ?? 0) >= STORY_LIMITS.maxImages
+              }
+              onPress={() => void chooseImage('STORY_PHOTO')}
             />
           </AppDialog>
-
           <AppDialog
-            open={imageActions.imagePendingDelete !== null}
-            title="Удалить изображение?"
-            description="Изображение будет удалено из предмета. Это действие нельзя отменить."
-            onClose={() => imageActions.setImagePendingDelete(null)}
+            open={refreshOpen}
+            title="Обновить работу?"
+            description="Несохранённые изменения будут заменены последними данными с сервера."
+            onClose={() => {
+              if (!busy) setRefreshOpen(false);
+            }}
           >
+            <PrimaryButton label="Обновить" loading={busy} onPress={refresh} />
+            <SecondaryButton
+              label="Отмена"
+              disabled={busy}
+              onPress={() => setRefreshOpen(false)}
+            />
+          </AppDialog>
+          <AppDialog
+            open={withdrawOpen}
+            title="Снять с публикации или проверки?"
+            description="Работа скроется. После изменений её нужно отправить на повторную модерацию."
+            onClose={() => {
+              if (!busy) setWithdrawOpen(false);
+            }}
+          >
+            {error ? (
+              <AppText tone="danger" role="bodySmall">
+                {error}
+              </AppText>
+            ) : null}
             <PrimaryButton
-              label="Удалить изображение"
-              loading={
-                imageActions.deleteConfirmLocked ||
-                imageActions.removeImage.isPending
-              }
-              onPress={() => void imageActions.confirmImageDelete()}
+              label="Снять и редактировать"
+              loading={busy}
+              onPress={withdraw}
             />
             <SecondaryButton
               label="Отмена"
-              disabled={
-                imageActions.deleteConfirmLocked ||
-                imageActions.removeImage.isPending
-              }
-              onPress={() => imageActions.setImagePendingDelete(null)}
+              disabled={busy}
+              onPress={() => setWithdrawOpen(false)}
+            />
+          </AppDialog>
+          <AppDialog
+            open={deleteOpen}
+            title="Удалить черновик?"
+            description="Черновик и его фотографии станут недоступны."
+            onClose={() => {
+              if (!busy) setDeleteOpen(false);
+            }}
+          >
+            {error ? (
+              <AppText role="bodySmall" tone="danger">
+                {error}
+              </AppText>
+            ) : null}
+            <PrimaryButton
+              label="Удалить"
+              loading={busy}
+              onPress={deleteDraft}
+            />
+            <SecondaryButton
+              label="Отмена"
+              disabled={busy}
+              onPress={() => setDeleteOpen(false)}
+            />
+          </AppDialog>
+          <AppDialog
+            open={discardPhoto}
+            title="Выйти без сохранения фото?"
+            description="Подтверждённые сервером фотографии останутся в черновике."
+            onClose={() => setDiscardPhoto(false)}
+          >
+            <PrimaryButton label="Выйти" onPress={leaveWithoutPhoto} />
+            <SecondaryButton
+              label="Остаться"
+              onPress={() => setDiscardPhoto(false)}
             />
           </AppDialog>
         </FormPageShell>
       </ProductDraftWriteGuard>
     </FormProvider>
   );
-}
-
-/** After the first create the story draft moves from the "new" key to the product id. */
-function migrateStoryDraft(accountId: string | null, productId: string) {
-  if (!accountId) return;
-  const previousKey = formDraftKey(accountId, 'product-story', 'new');
-  const stored = readFormDraft(previousKey, storyLocalDraftSchema);
-  if (!stored) return;
-  // The old "new" copy goes away only when the migrated copy landed.
-  const written = writeFormDraft(
-    formDraftKey(accountId, 'product-story', productId),
-    stored,
-  );
-  if (written === 'ok') clearFormDraft(previousKey);
 }

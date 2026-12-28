@@ -23,7 +23,11 @@ import {
   TextField,
 } from '../../components/ui';
 import { AccountLogoutButton } from '../auth/AccountLogoutButton';
-import { adminKeys, canWritePrivateCache, currentAuthEpoch } from '../../lib/query-cache';
+import {
+  adminKeys,
+  canWritePrivateCache,
+  currentAuthEpoch,
+} from '../../lib/query-cache';
 import { useApiClient } from '../../providers/api-provider';
 import {
   banUserByEmail,
@@ -76,7 +80,9 @@ function ContactLines({
           {contacts.instagram ? (
             <AppText role="bodySmall">{contacts.instagram}</AppText>
           ) : null}
-          {contacts.vk ? <AppText role="bodySmall">{contacts.vk}</AppText> : null}
+          {contacts.vk ? (
+            <AppText role="bodySmall">{contacts.vk}</AppText>
+          ) : null}
         </View>
       ) : (
         <AppText role="bodySmall" tone="secondary">
@@ -95,7 +101,9 @@ export function AdminCommerceScreen() {
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; };
+    return () => {
+      mounted.current = false;
+    };
   }, []);
   function ownsAction(epoch: number) {
     return mounted.current && canWritePrivateCache(queryClient, epoch);
@@ -110,34 +118,78 @@ export function AdminCommerceScreen() {
   const [orderId, setOrderId] = useState<string | null>(null);
   const selection = useRef(0);
   const [confirmation, setConfirmation] = useState<{
-    role: 'buyer' | 'seller'; target: string; kind: 'id' | 'email';
-    source: string; reason: string; epoch: number; selection: number;
+    role: 'buyer' | 'seller';
+    target: string;
+    kind: 'id' | 'email';
+    source: string;
+    reason: string;
+    epoch: number;
+    selection: number;
   } | null>(null);
   function selectOrder(id: string) {
     selection.current += 1;
     setConfirmation(null);
     setOrderId(id);
   }
-  function requestBan(role: 'buyer' | 'seller', target: string, kind: 'id' | 'email', source: string) {
+  function requestBan(
+    role: 'buyer' | 'seller',
+    target: string,
+    kind: 'id' | 'email',
+    source: string,
+  ) {
     const note = requiredReason(reason);
     const epoch = currentAuthEpoch(queryClient);
     if (!note || !target || busyRef.current || !ownsAction(epoch)) return;
-    setConfirmation({ role, target, kind, source, reason: note, epoch, selection: selection.current });
+    setConfirmation({
+      role,
+      target,
+      kind,
+      source,
+      reason: note,
+      epoch,
+      selection: selection.current,
+    });
   }
   function confirmBan() {
     const captured = confirmation;
-    if (!captured || busyRef.current || !ownsAction(captured.epoch) || captured.selection !== selection.current) return;
-    const latestOrder = queryClient.getQueryData<OrderDetail>(adminKeys.commerce(`order:${captured.source}`));
-    const latestReports = queryClient.getQueryData<{ reports: AdminReport[] }>(adminKeys.commerce('reports'));
-    const stillSelected = captured.kind === 'email'
-      ? orderId === captured.source && latestOrder?.publicId === captured.source &&
-        (captured.role === 'buyer' ? latestOrder.buyerContacts?.email : latestOrder.sellerContacts?.email) === captured.target
-      : latestReports?.reports.some((report) => report.id === captured.source &&
-        (captured.role === 'buyer' ? report.buyerUserId : report.sellerUserId) === captured.target);
+    if (
+      !captured ||
+      busyRef.current ||
+      !ownsAction(captured.epoch) ||
+      captured.selection !== selection.current
+    )
+      return;
+    const latestOrder = queryClient.getQueryData<OrderDetail>(
+      adminKeys.commerce(`order:${captured.source}`),
+    );
+    const latestReports = queryClient.getQueryData<{ reports: AdminReport[] }>(
+      adminKeys.commerce('reports'),
+    );
+    const stillSelected =
+      captured.kind === 'email'
+        ? orderId === captured.source &&
+          latestOrder?.publicId === captured.source &&
+          (captured.role === 'buyer'
+            ? latestOrder.buyerContacts?.email
+            : latestOrder.sellerContacts?.email) === captured.target
+        : latestReports?.reports.some(
+            (report) =>
+              report.id === captured.source &&
+              (captured.role === 'buyer'
+                ? report.buyerUserId
+                : report.sellerUserId) === captured.target,
+          );
     setConfirmation(null);
     if (!stillSelected) return;
     if (captured.kind === 'id') ban(captured.target, captured.reason);
-    else void banByEmail(captured.target, captured.reason, captured.selection, captured.source, captured.role);
+    else
+      void banByEmail(
+        captured.target,
+        captured.reason,
+        captured.selection,
+        captured.source,
+        captured.role,
+      );
   }
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -247,7 +299,13 @@ export function AdminCommerceScreen() {
     );
   }
 
-  async function banByEmail(email: string | undefined, note: string, selected: number, source: string, role: 'buyer' | 'seller') {
+  async function banByEmail(
+    email: string | undefined,
+    note: string,
+    selected: number,
+    source: string,
+    role: 'buyer' | 'seller',
+  ) {
     if (!email || !note) {
       setNotice('Укажите причину. Без адреса блокировка не отправляется.');
       return;
@@ -259,14 +317,26 @@ export function AdminCommerceScreen() {
     setNotice(null);
     try {
       const isCurrent = () => {
-        const currentOrder = queryClient.getQueryData<OrderDetail>(adminKeys.commerce(`order:${source}`));
-        const currentEmail = role === 'buyer' ? currentOrder?.buyerContacts?.email : currentOrder?.sellerContacts?.email;
-        return ownsAction(epoch) && selection.current === selected && currentOrder?.publicId === source && currentEmail === email;
+        const currentOrder = queryClient.getQueryData<OrderDetail>(
+          adminKeys.commerce(`order:${source}`),
+        );
+        const currentEmail =
+          role === 'buyer'
+            ? currentOrder?.buyerContacts?.email
+            : currentOrder?.sellerContacts?.email;
+        return (
+          ownsAction(epoch) &&
+          selection.current === selected &&
+          currentOrder?.publicId === source &&
+          currentEmail === email
+        );
       };
       const banned = await banUserByEmail(api, email, note, isCurrent);
       if (!isCurrent() || banned === null) return;
       if (!banned) {
-        setNotice('По этому адресу нет одного пользователя. Блокировка не отправлена.');
+        setNotice(
+          'По этому адресу нет одного пользователя. Блокировка не отправлена.',
+        );
         return;
       }
       setReason('');
@@ -275,7 +345,11 @@ export function AdminCommerceScreen() {
     } catch (error) {
       if (!ownsAction(epoch)) return;
       setNotice(commerceActionMessage(error));
-      if (error instanceof ApiClientError && error.status === 401 && !loginSent.current) {
+      if (
+        error instanceof ApiClientError &&
+        error.status === 401 &&
+        !loginSent.current
+      ) {
         loginSent.current = true;
         router.push({
           pathname: '/login',
@@ -371,11 +445,17 @@ export function AdminCommerceScreen() {
           editable={!busy}
         />
         <View style={{ gap: designTokens.space.x2 }}>
-          <AppText role="bodySmall">Сторона вины для подтверждения жалобы</AppText>
+          <AppText role="bodySmall">
+            Сторона вины для подтверждения жалобы
+          </AppText>
           {FAULT_CHOICES.map((choice) => (
             <SecondaryButton
               key={choice}
-              label={fault === choice ? `${faultLabels[choice]} · выбрано` : faultLabels[choice]}
+              label={
+                fault === choice
+                  ? `${faultLabels[choice]} · выбрано`
+                  : faultLabels[choice]
+              }
               disabled={busy}
               onPress={() => setFault(choice)}
             />
@@ -425,12 +505,16 @@ export function AdminCommerceScreen() {
               <SecondaryButton
                 label="Заблокировать покупателя"
                 disabled={busy || !reasonReady}
-                onPress={() => requestBan('buyer', row.buyerUserId, 'id', row.id)}
+                onPress={() =>
+                  requestBan('buyer', row.buyerUserId, 'id', row.id)
+                }
               />
               <SecondaryButton
                 label="Заблокировать автора"
                 disabled={busy || !reasonReady}
-                onPress={() => requestBan('seller', row.sellerUserId, 'id', row.id)}
+                onPress={() =>
+                  requestBan('seller', row.sellerUserId, 'id', row.id)
+                }
               />
             </View>
           );
@@ -473,7 +557,11 @@ export function AdminCommerceScreen() {
                 const body = releaseHoldBody(reason);
                 if (!body) return;
                 void run(
-                  () => api.admin.releaseHold(block.id, body),
+                  () =>
+                    api.admin.updateTradeBlock(block.id, {
+                      blocked: false,
+                      reason: body.note,
+                    }),
                   'Блок снят.',
                 );
               }}
@@ -486,12 +574,20 @@ export function AdminCommerceScreen() {
         {orderId ? (
           <View style={{ gap: designTokens.space.x2 }}>
             <AppText role="sectionTitle">Сделка</AppText>
-            {order.isPending ? <AppText role="bodySmall">Загрузка сделки</AppText> : null}
+            {order.isPending ? (
+              <AppText role="bodySmall">Загрузка сделки</AppText>
+            ) : null}
             {order.isError ? (
-              <SecondaryButton label="Повторить сделку" onPress={() => void order.refetch()} />
+              <SecondaryButton
+                label="Повторить сделку"
+                onPress={() => void order.refetch()}
+              />
             ) : null}
             {lot.isError ? (
-              <SecondaryButton label="Повторить лот" onPress={() => void lot.refetch()} />
+              <SecondaryButton
+                label="Повторить лот"
+                onPress={() => void lot.refetch()}
+              />
             ) : null}
             {order.data ? (
               <OrderActions
@@ -510,12 +606,17 @@ export function AdminCommerceScreen() {
                 }
                 onVoid={(publicId, note) =>
                   void run(
-                    () => api.commerce.voidOrderStrike(publicId, { reason: note }),
+                    () =>
+                      api.commerce.voidOrderStrike(publicId, { reason: note }),
                     'Страйк снят.',
                   )
                 }
-                onBanBuyer={(email) => requestBan('buyer', email, 'email', order.data.publicId)}
-                onBanSeller={(email) => requestBan('seller', email, 'email', order.data.publicId)}
+                onBanBuyer={(email) =>
+                  requestBan('buyer', email, 'email', order.data.publicId)
+                }
+                onBanSeller={(email) =>
+                  requestBan('seller', email, 'email', order.data.publicId)
+                }
                 onRemove={(listingId, body) =>
                   void run(
                     () => api.commerce.removeListing(listingId, body),
@@ -530,12 +631,30 @@ export function AdminCommerceScreen() {
           </View>
         ) : null}
       </ScrollView>
-      <AppDialog open={confirmation !== null} title="Подтвердите блокировку" onClose={() => setConfirmation(null)}>
+      <AppDialog
+        open={confirmation !== null}
+        title="Подтвердите блокировку"
+        onClose={() => setConfirmation(null)}
+      >
         <View style={{ gap: designTokens.space.x3 }}>
-          <AppText role="bodySmall">{confirmation?.role === 'buyer' ? 'Покупатель' : 'Автор'}: {confirmation?.target}</AppText>
+          <AppText role="bodySmall">
+            {confirmation?.role === 'buyer' ? 'Покупатель' : 'Автор'}:{' '}
+            {confirmation?.target}
+          </AppText>
           <AppText role="bodySmall">Причина: {confirmation?.reason}</AppText>
-          <PrimaryButton label="Заблокировать" width="full" disabled={busy} loading={busy} onPress={confirmBan} />
-          <SecondaryButton label="Отмена" width="full" disabled={busy} onPress={() => setConfirmation(null)} />
+          <PrimaryButton
+            label="Заблокировать"
+            width="full"
+            disabled={busy}
+            loading={busy}
+            onPress={confirmBan}
+          />
+          <SecondaryButton
+            label="Отмена"
+            width="full"
+            disabled={busy}
+            onPress={() => setConfirmation(null)}
+          />
         </View>
       </AppDialog>
     </AppShell>

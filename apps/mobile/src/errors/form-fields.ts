@@ -1,7 +1,6 @@
 import { ApiClientError } from '@bidplace/api-client';
 import {
   ApiErrorCode,
-  sellerProfileConflictDetailsSchema,
   validationErrorDetailsSchema,
 } from '@bidplace/contracts';
 import type { FieldPath, FieldValues, UseFormReturn } from 'react-hook-form';
@@ -33,17 +32,33 @@ export function readFormFailure(
   error: unknown,
   knownFields: readonly string[],
 ): FormFailure {
-  if (!(error instanceof ApiClientError) || infrastructureKinds.has(error.kind)) {
+  if (
+    !(error instanceof ApiClientError) ||
+    infrastructureKinds.has(error.kind)
+  ) {
     return { disposition: 'passthrough', fields: {}, formMessage: null };
   }
 
   if (error.code === ApiErrorCode.CONFLICT) {
-    const parsed = sellerProfileConflictDetailsSchema.safeParse(error.details);
-    if (parsed.success && parsed.data.reason === 'slug_taken' && knownFields.includes('slug')) {
-      return { disposition: 'fields', fields: { slug: slugTakenMessage }, formMessage: null };
+    const reason =
+      typeof error.details === 'object' &&
+      error.details !== null &&
+      'reason' in error.details
+        ? error.details.reason
+        : undefined;
+    if (reason === 'slug_taken' && knownFields.includes('slug')) {
+      return {
+        disposition: 'fields',
+        fields: { slug: slugTakenMessage },
+        formMessage: null,
+      };
     }
-    if (parsed.success && parsed.data.reason === 'profile_exists') {
-      return { disposition: 'form', fields: {}, formMessage: profileExistsMessage };
+    if (reason === 'profile_exists') {
+      return {
+        disposition: 'form',
+        fields: {},
+        formMessage: profileExistsMessage,
+      };
     }
     return {
       disposition: 'form',
@@ -52,7 +67,10 @@ export function readFormFailure(
     };
   }
 
-  if (error.kind !== 'validation' && error.code !== ApiErrorCode.VALIDATION_ERROR) {
+  if (
+    error.kind !== 'validation' &&
+    error.code !== ApiErrorCode.VALIDATION_ERROR
+  ) {
     return { disposition: 'passthrough', fields: {}, formMessage: null };
   }
 
@@ -63,19 +81,28 @@ export function readFormFailure(
       code: error.code,
       status: error.status,
     });
-    return { disposition: 'form', fields: {}, formMessage: formValidationFallbackMessage };
+    return {
+      disposition: 'form',
+      fields: {},
+      formMessage: formValidationFallbackMessage,
+    };
   }
 
   const fields: Record<string, string> = {};
   const unknownFields: string[] = [];
   for (const [key, messages] of Object.entries(details.data.fieldErrors)) {
-    const text = messages.map((message) => message.trim()).filter(Boolean).join(' ');
+    const text = messages
+      .map((message) => message.trim())
+      .filter(Boolean)
+      .join(' ');
     if (!text) continue;
     if (knownFields.includes(key)) fields[key] = text;
     else unknownFields.push(key);
   }
 
-  const formParts = details.data.formErrors.map((message) => message.trim()).filter(Boolean);
+  const formParts = details.data.formErrors
+    .map((message) => message.trim())
+    .filter(Boolean);
   if (unknownFields.length > 0) {
     console.info('[form-validation]', {
       requestId: error.requestId,

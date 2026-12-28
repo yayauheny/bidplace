@@ -10,10 +10,12 @@ import { SocialAuthModule } from '../../src/auth/social-auth.module';
 import { OtpModule } from '../../src/otp/otp.module';
 import { PasswordResetModule } from '../../src/password-reset/password-reset.module';
 import { configureHttpApp } from '../../src/bootstrap';
+import { PasswordHasherService } from '../../src/auth/password-hasher.service';
 import { ServerEnvModule } from '../../src/core/config';
 import { syntheticServerEnv } from '../../src/core/config/synthetic-server-env';
 import { ApiExceptionFilter } from '../../src/core/errors';
 import { createIntegrationDatabaseContext } from '../integration/test-database';
+import { createHttpTestApp, type HttpTestApp } from '../integration/http-test-app';
 
 // Redirect ONLY the legal loader's packaged directory to scratch files. The real loader
 // still checks complete editions, unresolved placeholders and content digest; no public
@@ -49,11 +51,13 @@ vi.mock('node:fs', async (importOriginal) => {
   };
 });
 
-describe('manual wave 1 browser harness', () => {
+describe('manual isolated browser harness', () => {
   it(
-    'serves real NestJS identity HTTP routes against disposable PostgreSQL schema until a stop file arrives',
+    'serves identity or portfolio routes against a disposable PostgreSQL schema until a stop file arrives',
     async () => {
       const directory = process.env.BIDPLACE_BROWSER_HARNESS_DIR;
+      const scope = process.env.BIDPLACE_BROWSER_HARNESS_SCOPE ?? 'identity';
+      if (scope !== 'identity' && scope !== 'portfolio') throw new Error('Choose identity or portfolio browser harness');
       if (
         !directory ||
         !process.env.INTEGRATION_DATABASE_URL ||
@@ -64,8 +68,8 @@ describe('manual wave 1 browser harness', () => {
         );
       }
       const url = new URL(process.env.INTEGRATION_DATABASE_URL);
-      if (!['localhost', '127.0.0.1'].includes(url.hostname))
-        throw new Error('Loopback test DB only');
+      if (!['localhost', '127.0.0.1'].includes(url.hostname) || !url.port || url.port === '5432')
+        throw new Error('Explicit loopback task DB on a non-default port required');
       const mailbox = resolve(directory, 'mail.jsonl');
       const ready = resolve(directory, 'ready.json');
       const stop = resolve(directory, 'stop');
@@ -89,8 +93,9 @@ describe('manual wave 1 browser harness', () => {
       const previous = process.env.DATABASE_URL;
       process.env.DATABASE_URL = database.databaseUrl;
       let app: INestApplication | undefined;
+      let http: HttpTestApp | undefined;
       try {
-        const env = syntheticServerEnv({
+        const envOverrides = {
           DATABASE_URL: database.databaseUrl,
           CORS_ORIGIN: 'http://127.0.0.1:48181',
           TRUST_PROXY: 'true',
@@ -99,24 +104,46 @@ describe('manual wave 1 browser harness', () => {
           AUTH_MAIL_RESEND_DELAYS_SECONDS: '2,4,6',
           PASSWORD_RESET_URL_BASE: 'http://127.0.0.1:48181',
           TEST_EMAIL_FILE: mailbox,
-        });
-        class IdentityBrowserHarness {}
-        Module({
-          imports: [
-            ServerEnvModule.forRoot(env),
-            AuthModule,
-            SocialAuthModule,
-            OtpModule,
-            PasswordResetModule,
-          ],
-        })(IdentityBrowserHarness);
-        app = await NestFactory.create(IdentityBrowserHarness, {
-          logger: ['error'],
-          abortOnError: false,
-        });
-        app.useGlobalFilters(new ApiExceptionFilter());
-        configureHttpApp(app, env);
-        await app.listen(48184, '127.0.0.1');
+        };
+        if (scope === 'portfolio') {
+          // A test actor in this random schema only; the browser still authenticates through HTTP.
+          await database.prisma.user.create({
+            data: {
+              role: 'ADMIN',
+              email: 'moderator@bidplace.test',
+              displayName: 'Synthetic moderator',
+              slug: 'portfolio-moderator',
+              emailVerifiedAt: new Date(),
+              passwordHash: await new PasswordHasherService().hash('synthetic-portfolio-moderator-2030'),
+            },
+          });
+          http = await createHttpTestApp(database.databaseUrl, envOverrides.CORS_ORIGIN, {
+            env: envOverrides,
+            port: 48184,
+            logErrors: true,
+          });
+          expect((await fetch(`${http.baseUrl}/api/health/ready`)).status).toBe(200);
+          expect((await fetch(`${http.baseUrl}/api/categories`)).status).toBe(200);
+        } else {
+          const env = syntheticServerEnv(envOverrides);
+          class IdentityBrowserHarness {}
+          Module({
+            imports: [
+              ServerEnvModule.forRoot(env),
+              AuthModule,
+              SocialAuthModule,
+              OtpModule,
+              PasswordResetModule,
+            ],
+          })(IdentityBrowserHarness);
+          app = await NestFactory.create(IdentityBrowserHarness, {
+            logger: ['error'],
+            abortOnError: false,
+          });
+          app.useGlobalFilters(new ApiExceptionFilter());
+          configureHttpApp(app, env);
+          await app.listen(48184, '127.0.0.1');
+        }
         const source = legalDocumentsResponseSchema.parse(
           await (await fetch('http://127.0.0.1:48184/api/auth/legal')).json(),
         );
@@ -129,6 +156,7 @@ describe('manual wave 1 browser harness', () => {
             apiUrl: 'http://127.0.0.1:48184',
             databaseUrl: database.databaseUrl,
             mailbox,
+            scope,
           }),
           { flag: 'wx', mode: 0o600 },
         );
@@ -144,7 +172,8 @@ describe('manual wave 1 browser harness', () => {
         throw new Error('Browser harness reached time limit; cleanup follows');
       } finally {
         try {
-          await app?.close();
+          if (http) await http.close();
+          else await app?.close();
         } finally {
           if (previous === undefined) delete process.env.DATABASE_URL;
           else process.env.DATABASE_URL = previous;

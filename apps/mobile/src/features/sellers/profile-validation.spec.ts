@@ -23,7 +23,6 @@ describe('seller profile field validation', () => {
 
   it('keeps the city optional, blank included', () => {
     const base = {
-      socialLink: '',
       telegramUrl: '',
       instagramUrl: '',
       websiteUrl: '',
@@ -39,15 +38,12 @@ describe('seller profile field validation', () => {
       slug: '',
       fullName: 'Иван',
       discipline: '',
-      directionCategoryIds: [],
       city: '',
-      practice: '',
-      socialLink: '',
       telegramUrl: '',
       instagramUrl: '',
       websiteUrl: '',
       publicEmail: '',
-      shortDescription: '',
+      biography: '',
     };
     expect(profileDraftAllowsSave({ ...draft, country: 'BY' })).toBe(true);
     expect(profileDraftAllowsSave({ ...draft, country: '' })).toBe(true);
@@ -57,7 +53,6 @@ describe('seller profile field validation', () => {
   it('accepts empty public contacts and rejects invalid ones', () => {
     const valid = {
       city: 'Минск',
-      socialLink: '',
       telegramUrl: '',
       instagramUrl: '',
       websiteUrl: '',
@@ -97,16 +92,13 @@ describe('seller profile field validation', () => {
       slug: 'maker',
       fullName: 'Maker',
       discipline: 'Керамика',
-      directionCategoryIds: [],
       country: 'BY',
       city: 'Минск',
-      practice: '',
-      socialLink: '',
       telegramUrl: '@maker_art',
       instagramUrl: 'maker.art',
       websiteUrl: 'https://example.com/studio',
       publicEmail: 'Hello@Example.com',
-      shortDescription: 'Практика',
+      biography: 'Практика',
     });
     expect(parsed.telegramUrl).toBe('@maker_art');
     expect(parsed.instagramUrl).toBe('maker.art');
@@ -118,23 +110,20 @@ describe('seller profile field validation', () => {
       slug: 'maker',
       fullName: 'Maker',
       discipline: '',
-      directionCategoryIds: [],
       country: 'BY',
       city: 'Минск',
-      practice: '',
-      socialLink: '',
       telegramUrl: '',
       instagramUrl: '',
       websiteUrl: '',
       publicEmail: '',
-      shortDescription: '',
+      biography: '',
     };
     expect(profileDraftAllowsSave(draft)).toBe(true);
     expect(
       profileDraftAllowsSave({
         ...draft,
         discipline: ' ',
-        shortDescription: ' ',
+        biography: ' ',
       }),
     ).toBe(true);
     expect(
@@ -151,16 +140,13 @@ describe('seller profile field validation', () => {
       slug: 'maker',
       fullName: 'Maker',
       discipline: '',
-      directionCategoryIds: [],
       country: 'BY',
       city: 'Минск',
-      practice: '',
-      socialLink: '',
       telegramUrl: '',
       instagramUrl: '',
       websiteUrl: '',
       publicEmail: '',
-      shortDescription: '',
+      biography: '',
     };
     const message =
       'Используйте маленькие латинские буквы и цифры. Между ними можно поставить дефис или подчёркивание.';

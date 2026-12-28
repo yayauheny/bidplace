@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import { PrismaClient } from '@bidplace/database';
+import { localMediaDirectory } from '../../src/core/media/media-object-store';
 
 const DEFAULT_INTEGRATION_DATABASE_URL =
   'postgresql://auction:auction@127.0.0.1:5432/bidplace_integration?schema=public';
@@ -37,6 +38,10 @@ function assertSafeIntegrationDatabaseUrl(databaseUrl: string): URL {
   if (!['postgresql:', 'postgres:'].includes(url.protocol)) {
     throw new Error('Integration database URL must use the PostgreSQL protocol');
   }
+  const socket = url.searchParams.get('host');
+  if (!['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ||
+      (socket !== null && !socket.startsWith('/')))
+    throw new Error('Loopback integration database required');
 
   if (databaseName !== 'bidplace_e2e' && !ALLOWED_TEST_DATABASE_NAME.test(databaseName)) {
     throw new Error(
@@ -167,8 +172,13 @@ export async function createIntegrationDatabaseContext(schemaPrefix: 'itest_' | 
       databaseUrl,
       schemaName,
       cleanup: async () => {
-        try { await connected.$disconnect(); }
-        finally { await dropSchema(baseUrl, schemaName); }
+        try {
+          try { await connected.$disconnect(); }
+          finally { await dropSchema(baseUrl, schemaName); }
+        } finally {
+          // Each helper creates a random schema; only that schema's temp objects are removed.
+          rmSync(localMediaDirectory(databaseUrl), { recursive: true, force: true });
+        }
       },
     };
   } catch (error) {

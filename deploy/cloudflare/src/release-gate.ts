@@ -29,32 +29,6 @@ BEGIN
 END $$;
 `;
 
-export const nicknameGateSql = `
-DO $$
-DECLARE
-  mismatches integer;
-  migration_ready boolean;
-BEGIN
-  SELECT EXISTS (
-    SELECT 1
-    FROM _prisma_migrations
-    WHERE migration_name = '20261008040000_add_user_slug'
-      AND finished_at IS NOT NULL
-      AND rolled_back_at IS NULL
-  ) INTO migration_ready;
-  IF NOT migration_ready THEN
-    RAISE EXCEPTION 'nickname_migration_missing';
-  END IF;
-  SELECT count(*) INTO mismatches
-  FROM seller_profiles AS profile
-  JOIN users AS account ON account.id = profile.user_id
-  WHERE account.slug IS DISTINCT FROM profile.slug;
-  IF mismatches <> 0 THEN
-    RAISE EXCEPTION 'nickname_mismatch:%', mismatches;
-  END IF;
-END $$;
-`;
-
 export const productionContainerName = 'bidplace-production-portfolioapi-production';
 
 export function workerVersionImageTag(versionId: string): string | null {
@@ -92,10 +66,10 @@ export function containerReleaseReady(input: {
     && repository.tags?.some((item) => item.toLowerCase() === tag));
 }
 
-export function databaseGuardFailure(output: string): 'sessions' | 'nicknames' | 'migration' | 'failed' {
+export function databaseGuardFailure(output: string): 'sessions' | 'author-slug' | 'migration' | 'failed' {
   if (output.includes('blocking_database_sessions')) return 'sessions';
-  if (output.includes('nickname_mismatch')) return 'nicknames';
-  if (output.includes('nickname_migration_missing')) return 'migration';
+  if (output.includes('approved_author_slug_missing')) return 'author-slug';
+  if (output.includes('baseline_migration_missing')) return 'migration';
   return 'failed';
 }
 

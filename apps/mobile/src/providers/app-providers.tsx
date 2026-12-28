@@ -2,7 +2,6 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import type { ReactNode } from 'react';
 
-import { AnalyticsProvider } from './analytics-provider';
 import { ApiProvider } from './api-provider';
 import { AuthProvider } from './auth-provider';
 import { QueryProvider } from './query-provider';
@@ -17,11 +16,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
           <ThemeProvider>
             <SheetBackdropProvider>
               <QueryProvider>
-                <AuthProvider>
-                  <AnalyticsProvider>
-                    {children}
-                  </AnalyticsProvider>
-                </AuthProvider>
+                <AuthProvider>{children}</AuthProvider>
               </QueryProvider>
             </SheetBackdropProvider>
           </ThemeProvider>

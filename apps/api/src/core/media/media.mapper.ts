@@ -1,44 +1,55 @@
+import type { MediaAssetDto } from '@bidplace/contracts';
 import type { Prisma } from '@bidplace/database';
-export const publicMediaAssetSelect = {
+
+export const mediaAssetSelect = {
+  id: true,
+  kind: true,
+  state: true,
+  generation: true,
+  position: true,
   objects: {
-    where: {
-      tier: 'PUBLIC' as const,
-      state: 'READY' as const,
-      variant: { not: 'SOURCE' as const },
-    },
+    where: { state: 'READY', variant: { in: ['PREVIEW', 'FULL'] } },
     select: {
       variant: true,
+      tier: true,
+      publicationGeneration: true,
       publicUrl: true,
-      mimeType: true,
-      byteLength: true,
-      sha256: true,
       width: true,
       height: true,
     },
   },
 } satisfies Prisma.MediaAssetSelect;
-export type PublicMediaAsset = Prisma.MediaAssetGetPayload<{
-  select: typeof publicMediaAssetSelect;
-}>;
-export function publicVariant(
-  asset: PublicMediaAsset | null | undefined,
-  variant: 'PREVIEW' | 'FULL',
-) {
-  const object = asset?.objects.find((item) => item.variant === variant);
-  if (!object?.publicUrl) return null;
+type Asset = Prisma.MediaAssetGetPayload<{ select: typeof mediaAssetSelect }>;
+
+export function toMediaAsset(
+  asset: Asset | null | undefined,
+  visibility: 'private' | 'public',
+): MediaAssetDto | null {
+  if (!asset || asset.state !== 'READY') return null;
+  const objects = asset.objects.filter((object) =>
+    visibility === 'private'
+      ? object.tier === 'PRIVATE'
+      : object.tier === 'PUBLIC' &&
+        object.publicationGeneration === asset.generation,
+  );
+  const preview = objects.find((object) => object.variant === 'PREVIEW');
+  const full = objects.find((object) => object.variant === 'FULL');
+  const previewUrl =
+    visibility === 'private' ? '/api/images/' + asset.id : preview?.publicUrl;
+  if (
+    !preview ||
+    !previewUrl ||
+    (visibility === 'public' && asset.kind !== 'AVATAR' && !full?.publicUrl)
+  )
+    return null;
   return {
-    url: object.publicUrl,
-    mimeType: object.mimeType,
-    byteLength: object.byteLength,
-    checksum: object.sha256,
-    width: object.width,
-    height: object.height,
+    id: asset.id,
+    kind: asset.kind,
+    state: 'READY',
+    position: asset.position,
+    previewUrl,
+    fullUrl: visibility === 'public' ? (full?.publicUrl ?? null) : null,
+    width: preview.width,
+    height: preview.height,
   };
 }
-
-export const mediaDeliverySelect = {
-  where: { kind: 'PUBLISH' as const },
-  orderBy: [{ updatedAt: 'desc' as const }, { id: 'desc' as const }],
-  take: 1,
-  select: { id: true, kind: true, state: true, attemptCount: true },
-} satisfies Prisma.MediaOperationFindManyArgs;

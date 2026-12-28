@@ -19,15 +19,32 @@ import {
   type LegalDocumentId,
   type LegalDocumentsResponse,
 } from '@bidplace/contracts';
-import { AppText, PrimaryButton, TextButton, TextField } from '../../components/ui';
+import {
+  AppText,
+  PrimaryButton,
+  TextButton,
+  TextField,
+} from '../../components/ui';
 import { FigmaButton } from '../../components/figma/FigmaButton';
 import { MotionPressable } from '../../components/ui/MotionPressable';
 import { AuthConsentCheckbox } from './auth-consent-checkbox';
 import { AuthPasswordField } from './auth-password-field';
 import { AuthCodeField } from './auth-code-field';
-import { createOperationKey, createRecoveryOperation, recoveryAfter, recoveryKeyFor } from './recovery-operation';
-import { legalVersionStale, retainMailRequestKey, useAuthCooldown } from './auth-cooldown';
-import { registerSubmission, registrationLegalConfirmation } from './auth-dismissal';
+import {
+  createOperationKey,
+  createRecoveryOperation,
+  recoveryAfter,
+  recoveryKeyFor,
+} from './recovery-operation';
+import {
+  legalVersionStale,
+  retainMailRequestKey,
+  useAuthCooldown,
+} from './auth-cooldown';
+import {
+  registerSubmission,
+  registrationLegalConfirmation,
+} from './auth-dismissal';
 import { useAuthSheetComplete, useAuthSheetGuard } from './auth-sheet-context';
 import { ProviderButtons } from './provider-buttons';
 import {
@@ -36,7 +53,6 @@ import {
   registrationConsentLabel,
 } from './auth-legal-text';
 import { LegalDocumentViewer } from './legal-document-viewer';
-import { useAnalytics } from '../../providers/analytics-provider';
 import { useAppTheme } from '../../providers/theme-provider';
 import { useApiClient } from '../../providers/api-provider';
 import {
@@ -316,10 +332,15 @@ export function LoginForm({ redirectTo = '/' }: AuthFormProps) {
     try {
       const token = challenge ? await getToken(controller.signal) : null;
       if (
-        controller.signal.aborted || !mounted.current || !focusedRef.current ||
-        transport.current !== controller || currentAuthEpoch(queryClient) !== startedEpoch ||
-        form.getValues('email') !== values.email || form.getValues('password') !== values.password
-      ) return;
+        controller.signal.aborted ||
+        !mounted.current ||
+        !focusedRef.current ||
+        transport.current !== controller ||
+        currentAuthEpoch(queryClient) !== startedEpoch ||
+        form.getValues('email') !== values.email ||
+        form.getValues('password') !== values.password
+      )
+        return;
       if (challenge && !token) {
         setSubmitError('Попробуйте ещё раз');
         return;
@@ -360,9 +381,15 @@ export function LoginForm({ redirectTo = '/' }: AuthFormProps) {
         dropLoginReceipt(controller);
         return;
       }
-      if (!mounted.current || !focusedRef.current || transport.current !== controller ||
-          currentAuthEpoch(queryClient) !== startedEpoch ||
-          form.getValues('email') !== values.email || form.getValues('password') !== values.password) return;
+      if (
+        !mounted.current ||
+        !focusedRef.current ||
+        transport.current !== controller ||
+        currentAuthEpoch(queryClient) !== startedEpoch ||
+        form.getValues('email') !== values.email ||
+        form.getValues('password') !== values.password
+      )
+        return;
       cooldown.apply(error);
       const message = authRequestMessage(error);
       if (
@@ -499,7 +526,11 @@ export function LoginForm({ redirectTo = '/' }: AuthFormProps) {
           </AppText>
         ) : null}
         <PrimaryButton
-          label={cooldown.seconds > 0 ? `Повторить через ${cooldown.seconds} с` : 'Войти'}
+          label={
+            cooldown.seconds > 0
+              ? `Повторить через ${cooldown.seconds} с`
+              : 'Войти'
+          }
           disabled={cooldown.seconds > 0}
           size={actionSize}
           width="full"
@@ -649,13 +680,11 @@ export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
   const auth = useAuth();
   const api = useApiClient();
   const { getToken } = useInvisibleTurnstile('register');
-  const analytics = useAnalytics();
   const router = useRouter();
   const queryClient = useQueryClient();
   const authEpoch = usePrivateCacheEpoch(queryClient);
   const [step, setStep] = useState<RegistrationStep>('email');
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const trackedRegistrationStart = useRef(false);
   const openedAuthenticated = useRef<boolean | null>(null);
   const sessionOperation = useRef(0);
   const nicknameAdvancePending = useRef(false);
@@ -862,14 +891,6 @@ export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
     }
   }, [authEpoch, form, invalidateSlugAvailability, queryClient]);
 
-  useEffect(() => {
-    if (trackedRegistrationStart.current) {
-      return;
-    }
-    trackedRegistrationStart.current = true;
-    analytics.track('registration_started', {});
-  }, [analytics]);
-
   const loadRegistrationLegal = useCallback(() => {
     if (registrationLegalTransport.current) return;
     const request = ++legalRequest.current;
@@ -905,37 +926,62 @@ export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
       });
   }, [api]);
   useEffect(() => {
-    if (auth.ready && !auth.isAuthenticated && focused && !legalInitialRead.current) {
+    if (
+      auth.ready &&
+      !auth.isAuthenticated &&
+      focused &&
+      !legalInitialRead.current
+    ) {
       legalInitialRead.current = true;
       loadRegistrationLegal();
     }
-  }, [auth.ready, auth.isAuthenticated, focused, legalDocuments, loadRegistrationLegal]);
+  }, [
+    auth.ready,
+    auth.isAuthenticated,
+    focused,
+    legalDocuments,
+    loadRegistrationLegal,
+  ]);
   const openRegistrationLegal = (id: LegalDocumentId) => {
     setRegistrationLegalOpen(id);
     if (!legalDocuments && !registrationLegalTransport.current)
       loadRegistrationLegal();
   };
 
-  const requestRegistrationCode = async (email: string, token: string, signal: AbortSignal) => {
+  const requestRegistrationCode = async (
+    email: string,
+    token: string,
+    signal: AbortSignal,
+  ) => {
     const issued = recoveryKeyFor(registrationSend.current, email);
     registrationSend.current = issued;
     try {
       const result = await api.auth.requestRegistrationEmail(
-        { email, turnstileToken: token, idempotencyKey: issued.key }, { signal },
+        { email, turnstileToken: token, idempotencyKey: issued.key },
+        { signal },
       );
       if (!signal.aborted && registrationSend.current === issued)
         registrationSend.current = recoveryAfter(issued, 'new');
       return result;
     } catch (error) {
       if (!signal.aborted && registrationSend.current === issued)
-        registrationSend.current = recoveryAfter(issued, retainMailRequestKey(error) ? 'uncertain' : 'refused');
+        registrationSend.current = recoveryAfter(
+          issued,
+          retainMailRequestKey(error) ? 'uncertain' : 'refused',
+        );
       throw error;
     }
   };
   const submitRegistration = form.handleSubmit(async (values) => {
-    if (registerTransport.current && !registerTransport.current.signal.aborted) return;
-    if ((step === 'password' && sendCooldown.pending()) || (step === 'proof' && verifyCooldown.pending())) return;
-    if (!legalDocuments || !registrationLegalConfirmation(legalDocuments)) return;
+    if (registerTransport.current && !registerTransport.current.signal.aborted)
+      return;
+    if (
+      (step === 'password' && sendCooldown.pending()) ||
+      (step === 'proof' && verifyCooldown.pending())
+    )
+      return;
+    if (!legalDocuments || !registrationLegalConfirmation(legalDocuments))
+      return;
     setSubmitError(null);
     const operation = sessionOperation.current;
     const epoch = currentAuthEpoch(queryClient);
@@ -948,17 +994,26 @@ export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
       if (step === 'password' && !emailProved.current) {
         const token = await getToken(controller.signal);
         if (
-          controller.signal.aborted || !anonymousOwns(operation, epoch) ||
-          registerTransport.current !== controller || registerSnapshot.current !== JSON.stringify(form.getValues())
-        ) return;
+          controller.signal.aborted ||
+          !anonymousOwns(operation, epoch) ||
+          registerTransport.current !== controller ||
+          registerSnapshot.current !== JSON.stringify(form.getValues())
+        )
+          return;
         if (!token) {
           setSubmitError('Попробуйте ещё раз');
           return;
         }
-        const result = await requestRegistrationCode(values.email, token, controller.signal);
+        const result = await requestRegistrationCode(
+          values.email,
+          token,
+          controller.signal,
+        );
         if (controller.signal.aborted || !routeOwns(operation)) return;
         setResendAvailableAt(
-          Date.now() + Date.parse(result.resendAvailableAt) - Date.parse(result.serverNow),
+          Date.now() +
+            Date.parse(result.resendAvailableAt) -
+            Date.parse(result.serverNow),
         );
         setStep('proof');
         return;
@@ -980,7 +1035,6 @@ export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
         setSubmitError('Сессия изменилась. Повторите регистрацию.');
         return;
       }
-      analytics.identify(response.user.id, { claimAcquisition: true });
       registrationReceipt.current = {
         user: response.user,
         operation,
@@ -990,13 +1044,17 @@ export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
     } catch (error) {
       if (controller.signal.aborted || aborted(error)) return;
       if (!anonymousOwns(operation, epoch)) return;
-      if (step === 'password' && !emailProved.current) sendCooldown.apply(error);
+      if (step === 'password' && !emailProved.current)
+        sendCooldown.apply(error);
       if (step === 'proof' && !emailProved.current) verifyCooldown.apply(error);
       if (legalVersionStale(error)) {
-        for (const key of registrationConfirmationFields) form.setValue(key, false);
+        for (const key of registrationConfirmationFields)
+          form.setValue(key, false);
         setStep('email');
         loadRegistrationLegal();
-        setSubmitError('Условия обновились. Ознакомьтесь с новой редакцией и подтвердите её.');
+        setSubmitError(
+          'Условия обновились. Ознакомьтесь с новой редакцией и подтвердите её.',
+        );
         return;
       }
       const message = authRequestMessage(error);
@@ -1004,11 +1062,7 @@ export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
         setSubmitError(message);
         return;
       }
-      const failure = readFormFailure(error, [
-        'email',
-        'slug',
-        'password',
-      ]);
+      const failure = readFormFailure(error, ['email', 'slug', 'password']);
       if (failure.disposition === 'passthrough') {
         setSubmitError(
           getUserFacingErrorMessage(error, 'Не удалось зарегистрироваться'),
@@ -1032,7 +1086,13 @@ export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
     }
   });
   const resendRegistrationCode = async () => {
-    if (registerTransport.current || resendingCode || proofNow < resendAvailableAt || sendCooldown.pending()) return;
+    if (
+      registerTransport.current ||
+      resendingCode ||
+      proofNow < resendAvailableAt ||
+      sendCooldown.pending()
+    )
+      return;
     setResendingCode(true);
     setSubmitError(null);
     const operation = sessionOperation.current;
@@ -1042,8 +1102,10 @@ export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
     registerTransport.current = controller;
     registerSnapshot.current = snapshot;
     const owns = () =>
-      !controller.signal.aborted && anonymousOwns(operation, epoch) &&
-      registerTransport.current === controller && snapshot === JSON.stringify(form.getValues());
+      !controller.signal.aborted &&
+      anonymousOwns(operation, epoch) &&
+      registerTransport.current === controller &&
+      snapshot === JSON.stringify(form.getValues());
     try {
       const token = await getToken(controller.signal);
       if (!owns()) return;
@@ -1051,15 +1113,24 @@ export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
         setSubmitError('Попробуйте ещё раз');
         return;
       }
-      const result = await requestRegistrationCode(form.getValues('email'), token, controller.signal);
+      const result = await requestRegistrationCode(
+        form.getValues('email'),
+        token,
+        controller.signal,
+      );
       if (!owns()) return;
       setResendAvailableAt(
-        Date.now() + Date.parse(result.resendAvailableAt) - Date.parse(result.serverNow),
+        Date.now() +
+          Date.parse(result.resendAvailableAt) -
+          Date.parse(result.serverNow),
       );
     } catch (error) {
       if (owns()) {
         sendCooldown.apply(error);
-        setSubmitError(authRequestMessage(error) ?? getUserFacingErrorMessage(error, 'Не удалось отправить код'));
+        setSubmitError(
+          authRequestMessage(error) ??
+            getUserFacingErrorMessage(error, 'Не удалось отправить код'),
+        );
       }
     } finally {
       if (registerTransport.current === controller) {
@@ -1077,9 +1148,8 @@ export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
     });
   };
   const legalReady = registrationLegalConfirmation(legalDocuments) !== null;
-  const registrationConsentsReady = legalReady && registrationConfirmationFields.every(
-    (key) => watched[key],
-  );
+  const registrationConsentsReady =
+    legalReady && registrationConfirmationFields.every((key) => watched[key]);
   const goNext = async () => {
     if (!mounted.current || !focusedRef.current) return;
     setSubmitError(null);
@@ -1184,18 +1254,33 @@ export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
                 text: nicknameAvailabilityError(slugAvailability.error),
               }
       : null;
-  const stepWait = step === 'password' ? sendCooldown.seconds : step === 'proof' ? verifyCooldown.seconds : 0;
-  const resendWait = Math.max(sendCooldown.seconds, Math.ceil((resendAvailableAt - proofNow) / 1000));
+  const stepWait =
+    step === 'password'
+      ? sendCooldown.seconds
+      : step === 'proof'
+        ? verifyCooldown.seconds
+        : 0;
+  const resendWait = Math.max(
+    sendCooldown.seconds,
+    Math.ceil((resendAvailableAt - proofNow) / 1000),
+  );
   const nextAction = (
     <PrimaryButton
-      label={stepWait > 0 ? `Повторить через ${stepWait} с` : step === 'proof' ? 'Подтвердить и зарегистрироваться' : 'Дальше'}
+      label={
+        stepWait > 0
+          ? `Повторить через ${stepWait} с`
+          : step === 'proof'
+            ? 'Подтвердить и зарегистрироваться'
+            : 'Дальше'
+      }
       size="auth"
       width="full"
       loading={
         form.formState.isSubmitting || slugAvailability?.status === 'checking'
       }
       disabled={
-        stepWait > 0 || !legalReady ||
+        stepWait > 0 ||
+        !legalReady ||
         (step === 'email' && !registrationConsentsReady) ||
         (step === 'proof' && registrationCode.length !== 6)
       }
@@ -1372,17 +1457,24 @@ export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
           ) : null}
           {step === 'proof' ? (
             <>
-              <AppText role="bodySmall">Запрос принят. Проверьте почту {watched.email}, в том числе папку «Спам».</AppText>
+              <AppText role="bodySmall">
+                Запрос принят. Проверьте почту {watched.email}, в том числе
+                папку «Спам».
+              </AppText>
               <AuthCodeField
                 value={registrationCode}
                 onChangeText={setRegistrationCode}
                 editable={!form.formState.isSubmitting}
               />
               <TextButton
-                label={resendWait > 0
-                  ? `Отправить код снова через ${resendWait} с`
-                  : 'Отправить код снова'}
-                disabled={resendingCode || form.formState.isSubmitting || resendWait > 0}
+                label={
+                  resendWait > 0
+                    ? `Отправить код снова через ${resendWait} с`
+                    : 'Отправить код снова'
+                }
+                disabled={
+                  resendingCode || form.formState.isSubmitting || resendWait > 0
+                }
                 onPress={() => void resendRegistrationCode()}
               />
               <TextButton
@@ -1401,7 +1493,10 @@ export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
           {step === 'email' ? (
             <View style={{ gap: designTokens.space.x3 }}>
               {!legalReady && !registrationLegalPending ? (
-                <TextButton label="Загрузить условия ещё раз" onPress={loadRegistrationLegal} />
+                <TextButton
+                  label="Загрузить условия ещё раз"
+                  onPress={loadRegistrationLegal}
+                />
               ) : null}
               <AuthConsentCheckbox
                 disabled={!legalReady}

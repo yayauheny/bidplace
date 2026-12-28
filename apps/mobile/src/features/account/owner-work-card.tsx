@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { View } from 'react-native';
 
 import { designTokens } from '@bidplace/design-tokens';
@@ -15,10 +14,10 @@ import {
   PrimaryButton,
   SecondaryButton,
 } from '../../components/ui';
-import { getApiAssetUrl } from '../../lib/environment';
 import { useAppTheme } from '../../providers/theme-provider';
-import { CreateLotSheet } from '../commerce/CreateLotSheet';
-import { cabinetListOffer } from '../commerce/create-lot-form';
+import { usePrivateImage } from '../../lib/media/use-private-image';
+import { useQueryClient } from '@tanstack/react-query';
+import { usePrivateCacheEpoch } from '../../lib/use-private-cache-epoch';
 import {
   authorCabinetPrimaryAction,
   authorCabinetVisibilityActions,
@@ -53,12 +52,9 @@ export function OwnerWorkCard({
   onRestore: () => void;
 }) {
   const palette = useAppTheme();
-  const [sellOpen, setSellOpen] = useState(false);
+  const epoch = usePrivateCacheEpoch(useQueryClient());
+  const cover = usePrivateImage(work.coverImage?.id, epoch);
   const title = work.title ?? 'Без названия';
-  const listOffer = cabinetListOffer({
-    status: work.status,
-    isSuspended,
-  });
   const visibility = authorCabinetVisibilityActions({
     status: work.status,
     isSuspended,
@@ -66,11 +62,11 @@ export function OwnerWorkCard({
 
   return (
     <View style={{ gap: designTokens.space.x2 }}>
-      {work.coverImage ? (
+      {cover.uri && work.coverImage ? (
         <WorkCoverCard
           href={`/products/${work.id}`}
           variant="caption"
-          imageUrl={work.coverImage.url}
+          imageUrl={cover.uri}
           imagePresentation={work.coverImage}
           imageLabel={title}
           title={title}
@@ -99,22 +95,14 @@ export function OwnerWorkCard({
         ) : null}
       </View>
       <SecondaryButton
-        label="Выставить на продажу"
+        label="Продажа пока недоступна"
         width="block"
-        disabled={!listOffer.enabled}
-        onPress={() => {
-          if (listOffer.enabled) setSellOpen(true);
-        }}
+        disabled
+        onPress={() => undefined}
       />
-      {listOffer.reason ? (
-        <AppText role="bodySmall" tone="secondary">
-          {listOffer.reason}
-        </AppText>
-      ) : null}
       <PrimaryButton
         label={authorCabinetPrimaryAction({
           status: work.status,
-          editingRevisionStatus: work.editingRevisionStatus,
           isSuspended,
         })}
         width="block"
@@ -130,23 +118,11 @@ export function OwnerWorkCard({
       ) : null}
       {visibility.canRestore ? (
         <SecondaryButton
-          label="Вернуть в профиль"
+          label="Вернуть в черновик"
           width="block"
           loading={visibilityPending}
           disabled={visibilityPending}
           onPress={onRestore}
-        />
-      ) : null}
-      {sellOpen ? (
-        <CreateLotSheet
-          open
-          productId={work.id}
-          publicId={work.publicId}
-          title={title}
-          imageUrl={
-            work.coverImage ? getApiAssetUrl(work.coverImage.url) : null
-          }
-          onClose={() => setSellOpen(false)}
         />
       ) : null}
     </View>

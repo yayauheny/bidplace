@@ -10,7 +10,7 @@ import { useReducedMotion } from '../../lib/reduced-motion';
 import { useAppTheme } from '../../providers/theme-provider';
 import { coverHitDataset } from '../ui/interactive-hit-style';
 import { MotionPressable } from '../ui/MotionPressable';
-import type { Product } from '@bidplace/contracts';
+import type { PhotoCrop } from '../../lib/media/photo-edit';
 import { CroppedPhoto } from '../shared/CroppedPhoto';
 import { FigmaChip } from './FigmaChip';
 import { CoverFrost } from './CoverFrost';
@@ -76,9 +76,11 @@ export function WorkCoverCard({
 }: {
   href: `/product/${string}` | `/products/${string}`;
   imageUrl: string;
-  imagePresentation?: Partial<
-    Pick<Product['images'][number], 'url' | 'crop' | 'width' | 'height'>
-  >;
+  imagePresentation?: {
+    crop?: PhotoCrop | null;
+    width?: number | null;
+    height?: number | null;
+  };
   imageLabel: string;
   title: string;
   authorSlug: string;
@@ -119,7 +121,12 @@ export function WorkCoverCard({
                     crop={imagePresentation?.crop}
                     sourceWidth={imagePresentation?.width}
                     sourceHeight={imagePresentation?.height}
-                    uri={getApiAssetUrl(imageUrl)}
+                    uri={
+                      imageUrl.startsWith('blob:') ||
+                      imageUrl.startsWith('file:')
+                        ? imageUrl
+                        : getApiAssetUrl(imageUrl)
+                    }
                     component="WorkCoverCard"
                     accessibilityLabel={imageLabel}
                     fallbackLabel={`Изображение недоступно: ${overlay.title}`}
@@ -164,7 +171,11 @@ export function WorkCoverCard({
                   crop={imagePresentation?.crop}
                   sourceWidth={imagePresentation?.width}
                   sourceHeight={imagePresentation?.height}
-                  uri={getApiAssetUrl(imageUrl)}
+                  uri={
+                    imageUrl.startsWith('blob:') || imageUrl.startsWith('file:')
+                      ? imageUrl
+                      : getApiAssetUrl(imageUrl)
+                  }
                   component="WorkCoverCard"
                   accessibilityLabel={imageLabel}
                   fallbackLabel={`Изображение недоступно: ${overlay.title}`}

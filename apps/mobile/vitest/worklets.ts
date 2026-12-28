@@ -1,5 +1,10 @@
 import { vi } from 'vitest';
 
+// Native Expo crypto uses the platform CSPRNG. Node-based tests use its WebCrypto equivalent.
+vi.mock('expo-crypto', () => ({
+  randomUUID: () => globalThis.crypto.randomUUID(),
+}));
+
 // react-native-svg's package entry parses as Native code under plain Node.
 // Owner specs may replace this stub with a richer mock.
 vi.mock('react-native-svg', () => {

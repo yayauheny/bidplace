@@ -55,13 +55,13 @@ export function authorWorksBaseOptions(
     queryKey: publicAuthorKeys.detail(slug, sort, category, categories),
     initialPageParam: 1,
     queryFn,
-    getNextPageParam: (
-      page: Awaited<ReturnType<typeof queryFn>>,
-    ) =>
-      page.pagination.page * page.pagination.limit < page.pagination.total
-        ? page.pagination.page + 1
-        : undefined,
+    getNextPageParam: (page: Awaited<ReturnType<typeof queryFn>>) =>
+      page.pagination.hasMore ? page.pagination.page + 1 : undefined,
     retry: retryTransientPublicQuery,
+    staleTime: 0,
+    refetchOnMount: 'always' as const,
+    refetchOnWindowFocus: 'always' as const,
+    refetchInterval: 60_000,
   };
 }
 

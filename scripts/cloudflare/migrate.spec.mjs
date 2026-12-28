@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import test from 'node:test';
+import { readdirSync } from 'node:fs';
 import { containerStopped, databaseGuardFailure } from '../../deploy/cloudflare/src/release-gate.ts';
-import { root } from './config.mjs';
+import { baselineGateSql, root } from './config.mjs';
 
 function rejected(args, databaseUrl) {
   const result = spawnSync(process.execPath, [join(root, 'scripts/cloudflare/migrate.mjs'), ...args], {
@@ -34,9 +35,21 @@ test('migration waits for a stopped container and no committable session', () =>
   assert.equal(containerStopped({ status: 'running' }), false);
   assert.equal(containerStopped({ status: 'healthy' }), false);
   assert.equal(databaseGuardFailure('ERROR: blocking_database_sessions:2'), 'sessions');
-  assert.equal(databaseGuardFailure('ERROR: nickname_mismatch:1'), 'nicknames');
-  assert.equal(databaseGuardFailure('ERROR: nickname_migration_missing'), 'migration');
+  assert.equal(databaseGuardFailure('ERROR: approved_author_slug_missing:1'), 'author-slug');
+  assert.equal(databaseGuardFailure('ERROR: baseline_migration_missing'), 'migration');
   assert.equal(databaseGuardFailure('password=local-secret-canary'), 'failed');
+});
+
+test('opening requires every clean baseline migration and the canonical author slug', () => {
+  const migrations = readdirSync(join(root, 'packages/database/prisma/migrations'), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+  for (const migration of migrations) assert.ok(baselineGateSql.includes(migration));
+  assert.match(baselineGateSql, /count\(DISTINCT migration_name\)/);
+  assert.match(baselineGateSql, /finished_at IS NOT NULL/);
+  assert.match(baselineGateSql, /rolled_back_at IS NULL/);
+  assert.match(baselineGateSql, /FROM authors AS author/);
+  assert.match(baselineGateSql, /account\.slug IS NULL/);
+  assert.doesNotMatch(baselineGateSql, /seller_profiles|20261008040000_add_user_slug/);
 });
 
 test('invalid or non-Neon migration URLs fail without printing credentials', () => {

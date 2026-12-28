@@ -5,6 +5,48 @@
 [план запуска](../launch/README.md). Прежние записи о реализации и проверках ниже
 сохранены как история до DB-first, не подтверждение новой схемы или green сборки.
 
+## 2026-12-28 — Wave 2: author, work, media, catalog and moderation
+
+**Verified locally for Wave 2; whole application Partial until Wave 3.**
+Current API composition registers the new Author/Work/draft/portfolio/media/admin
+owners on the approved baseline; legacy commerce, analytics, notifications and
+fraud-scoring runtime are not registered. Author profiles and works are current
+records with CAS, bounded story blocks and shared gallery media. Account
+moderation invalidates proofs/sessions and hides publication in the same
+transaction. Media preparation uses Sharp and the existing Nest file-type
+validator; exact revocation, generation and quota metadata protect against late
+uploads and retry. Dynamic catalog JSON is not shared-cached. See
+[work owner](../../apps/api/src/products/README.md),
+[media lifecycle](../../apps/api/src/core/media/README.md), and
+[admin](../../apps/api/src/admin/README.md).
+
+Node 22 / isolated PostgreSQL 18: combined W1/W2 83 real HTTP/PG integration
+checks passed, plus final media regression 4/4 after validator reuse; 199/199
+scoped API unit checks. Shared packages 166/166 tests and five typechecks,
+mobile 150 suites / 1062 tests, mobile ESLint and Expo web export passed.
+Exact current sources passed the real local browser portfolio flow in Chromium
+(18.0s) and WebKit (29.8s): registration, author draft/avatar restore and
+moderation, work photo and story, conflicting edit with preserved local text,
+return/re-submit, approval, guest search/visibility, withdrawal and ban.
+Guest/private media denial, old generation rejection and session revocation
+were checked. Actual API/DB/local storage; only mail, Turnstile, and legal
+test sources are synthetic. Cloudflare 76 checks, ops 26, workflow 8 passed.
+Independent review closed stale create/upload token and text loss, session
+switch, media late PUT after revoke, cleanup priority, missing author fields,
+dynamic cache, editor navigation and administrator A-to-B session replacement
+(race-proof intent, PII and dispatch; five real component regressions).
+No production deployment.
+
+Whole API build still reports 188 diagnostics in retained inactive W3 source;
+full API typecheck 662 including obsolete trade test fixtures, full API lint
+has five unresolved imports in those retained tests. Mobile typecheck reports
+94 legacy E2E/permission-fixture diagnostics; no current source/unit/new W2 E2E
+diagnostics. These are explicit Wave 3 integration work, not skipped gates.
+Before trade activation, implement actual closure/void/re-rank/order review
+under the shared mutation gate; preserve historical receipt evidence. PG16
+target, real R2/CDN revoke SLA, real SMTP/OIDC, final legal and production
+release remain separately unverified.
+
 ## 2026-12-28 — Wave 1: identity and auth-abuse
 
 **Implemented locally for the identity slice; whole application Partial.**
@@ -33,8 +75,8 @@ Remaining integration is the rest of the 20-table cutover (catalog, media,
 admin, commerce). Whole-workspace builds/typecheck are not claimed green
 until old model consumers are migrated. PostgreSQL 16 target, actual R2/CDN,
 production SMTP/OIDC, final legal publication and release approval remain
-required. Wave 2 is authorized and underway; admin ban/revoke must call the
-same transactional challenge-revocation owner. No production data was reset.
+required. Wave 2 subsequently implemented the shared admin ban/revoke owner; see the
+newer entry above. No production data was reset.
 
 ## 2026-12-28 — Финальный DB baseline Wave 1 (DEC-155)
 

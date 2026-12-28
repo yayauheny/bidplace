@@ -19,7 +19,6 @@
     "ops:backup": "bash scripts/ops/backup-db.sh",
     "ops:restore": "bash scripts/ops/restore-db.sh",
     "ops:verify-restore": "pnpm exec turbo run build --filter=@bidplace/database && node scripts/ops/verify-restore-integrity.mjs",
-    "ops:backfill-media": "pnpm exec turbo run build --filter=@bidplace/database && node scripts/ops/backfill-media-to-s3.mjs",
     "ops:url-preflight": "pnpm exec turbo run build --filter=@bidplace/database && node scripts/ops/url-preflight.mjs",
     "ops:media-preflight": "node scripts/ops/media-preflight.mjs",
     "ops:staging-smoke": "node scripts/ops/staging-smoke.mjs",

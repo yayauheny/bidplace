@@ -1,164 +1,156 @@
-import { selectedCategorySchema } from './catalog';
-import { publicMediaUrlSchema } from './media';
 import { z } from 'zod';
-
-import { paginationMetaSchema, paginationQuerySchema } from './pagination';
-import { productImageSchema } from './product';
-import { storyResponseSchema } from './story';
-import {
-  authorApplicationStageSchema,
-  productStatusSchema,
-  sellerProfileRevisionStatusSchema,
-  sellerStatusSchema,
-} from './enums';
-import {
-  achievementOccurredDateSchema,
-  isoDateTimeSchema,
-  slugSchema,
-  uuidSchema,
-} from './primitives';
+import { paginationQuerySchema } from './pagination';
+import { mediaAssetSchema, mediaUrlSchema } from './media';
+import { productSchema } from './product';
+import { storyBlockSchema } from './story';
+import { sellerProfileSchema } from './seller-profile';
+import { productStatusSchema } from './enums';
+import { isoDateTimeSchema, slugSchema, uuidSchema } from './primitives';
 
 const publicText = z.string().trim().min(1);
-
-export const portfolioAchievementImageSchema = z
+const boundedPageQuerySchema = paginationQuerySchema.extend({
+  page: z.coerce.number().int().min(1).max(5000).default(1),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+const pageSchema = z
   .object({
-    url: z.union([
-      z.string().regex(/^\/api\/author-achievements\/[0-9a-f-]+\/image$/),
-      publicMediaUrlSchema,
-    ]),
-    mimeType: publicText,
-    byteLength: z.number().int().positive(),
-    checksum: z.string().length(64),
+    page: z.number().int().positive(),
+    limit: z.number().int().min(1).max(100),
+    hasMore: z.boolean(),
   })
   .strict();
-
-export const portfolioAchievementSchema = z
-  .object({
-    id: uuidSchema,
-    occurredDate: achievementOccurredDateSchema.nullable(),
-    body: publicText,
-    image: portfolioAchievementImageSchema.nullable(),
+export const portfolioWorkSchema = productSchema
+  .pick({
+    id: true,
+    publicId: true,
+    story: true,
+    technique: true,
+    materials: true,
+    dimensions: true,
+    year: true,
+    uniqueness: true,
+    condition: true,
+    provenance: true,
+    deliveryInfo: true,
+    images: true,
   })
-  .strict();
-
-export const portfolioWorkSchema = z
-  .object({
-    id: uuidSchema,
-    publicId: z.string().regex(/^[A-Za-z0-9_-]{11}$/),
+  .extend({
     title: publicText,
-    story: publicText.nullable(),
     categoryId: uuidSchema,
-    technique: publicText.nullable(),
-    materials: publicText.nullable(),
-    materialTermIds: z.array(uuidSchema).default([]),
-    techniqueTermIds: z.array(uuidSchema).default([]),
-    dimensions: publicText.nullable(),
-    year: z.number().int().nullable(),
-    uniqueness: z.string().trim().min(1).nullable(),
-    images: z.array(productImageSchema).nonempty(),
-    publishedAt: z.string().datetime(),
+    images: z.array(mediaAssetSchema).nonempty(),
+    publishedAt: isoDateTimeSchema,
     sharePath: z.string().regex(/^\/works\/[A-Za-z0-9_-]{11}$/),
   })
   .strict();
-
-export const portfolioAuthorSchema = z
-  .object({
-    id: uuidSchema,
+export const portfolioAuthorSchema = sellerProfileSchema
+  .pick({
+    id: true,
+    city: true,
+    discipline: true,
+    biography: true,
+    telegramUrl: true,
+    instagramUrl: true,
+    websiteUrl: true,
+    publicEmail: true,
+  })
+  .extend({
     slug: slugSchema,
     fullName: publicText,
     country: publicText,
-    city: publicText.nullable(),
-    discipline: publicText.nullable(),
-    directionCategoryIds: z.array(uuidSchema).default([]),
-    directions: z.array(selectedCategorySchema).default([]),
-    practice: z.string().trim().min(1).nullable(),
-    biography: z.string().trim().min(1).nullable(),
-    profilePhotoUrl: z.union([
-      z.string().regex(/^\/api\/sellers\/[A-Za-z0-9_-]+\/photo$/),
-      publicMediaUrlSchema,
-    ]),
-    telegramUrl: z.string().url().nullable(),
-    instagramUrl: z.string().url().nullable(),
-    websiteUrl: z.string().url().nullable(),
-    publicEmail: z.string().email().nullable().optional(),
-    shortDescription: publicText,
-    achievements: z.array(portfolioAchievementSchema),
+    profilePhotoUrl: mediaUrlSchema,
     sharePath: z.string().regex(/^\/authors\/[a-z0-9]+(?:[-_][a-z0-9]+)*$/),
   })
   .strict();
-
-export const portfolioWorkListItemSchema = z
-  .object({ work: portfolioWorkSchema, author: portfolioAuthorSchema })
+export const portfolioAuthorCardSchema = portfolioAuthorSchema.pick({
+  id: true,
+  slug: true,
+  fullName: true,
+  country: true,
+  city: true,
+  discipline: true,
+  profilePhotoUrl: true,
+  sharePath: true,
+});
+export const portfolioWorkCardSchema = portfolioWorkSchema
+  .pick({
+    id: true,
+    publicId: true,
+    title: true,
+    categoryId: true,
+    publishedAt: true,
+    sharePath: true,
+  })
+  .extend({
+    images: z.tuple([
+      mediaAssetSchema.pick({
+        id: true,
+        previewUrl: true,
+        width: true,
+        height: true,
+      }),
+    ]),
+  })
   .strict();
-
+export const portfolioWorkListItemSchema = z
+  .object({ work: portfolioWorkCardSchema, author: portfolioAuthorCardSchema })
+  .strict();
 export const portfolioWorkDetailResponseSchema = z
   .object({
     work: portfolioWorkSchema.extend({
-      creationStory: storyResponseSchema,
+      creationStory: z.object({ blocks: z.array(storyBlockSchema) }).strict(),
+      storyImages: z.array(mediaAssetSchema),
     }),
     author: portfolioAuthorSchema,
     relatedWorks: z.array(portfolioWorkListItemSchema),
   })
   .strict();
-
-export const portfolioWorksQuerySchema = paginationQuerySchema
+export const portfolioWorksQuerySchema = boundedPageQuerySchema
   .extend({
-    q: z.string().trim().min(1).max(120).optional(),
+    q: publicText.max(120).optional(),
     category: uuidSchema.optional(),
-    categories: z.preprocess(
-      (value) => typeof value === 'string' ? value.split(',') : value,
-      z.array(uuidSchema).min(1).max(20),
-    ).optional(),
-    author: z.string().trim().min(1).max(120).optional(),
-    materials: z
+    categories: z
       .preprocess(
-        (value) =>
-          typeof value === 'string'
-            ? value
-                .split(',')
-                .map((item) => item.trim())
-                .filter(Boolean)
-            : value,
-        z.array(z.string().trim().min(1).max(80)).max(20),
+        (v) => (typeof v === 'string' ? v.split(',') : v),
+        z.array(uuidSchema).min(1).max(20),
       )
       .optional(),
-    materialId: uuidSchema.optional(),
-    techniqueId: uuidSchema.optional(),
+    author: publicText.max(120).optional(),
+    materials: z
+      .preprocess(
+        (v) => (typeof v === 'string' ? v.split(',') : v),
+        z.array(publicText.max(80)).max(20),
+      )
+      .optional(),
     sort: z.enum(['newest', 'oldest']).default('newest'),
   })
   .strict();
-
 export const portfolioWorksResponseSchema = z
   .object({
     works: z.array(portfolioWorkListItemSchema),
-    pagination: paginationMetaSchema,
+    pagination: pageSchema,
   })
   .strict();
-
-export const portfolioAuthorsQuerySchema = paginationQuerySchema
+export const portfolioAuthorsQuerySchema = boundedPageQuerySchema
   .extend({
-    q: z.string().trim().min(1).max(120).optional(),
-    tag: z.string().trim().min(1).max(160).optional(),
-    directionId: uuidSchema.optional(),
-    city: z.string().trim().min(1).max(160).optional(),
+    q: publicText.max(120).optional(),
+    tag: publicText.max(160).optional(),
+    city: publicText.max(160).optional(),
     sort: z.enum(['name', 'added']).default('added'),
   })
   .strict();
-
 export const portfolioAuthorsResponseSchema = z
   .object({
     authors: z.array(
       z
         .object({
-          author: portfolioAuthorSchema,
+          author: portfolioAuthorCardSchema,
           workCount: z.number().int().nonnegative(),
         })
         .strict(),
     ),
-    pagination: paginationMetaSchema,
+    pagination: pageSchema,
   })
   .strict();
-
 export const portfolioDiscoveryFacetsResponseSchema = z
   .object({
     materials: z.array(publicText),
@@ -166,112 +158,41 @@ export const portfolioDiscoveryFacetsResponseSchema = z
     tags: z.array(publicText),
   })
   .strict();
-
 export const portfolioAuthorDetailResponseSchema = z
   .object({
     author: portfolioAuthorSchema,
     works: z.array(portfolioWorkListItemSchema),
-    pagination: paginationMetaSchema,
+    pagination: pageSchema,
   })
   .strict();
-
-export const portfolioHomeWorkSchema = portfolioWorkSchema
-  .extend({
-    author: portfolioAuthorSchema,
-  })
-  .strict();
-
-export const portfolioHomeCuratorSelectionSchema = z
-  .object({
-    curator: portfolioAuthorSchema,
-    work: portfolioHomeWorkSchema,
-    note: publicText.max(2_000).nullable(),
-  })
-  .strict();
-
 export const portfolioHomeResponseSchema = z
   .object({
-    curatorSelection: portfolioHomeCuratorSelectionSchema.nullable(),
     newWorks: z.array(portfolioWorkListItemSchema),
-    newAuthors: z.array(portfolioAuthorSchema),
+    newAuthors: z.array(portfolioAuthorCardSchema),
   })
   .strict();
-
 export const portfolioCabinetWorkSchema = z
   .object({
     id: uuidSchema,
     publicId: z.string().regex(/^[A-Za-z0-9_-]{11}$/),
-    title: z.string().trim().min(1).nullable(),
+    title: publicText.nullable(),
     status: productStatusSchema,
-    editingRevisionStatus: productStatusSchema.nullable(),
-    updatedAt: z.string().datetime(),
+    contentVersion: z.number().int().nonnegative(),
+    publicationReady: z.boolean(),
+    updatedAt: isoDateTimeSchema,
     moderationMessage: z.string().nullable(),
-    coverImage: productImageSchema.nullable(),
+    coverImage: mediaAssetSchema.nullable(),
   })
   .strict();
-
-export const portfolioCabinetWorksQuerySchema = paginationQuerySchema.strict();
-
+export const portfolioCabinetWorksQuerySchema = boundedPageQuerySchema.strict();
 export const portfolioCabinetWorksResponseSchema = z
   .object({
     works: z.array(portfolioCabinetWorkSchema),
-    pagination: paginationMetaSchema,
+    pagination: pageSchema,
   })
   .strict();
-
-export const portfolioAuthorApplicationSchema = z
-  .object({
-    slug: slugSchema,
-    fullName: publicText,
-    country: publicText,
-    city: publicText.nullable(),
-    discipline: publicText.nullable(),
-    practice: z.string().trim().min(1).nullable(),
-    shortDescription: publicText.nullable(),
-    status: sellerStatusSchema,
-    applicationStage: authorApplicationStageSchema.nullable(),
-  })
-  .strict();
-
-export const portfolioAuthorApplicationResponseSchema = z
-  .object({
-    application: portfolioAuthorApplicationSchema,
-    editingRevision: z
-      .object({
-        id: uuidSchema,
-        version: z.number().int().positive(),
-        status: sellerProfileRevisionStatusSchema,
-        updatedAt: isoDateTimeSchema,
-      })
-      .strict()
-      .nullable(),
-    achievements: z.array(portfolioAchievementSchema),
-  })
-  .strict();
-
-export const portfolioAchievementWriteRequestSchema = z
-  .object({
-    occurredDate: achievementOccurredDateSchema,
-    body: publicText.max(4_000, 'Введите описание короче 4000 символов'),
-  })
-  .strict();
-
-export const portfolioAchievementResponseSchema = z
-  .object({
-    achievement: portfolioAchievementSchema,
-  })
-  .strict();
-
-export const portfolioOkResponseSchema = z
-  .object({
-    ok: z.literal(true),
-  })
-  .strict();
-
-export type PortfolioAchievementWriteRequest = z.infer<
-  typeof portfolioAchievementWriteRequestSchema
->;
-
+export type PortfolioAuthor = z.infer<typeof portfolioAuthorSchema>;
+export type PortfolioWork = z.infer<typeof portfolioWorkSchema>;
 export type PortfolioWorksQuery = z.output<typeof portfolioWorksQuerySchema>;
 export type PortfolioAuthorsQuery = z.output<
   typeof portfolioAuthorsQuerySchema

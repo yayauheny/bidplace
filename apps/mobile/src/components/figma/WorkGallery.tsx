@@ -12,7 +12,7 @@ import {
   ResilientRemoteImage,
   SecondaryButton,
 } from '../ui';
-import type { PhotoCrop } from '@bidplace/contracts';
+import type { PhotoCrop } from '../../lib/media/photo-edit';
 import { CroppedPhoto } from '../shared/CroppedPhoto';
 import { getApiAssetUrl } from '../../lib/environment';
 import { useReducedMotion } from '../../lib/reduced-motion';

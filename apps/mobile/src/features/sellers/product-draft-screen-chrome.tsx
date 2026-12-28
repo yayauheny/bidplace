@@ -1,10 +1,8 @@
-import type { ComponentProps } from 'react';
 import { Platform, View } from 'react-native';
 
 import type { ProductStatus } from '@bidplace/contracts';
 import { designTokens } from '@bidplace/design-tokens';
 
-import { MediaDeliveryNotice } from '../../components/shared/MediaDeliveryNotice';
 import {
   AppText,
   FormSection,
@@ -37,7 +35,6 @@ export function ProductDraftScreenChrome({
   closeLoading,
   closeDisabled,
   onClose,
-  delivery,
   moderationNotice,
   editorStatus,
   onRefreshStatus,
@@ -61,7 +58,6 @@ export function ProductDraftScreenChrome({
   closeLoading: boolean;
   closeDisabled: boolean;
   onClose: () => void;
-  delivery: ComponentProps<typeof MediaDeliveryNotice>['delivery'];
   moderationNotice: { title: string; body: string } | null;
   editorStatus: ProductStatus | null | undefined;
   onRefreshStatus: () => void;
@@ -172,7 +168,6 @@ export function ProductDraftScreenChrome({
         </View>
       ) : null}
 
-      <MediaDeliveryNotice delivery={delivery} />
       {moderationNotice ? (
         <FormSection title={moderationNotice.title}>
           <AppText role="bodySmall" tone="danger">
@@ -188,8 +183,7 @@ export function ProductDraftScreenChrome({
             tone={
               editorStatus === 'APPROVED'
                 ? 'success'
-                : editorStatus === 'CHANGES_REQUESTED' ||
-                    editorStatus === 'REJECTED'
+                : editorStatus === 'ARCHIVED'
                   ? 'danger'
                   : 'secondary'
             }

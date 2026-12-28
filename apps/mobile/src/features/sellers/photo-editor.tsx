@@ -107,6 +107,12 @@ export function PhotoEditor({
         />
       }
     >
+      {!avatar ? (
+        <AppText role="bodySmall" tone="secondary">
+          Обрезка применится к загружаемой копии. Исходное фото на устройстве не
+          изменится.
+        </AppText>
+      ) : null}
       {/* 7329:822/824: header36, title24, caption18; OS insets belong to FormPageShell. */}
       <View style={{ gap: 0 }}>
         <View

@@ -75,7 +75,7 @@ export function AuthorApplicationStepShell({
           </View>
           <SellerProfileCreationStepSelector
             profileStep={profileStep + 1}
-            total={5}
+            total={4}
           />
           <MotionPressable
             accessibilityRole="button"

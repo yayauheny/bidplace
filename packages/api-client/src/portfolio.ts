@@ -2,7 +2,6 @@ import {
   portfolioAuthorDetailResponseSchema,
   portfolioAuthorsQuerySchema,
   portfolioAuthorsResponseSchema,
-  portfolioAuthorApplicationResponseSchema,
   portfolioCabinetWorksQuerySchema,
   portfolioCabinetWorksResponseSchema,
   portfolioDiscoveryFacetsResponseSchema,
@@ -10,26 +9,31 @@ import {
   portfolioWorkDetailResponseSchema,
   portfolioWorksQuerySchema,
   portfolioWorksResponseSchema,
-  portfolioAchievementResponseSchema,
-  portfolioAchievementWriteRequestSchema,
-  portfolioOkResponseSchema,
+  sellerProfileResponseSchema,
   productResponseSchema,
-  type PortfolioAchievementWriteRequest,
+  versionRequestSchema,
   type PortfolioAuthorsQuery,
   type PortfolioCabinetWorksQuery,
   type PortfolioWorksQuery,
 } from '@bidplace/contracts';
-
 import {
-  requestBlob,
   requestJson,
   signalRequestOptions,
   type ReadCallOptions,
   type RequestContext,
 } from './request';
 import { parseRequest } from './errors/parse-request';
-
 export function createPortfolioClient(context: RequestContext) {
+  const transition = (id: string, action: string, expectedVersion: number) =>
+    requestJson(
+      context,
+      `/api/products/${id}/${action}`,
+      productResponseSchema,
+      {
+        method: 'POST',
+        body: parseRequest(versionRequestSchema, { expectedVersion }),
+      },
+    );
   return {
     home(options?: ReadCallOptions) {
       return requestJson(
@@ -48,7 +52,7 @@ export function createPortfolioClient(context: RequestContext) {
     getWork(publicId: string, options?: ReadCallOptions) {
       return requestJson(
         context,
-        `/api/works/${publicId}`,
+        `/api/works/${encodeURIComponent(publicId)}`,
         portfolioWorkDetailResponseSchema,
         signalRequestOptions(options),
       );
@@ -82,7 +86,7 @@ export function createPortfolioClient(context: RequestContext) {
     ) {
       return requestJson(
         context,
-        `/api/authors/${slug}`,
+        `/api/authors/${encodeURIComponent(slug)}`,
         portfolioAuthorDetailResponseSchema,
         {
           query: portfolioWorksQuerySchema.parse(query ?? {}),
@@ -94,45 +98,18 @@ export function createPortfolioClient(context: RequestContext) {
       return requestJson(
         context,
         '/api/author/application',
-        portfolioAuthorApplicationResponseSchema,
+        sellerProfileResponseSchema,
       );
     },
-    getAuthorApplicationPhoto() {
-      return requestBlob(context, '/api/author/application/photo');
-    },
-    submitAuthorApplication() {
+    submitAuthorApplication(expectedVersion: number) {
       return requestJson(
         context,
         '/api/author/application/submit',
-        portfolioAuthorApplicationResponseSchema,
-        { method: 'POST' },
-      );
-    },
-    advanceAuthorApplication() {
-      return requestJson(
-        context,
-        '/api/author/application/advance',
-        portfolioAuthorApplicationResponseSchema,
-        { method: 'POST' },
-      );
-    },
-    addAuthorAchievement(input: PortfolioAchievementWriteRequest) {
-      return requestJson(
-        context,
-        '/api/author/application/achievements',
-        portfolioAchievementResponseSchema,
+        sellerProfileResponseSchema,
         {
           method: 'POST',
-          body: parseRequest(portfolioAchievementWriteRequestSchema, input),
+          body: parseRequest(versionRequestSchema, { expectedVersion }),
         },
-      );
-    },
-    deleteAuthorAchievement(id: string) {
-      return requestJson(
-        context,
-        `/api/author/application/achievements/${id}`,
-        portfolioOkResponseSchema,
-        { method: 'DELETE' },
       );
     },
     listCabinetWorks(query?: Partial<PortfolioCabinetWorksQuery>) {
@@ -143,21 +120,11 @@ export function createPortfolioClient(context: RequestContext) {
         { query: portfolioCabinetWorksQuerySchema.parse(query ?? {}) },
       );
     },
-    hideWork(id: string) {
-      return requestJson(
-        context,
-        `/api/products/${id}/hide`,
-        productResponseSchema,
-        { method: 'POST' },
-      );
+    hideWork(id: string, expectedVersion: number) {
+      return transition(id, 'hide', expectedVersion);
     },
-    unhideWork(id: string) {
-      return requestJson(
-        context,
-        `/api/products/${id}/unhide`,
-        productResponseSchema,
-        { method: 'POST' },
-      );
+    unhideWork(id: string, expectedVersion: number) {
+      return transition(id, 'unhide', expectedVersion);
     },
   };
 }

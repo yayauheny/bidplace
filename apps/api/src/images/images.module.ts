@@ -1,14 +1,13 @@
 import { Module } from '@nestjs/common';
-
 import { AuthModule } from '../auth';
 import { DatabaseModule } from '../core/database';
-import { ImageStoreModule } from '../core/image-store';
+import { MediaModule } from '../core/media/media.module';
 import { RateLimitModule } from '../antifraud';
 import { ImagesController } from './images.controller';
 import { ImagesService } from './images.service';
 
 @Module({
-  imports: [AuthModule, DatabaseModule, ImageStoreModule, RateLimitModule],
+  imports: [AuthModule, DatabaseModule, MediaModule, RateLimitModule],
   controllers: [ImagesController],
   providers: [ImagesService],
 })

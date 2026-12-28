@@ -4,7 +4,6 @@ import { designTokens } from '@bidplace/design-tokens';
 
 import { useAppTheme } from '../../providers/theme-provider';
 import { useDesktopNavigation } from '../../components/layout/public-navigation';
-import { FigmaButton } from '../../components/figma/FigmaButton';
 import { webFilterBlur } from '../../components/figma/web-backdrop';
 
 import { AppText, ResilientRemoteImage } from '../../components/ui';
@@ -13,10 +12,8 @@ import { CreatorSocialActions } from './CreatorSocialActions';
 
 export function CreatorIdentity({
   profile,
-  onSubscribe,
 }: {
   profile: PortfolioWorkDetailResponse['author'];
-  onSubscribe: () => void;
 }) {
   const desktop = useDesktopNavigation();
   const palette = useAppTheme();
@@ -139,11 +136,6 @@ export function CreatorIdentity({
             paddingRight: designTokens.space.x3,
           }}
         >
-          <FigmaButton
-            label="Подписаться"
-            variant="solid"
-            onPress={onSubscribe}
-          />
           <CreatorSocialActions profile={profile} />
         </ScrollView>
       </View>

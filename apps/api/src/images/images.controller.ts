@@ -1,5 +1,4 @@
 import {
-  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -11,16 +10,16 @@ import {
   Post,
   Query,
   Res,
-  UploadedFiles,
+  UploadedFile,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
-import { Buffer } from 'node:buffer';
-import { FilesInterceptor } from '@nestjs/platform-express';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { z } from 'zod';
 import {
-  STORY_LIMITS,
-  productImageOrderRequestSchema,
-  workPhotoEditRequestSchema,
+  mediaIdempotencyKeySchema,
+  mediaVersionSchema,
+  type AuthPrincipal,
   uuidSchema,
 } from '@bidplace/contracts';
 import {
@@ -33,279 +32,148 @@ import { parseBody } from '../core/validation';
 import { RateLimit, RateLimitGuard } from '../antifraud';
 import {
   acceptSupportedUploadMimeType,
-  getImageCacheControl,
-  productImageUploadLimits,
+  workImageMaxInputBytes,
   type RawImageUpload,
-} from './image-policy';
-import { WorkImageUploadInterceptor } from './work-image-upload.interceptor';
+} from './image-upload-policy';
 import { ImagesService } from './images.service';
+
+const upload = FileInterceptor('image', {
+  limits: {
+    fileSize: workImageMaxInputBytes,
+    files: 1,
+    fields: 4,
+    fieldSize: 200,
+  },
+  fileFilter: (_request, file, done) =>
+    acceptSupportedUploadMimeType(file.mimetype, done),
+});
+const rate = {
+  keyPrefix: 'images:upload',
+  limit: 10,
+  windowMs: 60_000,
+  scope: 'user' as const,
+};
+const versionFromString = z
+  .string()
+  .regex(/^(0|[1-9][0-9]*)$/)
+  .transform(Number)
+  .pipe(mediaVersionSchema);
+const avatarInput = z
+  .object({ authorId: uuidSchema, expectedVersion: versionFromString })
+  .strict();
+const workInput = z
+  .object({
+    kind: z.enum(['WORK_PHOTO', 'STORY_PHOTO']),
+    expectedVersion: versionFromString,
+    replaceAssetId: uuidSchema.optional(),
+  })
+  .strict();
+const reorderInput = z
+  .object({
+    expectedVersion: mediaVersionSchema,
+    assetIds: z.array(uuidSchema).max(10),
+  })
+  .strict();
+const imageReadInput = z
+  .object({
+    source: z.literal('true').optional(),
+    variant: z.enum(['PREVIEW', 'FULL']).optional(),
+    generation: versionFromString.optional(),
+  })
+  .strict()
+  .refine((input) =>
+    input.generation === undefined
+      ? !input.variant
+      : !!input.variant && !input.source,
+  );
 
 @Controller()
 export class ImagesController {
   constructor(private readonly images: ImagesService) {}
 
-  @Post('products/:productId/images')
+  @Post('author/application/avatar')
   @UseGuards(SessionAuthGuard, VerifiedEmailGuard, RateLimitGuard)
-  @RateLimit({
-    keyPrefix: 'images:product-upload',
-    limit: 20,
-    windowMs: 60_000,
-    scope: 'user',
-  })
-  @UseInterceptors(WorkImageUploadInterceptor)
-  async add(
-    @CurrentUser() auth: { sub: string },
-    @Param('productId', new ParseUUIDPipe({ version: '4' }))
-    productId: string,
-    @UploadedFiles() files: RawImageUpload[] = [],
-    @Headers('idempotency-key') idempotencyKey?: string,
-    @Headers('x-photo-revision') expectedRevisionId?: string,
-    @Headers('x-photo-response') responseVersion?: string,
-  ) {
-    if (!files.length)
-      throw new BadRequestException('At least one image is required');
-    const result = await this.images.add(
-      auth.sub,
-      productId,
-      files,
-      idempotencyKey,
-      expectedRevisionId
-        ? parseBody(uuidSchema, expectedRevisionId)
-        : undefined,
-    );
-    if (!idempotencyKey || responseVersion !== 'slots') return result;
-    const { photo } = await this.images.photoOperation(
-      auth.sub,
-      productId,
-      idempotencyKey,
-    );
-    if (!photo) throw new Error('Accepted upload is missing its photo slot');
-    return { ok: true as const, photos: [photo] };
-  }
-
-  @Get('products/:productId/image-operations/:operationKey')
-  @UseGuards(SessionAuthGuard)
-  photoOperation(
-    @CurrentUser() auth: { sub: string },
-    @Param('productId', new ParseUUIDPipe({ version: '4' })) productId: string,
-    @Param('operationKey') operationKey: string,
-    @Query('slotId') slotId?: string,
-  ) {
-    return this.images.photoOperation(
-      auth.sub,
-      productId,
-      operationKey,
-      slotId ? parseBody(uuidSchema, slotId) : undefined,
-    );
-  }
-
-  @Patch('products/:productId/photos/:slotId')
-  @UseGuards(SessionAuthGuard, VerifiedEmailGuard)
-  editPhotoCrop(
-    @CurrentUser() auth: { sub: string },
-    @Param('productId', new ParseUUIDPipe({ version: '4' })) productId: string,
-    @Param('slotId', new ParseUUIDPipe({ version: '4' })) slotId: string,
+  @RateLimit(rate)
+  @UseInterceptors(upload)
+  uploadAvatar(
+    @CurrentUser() actor: AuthPrincipal,
     @Body() body: unknown,
+    @Headers('idempotency-key') key: unknown,
+    @UploadedFile() file: RawImageUpload,
   ) {
-    return this.images.editPhoto(
-      auth.sub,
-      productId,
-      slotId,
-      parseBody(workPhotoEditRequestSchema, body),
-    );
-  }
-
-  @Post('products/:productId/photos/:slotId')
-  @UseGuards(SessionAuthGuard, VerifiedEmailGuard, RateLimitGuard)
-  @RateLimit({
-    keyPrefix: 'images:product-upload',
-    limit: 20,
-    windowMs: 60_000,
-    scope: 'user',
-  })
-  @UseInterceptors(WorkImageUploadInterceptor)
-  replacePhoto(
-    @CurrentUser() auth: { sub: string },
-    @Param('productId', new ParseUUIDPipe({ version: '4' })) productId: string,
-    @Param('slotId', new ParseUUIDPipe({ version: '4' })) slotId: string,
-    @Headers('idempotency-key') operationKey: string | undefined,
-    @Body('data') data: string,
-    @UploadedFiles() files: RawImageUpload[] = [],
-  ) {
-    if (!operationKey || files.length !== 1)
-      throw new BadRequestException(
-        'Replacement requires one image and an idempotency key',
-      );
-    let body: unknown;
-    try {
-      body = JSON.parse(data);
-    } catch {
-      throw new BadRequestException('Invalid photo metadata');
-    }
-    const request = parseBody(workPhotoEditRequestSchema, body);
-    if (request.operationKey !== operationKey)
-      throw new BadRequestException('Image operation keys do not match');
-    return this.images.editPhoto(
-      auth.sub,
-      productId,
-      slotId,
-      request,
-      files[0],
-    );
-  }
-
-  @Post('products/:productId/story-images')
-  @UseGuards(SessionAuthGuard, VerifiedEmailGuard, RateLimitGuard)
-  @RateLimit({
-    keyPrefix: 'images:story-upload',
-    limit: 10,
-    windowMs: 60_000,
-    scope: 'user',
-  })
-  @UseInterceptors(
-    FilesInterceptor('image', 1, {
-      limits: {
-        fileSize: STORY_LIMITS.maxFileBytes + 1,
-        files: 1,
+    const request = parseBody(avatarInput, body);
+    return this.images.upload(
+      actor,
+      {
+        scope: { kind: 'author', authorId: request.authorId },
+        kind: 'AVATAR',
+        expectedVersion: request.expectedVersion,
+        idempotencyKey: parseBody(mediaIdempotencyKeySchema, key),
       },
-      fileFilter: (_request, file, done) =>
-        acceptSupportedUploadMimeType(file.mimetype, done),
-    }),
-  )
-  async addStoryImage(
-    @CurrentUser() auth: { sub: string },
-    @Param('productId', new ParseUUIDPipe({ version: '4' }))
-    productId: string,
-    @UploadedFiles() files: RawImageUpload[] = [],
-    @Headers('idempotency-key') idempotencyKey?: string,
-    @Headers('x-photo-revision') expectedRevisionId?: string,
-  ) {
-    if (files.length !== 1)
-      throw new BadRequestException('An image is required');
-    if (!expectedRevisionId)
-      throw new BadRequestException('Story upload requires a revision');
-    return this.images.addStoryImage(
-      auth.sub,
-      productId,
-      files[0]!,
-      idempotencyKey,
-      parseBody(uuidSchema, expectedRevisionId),
+      file,
     );
   }
 
-  @Delete('products/:productId/story-images/:assetId')
-  @UseGuards(SessionAuthGuard, VerifiedEmailGuard)
-  removeStoryImage(
-    @CurrentUser() auth: { sub: string },
-    @Param('productId', new ParseUUIDPipe({ version: '4' }))
-    productId: string,
-    @Param('assetId', new ParseUUIDPipe({ version: '4' })) assetId: string,
-  ) {
-    return this.images.removeStoryImage(auth.sub, productId, assetId);
-  }
-
-  @Get('products/:productId/story-images/:assetId')
-  @UseGuards(OptionalSessionAuthGuard)
-  async getStoryImage(
-    @Param('productId', new ParseUUIDPipe({ version: '4' }))
-    productId: string,
-    @Param('assetId', new ParseUUIDPipe({ version: '4' })) assetId: string,
-    @CurrentUser() auth: { sub: string; role: string } | undefined,
-    @Res()
-    response: {
-      setHeader(name: string, value: string): void;
-      type(value: string): void;
-      send(value: Buffer): void;
-    },
-  ) {
-    const image = await this.images.getStoryImage(
-      productId,
-      assetId,
-      auth?.sub,
-      auth?.role,
-    );
-    response.setHeader(
-      'Cache-Control',
-      getImageCacheControl({ isPublic: image.isPublic }),
-    );
-    response.type(image.mimeType);
-    response.send(Buffer.from(image.data));
-  }
-
-  @Post('products/:productId/creation-steps/:stepId/image')
+  @Post('author/works/:workId/images')
   @UseGuards(SessionAuthGuard, VerifiedEmailGuard, RateLimitGuard)
-  @RateLimit({
-    keyPrefix: 'images:creation-step-upload',
-    limit: 10,
-    windowMs: 60_000,
-    scope: 'user',
-  })
-  @UseInterceptors(
-    FilesInterceptor('image', 1, {
-      limits: {
-        fileSize: productImageUploadLimits.maxFileBytes,
-        files: 1,
-      },
-      fileFilter: (_request, file, done) =>
-        acceptSupportedUploadMimeType(file.mimetype, done),
-    }),
-  )
-  async addCreationStepImage(
-    @CurrentUser() auth: { sub: string },
-    @Param('productId', new ParseUUIDPipe({ version: '4' }))
-    productId: string,
-    @Param('stepId', new ParseUUIDPipe({ version: '4' })) stepId: string,
-    @UploadedFiles() files: RawImageUpload[] = [],
+  @RateLimit(rate)
+  @UseInterceptors(upload)
+  uploadWorkImage(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('workId', ParseUUIDPipe) workId: string,
+    @Body() body: unknown,
+    @Headers('idempotency-key') key: unknown,
+    @UploadedFile() file: RawImageUpload,
   ) {
-    if (!files.length) throw new BadRequestException('An image is required');
-    return this.images.addCreationStepImage(
-      auth.sub,
-      productId,
-      stepId,
-      files[0]!,
+    return this.images.upload(
+      actor,
+      {
+        scope: { kind: 'work', workId },
+        ...parseBody(workInput, body),
+        idempotencyKey: parseBody(mediaIdempotencyKeySchema, key),
+      },
+      file,
     );
   }
 
-  @Delete('products/:productId/images/:imageId')
+  @Delete('author/works/:workId/images/:assetId')
   @UseGuards(SessionAuthGuard, VerifiedEmailGuard)
   remove(
-    @CurrentUser() auth: { sub: string },
-    @Param('productId', new ParseUUIDPipe({ version: '4' }))
-    productId: string,
-    @Param('imageId', new ParseUUIDPipe({ version: '4' })) imageId: string,
-    @Query('revisionId') revisionId?: string,
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('workId', ParseUUIDPipe) workId: string,
+    @Param('assetId', ParseUUIDPipe) assetId: string,
+    @Query('expectedVersion') version: unknown,
   ) {
-    return this.images.remove(
-      auth.sub,
-      productId,
-      imageId,
-      revisionId ? parseBody(uuidSchema, revisionId) : undefined,
+    return this.images.removeWorkImage(
+      actor,
+      workId,
+      assetId,
+      parseBody(versionFromString, version),
     );
   }
 
-  @Patch('products/:productId/images/order')
+  @Patch('author/works/:workId/images/order')
   @UseGuards(SessionAuthGuard, VerifiedEmailGuard)
   reorder(
-    @CurrentUser() auth: { sub: string },
-    @Param('productId', new ParseUUIDPipe({ version: '4' }))
-    productId: string,
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('workId', ParseUUIDPipe) workId: string,
     @Body() body: unknown,
   ) {
-    const request = parseBody(productImageOrderRequestSchema, body);
-    return this.images.reorder(
-      auth.sub,
-      productId,
-      request.imageIds,
-      request.revisionId,
+    const request = parseBody(reorderInput, body);
+    return this.images.reorderWorkImages(
+      actor,
+      workId,
+      request.assetIds,
+      request.expectedVersion,
     );
   }
 
   @Get('images/:id')
   @UseGuards(OptionalSessionAuthGuard)
   async get(
-    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
-    @CurrentUser() auth: { sub: string; role: string } | undefined,
-    @Query('source') source: string | undefined,
+    @CurrentUser() actor: AuthPrincipal | undefined,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: unknown,
     @Res()
     response: {
       setHeader(name: string, value: string): void;
@@ -313,46 +181,14 @@ export class ImagesController {
       send(value: Buffer): void;
     },
   ) {
-    if (source !== undefined && source !== 'true')
-      throw new BadRequestException('Invalid image source option');
-    const image = await this.images.get(
-      id,
-      auth?.sub,
-      auth?.role,
-      source === 'true',
-    );
-    response.setHeader(
-      'Cache-Control',
-      getImageCacheControl({ isPublic: image.isPublic }),
-    );
-    response.type(image.mimeType);
-    response.send(Buffer.from(image.data));
-  }
-
-  @Get('creation-steps/:stepId/image')
-  @UseGuards(OptionalSessionAuthGuard)
-  async getCreationStepImage(
-    @Param('stepId', new ParseUUIDPipe({ version: '4' })) stepId: string,
-    @CurrentUser() auth: { sub: string; role: string } | undefined,
-    @Res()
-    response: {
-      setHeader(name: string, value: string): void;
-      type(value: string): void;
-      send(value: Buffer): void;
-    },
-  ) {
-    const image = await this.images.getCreationStepImage(
-      stepId,
-      auth?.sub,
-      auth?.role,
-    );
-    response.setHeader(
-      'Cache-Control',
-      getImageCacheControl({
-        isPublic: image.isPublic,
-      }),
-    );
-    response.type(image.mimeType!);
-    response.send(Buffer.from(image.data!));
+    const options = parseBody(imageReadInput, query);
+    const file = await this.images.get(id, actor, {
+      ...options,
+      source: options.source === 'true',
+    });
+    response.setHeader('Cache-Control', 'private, no-store');
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.type(file.mimeType);
+    response.send(Buffer.from(file.bytes));
   }
 }

@@ -35,7 +35,7 @@ export function AuthorsPane({
             key={item.author.slug}
             slug={item.author.slug}
             profilePhotoUrl={item.author.profilePhotoUrl}
-            shortDescription={item.author.shortDescription}
+            shortDescription={item.author.discipline ?? item.author.fullName}
           />
         ))}
         {authors.isError ? (

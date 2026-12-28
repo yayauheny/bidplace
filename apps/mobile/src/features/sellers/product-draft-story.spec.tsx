@@ -7,7 +7,7 @@ import {
   ProductDraftStoryStep,
   type ProductDraftStoryStepProps,
 } from './product-draft-story';
-import type { EditableStoryBlock } from './use-product-story-editor';
+import type { EditableStoryBlock } from './story-local-draft';
 
 vi.mock('../../components/ui', () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
@@ -85,12 +85,9 @@ function mount(
     const [blocks, setBlocks] = useState<EditableStoryBlock[]>([]);
     return (
       <ProductDraftStoryStep
-        productId="work"
         authEpoch={1}
         isCreationFlow
-        storyNeedsDraft={false}
         blocks={blocks}
-        images={[]}
         editable
         savePending={false}
         uploading={false}

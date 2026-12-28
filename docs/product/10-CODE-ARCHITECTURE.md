@@ -1,6 +1,6 @@
 # bidplace — архитектура кода
 
-> 2026-12-28: раздел «История технической реализации до DB-first» ниже описывает **предыдущий runtime** и его 45-табличную схему, не новую модель. Текущий контракт: [MVP-BASELINE](../launch/MVP-BASELINE.md), [COMMERCE](../launch/COMMERCE.md), актуальный [DDL](../../packages/database/README.md). Не переносить старые связи и workflows автоматически. Замена базы — первая, не последняя, фаза. API/UI/jobs остаются несовместимыми до следующего этапа; прежние проверки не доказывают их работу с baseline.
+> 2026-12-28: раздел «История технической реализации до DB-first» ниже описывает **предыдущий runtime** и его 45-табличную схему, не новую модель. Текущий контракт: [MVP-BASELINE](../launch/MVP-BASELINE.md), [COMMERCE](../launch/COMMERCE.md), актуальный [DDL](../../packages/database/README.md). Не переносить старые связи и workflows автоматически. Замена базы — первая, не последняя, фаза. Реализация новой модели проверяется поэтапно; прежние проверки не доказывают работу с baseline. Торговый runtime до Wave 3 не включён.
 
 ## Текущие границы DB-first (2026-12-28)
 
@@ -30,6 +30,43 @@ semantics live in the [auth](../../apps/api/src/auth/README.md) and
 [auth-abuse](../../apps/api/src/antifraud/auth/README.md) module docs.
 Admin and commerce migration must reuse these owners rather than copy checks.
 Current scope verification is recorded in [project status](11-PROJECT-STATUS.md).
+
+## Author, work, media and moderation (Wave 2, local migration)
+
+Prefer existing, maintained libraries over custom generic mechanisms. Sharp/libvips
+handles image decoding, resizing, metadata stripping and encoding; Expo image
+manipulator/picker and the existing cropper handle device-side image operations.
+Use the S3 SDK, Prisma, TanStack Query, Zod, standard crypto/session/OIDC/mail
+libraries rather than rebuilding their primitives. Application code owns the
+Bidplace-specific authorization, version, byte/cost policy, durable lifecycle
+and recovery invariants; do not introduce another abstraction just to wrap a
+library. Test domain behavior and actual integration boundaries, not a library
+implementation.
+
+- `sellers`, `products` and `portfolio` own the current Author and Work records.
+  One account, optional author profile, no competing revision: the server draft
+  has one stable ID and a monotonic content version. Withdrawal precedes editing
+  approved content. Story blocks share the Work version and gallery assets;
+  media identity and trade guards are not duplicated by the UI. See the
+  [draft/publication owner](../../apps/api/src/products/README.md).
+- `core/media` owns private upload preparation, exact asset identity, normalized
+  storage and generation-based PUBLIC publication. Approval enqueues durable
+  operations; reads do not resize images. Physical revoke/purge runs outside
+  the mutation transaction and retries obsolete writes. Read-only catalog
+  eligibility excludes hidden or not-yet-ready content. The local adapter is
+  isolated; production requires real private/public buckets and the verified CDN
+  policy. See [media lifecycle](../../apps/api/src/core/media/README.md).
+- `admin` owns explicit staff actions and bounded read models; the Author/Work
+  owners apply publication decisions, and the auth owner revokes proofs/sessions.
+  Account ban and media invalidation commit under the same ordered gates. See
+  [moderation and account controls](../../apps/api/src/admin/README.md).
+- The current `AppModule` registers identity, fixed categories, catalog,
+  portfolio, media and moderation. The old commerce/notification/fraud-scoring
+  runtime is not registered. Do not enable it until the Wave 3 state and
+  transaction cutover; in particular ban/withdraw must not leave live trades
+  eligible. Unported source/tests remain a whole-build blocker, not a feature
+  enabled by the new schema. Public dynamic catalog JSON is not shared-cached;
+  only static categories use the Worker cache.
 
 ## История технической реализации до DB-first
 

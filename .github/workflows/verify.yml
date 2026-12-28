@@ -72,17 +72,14 @@ jobs:
           pnpm --filter @bidplace/contracts test
           pnpm --filter @bidplace/api-client test
           pnpm --filter @bidplace/mobile exec vitest run \
-            src/lib/media/prepare-image-upload.spec.ts \
-            src/errors/image-upload-error.spec.ts \
-            src/errors/error-policy.spec.ts \
-            src/features/sellers/seller-profile-submit.spec.ts \
-            src/features/sellers/seller-profile-logout.spec.ts \
-            src/features/sellers/product-draft-submit-lifecycle.spec.ts
+            prepare-image-upload.spec.ts \
+            image-upload-error.spec.ts \
+            error-policy.spec.ts
           pnpm --filter @bidplace/api exec vitest run \
-            src/images/image-policy.spec.ts \
-            src/core/media/media-pipeline.spec.ts \
-            src/images/images.service.spec.ts \
-            src/sellers/sellers.profile-upload-limit.spec.ts
+            test/unit/images \
+            test/unit/core/media \
+            test/unit/admin \
+            test/unit/seller-capability.spec.ts
 
       - name: Verify Cloudflare boundaries on draft PR
         if: github.event_name == 'pull_request' && github.event.pull_request.draft == true
@@ -105,22 +102,23 @@ jobs:
         if: github.event_name == 'pull_request' && github.event.pull_request.draft == true
         run: |
           pnpm --filter @bidplace/mobile exec vitest run \
-            src/features/sellers/product-catalog-term-sheet.spec.ts \
-            src/features/sellers/product-draft-form.spec.ts \
-            src/features/sellers/product-draft-fields.spec.ts \
-            src/features/sellers/product-draft-save-race.spec.ts \
-            src/features/sellers/product-draft-submit-lifecycle.spec.ts \
-            src/features/sellers/product-draft-route-guard.spec.ts \
-            src/features/sellers/use-product-story-editor.spec.ts \
-            src/components/shared/PrivateStoryImage.spec.ts
-          pnpm --filter @bidplace/mobile exec vitest run src/features/admin/AdminWorkCatalogProposals.spec.ts
-          pnpm --filter @bidplace/api exec vitest run src/images/images.service.spec.ts
+            src/features/sellers test/unit/features/sellers \
+            src/features/admin test/unit/features/admin \
+            PrivateStoryImage.spec.ts
+          pnpm --filter @bidplace/api exec vitest run --config vitest.integration.config.ts \
+            test/integration/runtime-wave2.integration.spec.ts \
+            test/integration/internal-tick.integration.spec.ts \
+            test/integration/mvp-media.integration.spec.ts \
+            test/integration/catalog-drafts.integration.spec.ts \
+            test/integration/seed-contract.integration.spec.ts \
+            test/integration/admin-moderation-pagination.integration.spec.ts \
+            test/integration/admin-user-emergency.integration.spec.ts
 
       - name: Auth regression tests for draft PR
         if: github.event_name == 'pull_request' && github.event.pull_request.draft == true && (github.head_ref == 'feature/web-auth' || github.head_ref == 'feature/mvp-schema-simplification')
         run: |
-          pnpm --filter @bidplace/api exec vitest run test/unit/antifraud test/unit/auth
-          pnpm --filter @bidplace/mobile exec vitest run src/features/auth
+          pnpm --filter @bidplace/api exec vitest run test/unit/antifraud test/unit/auth test/unit/core/config
+          pnpm --filter @bidplace/mobile exec vitest run src/features/auth test/unit/features/auth
           pnpm --filter @bidplace/api exec vitest run --config vitest.integration.config.ts \
             test/integration/auth-abuse.integration.spec.ts \
             test/integration/rate-limit.integration.spec.ts \

@@ -3,7 +3,11 @@
  */
 import { act, createElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { notifyManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  notifyManager,
+  QueryClient,
+  QueryClientProvider,
+} from '@tanstack/react-query';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createApiClient } from '@bidplace/api-client';
@@ -26,19 +30,23 @@ afterAll(() => {
 });
 
 const categoryId = '3c03a90b-4e8e-4a3c-8f5f-7cf4f7f3d7d1';
-const checksum = 'ab'.repeat(32);
 
 const harness = vi.hoisted(() => {
   const state: {
-    fetchImpl: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+    fetchImpl: (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => Promise<Response>;
   } = {
-    fetchImpl: () => Promise.reject(new Error('catalog fetch was not installed')),
+    fetchImpl: () =>
+      Promise.reject(new Error('catalog fetch was not installed')),
   };
   return { state };
 });
 
 vi.mock('../../components/layout/PageScrollView', () => ({
-  PageScrollView: ({ children }: { children?: ReactNode }) => createElement('div', null, children),
+  PageScrollView: ({ children }: { children?: ReactNode }) =>
+    createElement('div', null, children),
 }));
 
 vi.mock('../../lib/api', () => ({
@@ -68,9 +76,12 @@ vi.mock('react-native', () => {
     };
   }
   return {
-    Platform: { OS: 'web', select: (options: { web?: unknown }) => options.web },
+    Platform: {
+      OS: 'web',
+      select: (options: { web?: unknown }) => options.web,
+    },
     StyleSheet: {
-      create: <T,>(styles: T) => styles,
+      create: <T>(styles: T) => styles,
       flatten: (style: unknown) => style,
       absoluteFill: {},
       hairlineWidth: 1,
@@ -79,14 +90,31 @@ vi.mock('react-native', () => {
       isReduceMotionEnabled: async () => false,
       addEventListener: () => ({ remove() {} }),
     },
-    useWindowDimensions: () => ({ width: 390, height: 844, scale: 1, fontScale: 1 }),
+    useWindowDimensions: () => ({
+      width: 390,
+      height: 844,
+      scale: 1,
+      fontScale: 1,
+    }),
     ActivityIndicator: () => null,
-    View: (props: { children?: ReactNode; accessibilityRole?: string; accessibilityLabel?: string; testID?: string }) =>
-      createElement('div', host(props), props.children),
-    ScrollView: (props: { children?: ReactNode; accessibilityRole?: string; accessibilityLabel?: string; testID?: string }) =>
-      createElement('div', host(props), props.children),
-    Text: (props: { children?: ReactNode; accessibilityRole?: string; accessibilityLabel?: string; testID?: string }) =>
-      createElement('span', host(props), props.children),
+    View: (props: {
+      children?: ReactNode;
+      accessibilityRole?: string;
+      accessibilityLabel?: string;
+      testID?: string;
+    }) => createElement('div', host(props), props.children),
+    ScrollView: (props: {
+      children?: ReactNode;
+      accessibilityRole?: string;
+      accessibilityLabel?: string;
+      testID?: string;
+    }) => createElement('div', host(props), props.children),
+    Text: (props: {
+      children?: ReactNode;
+      accessibilityRole?: string;
+      accessibilityLabel?: string;
+      testID?: string;
+    }) => createElement('span', host(props), props.children),
     Pressable: ({
       children,
       onPress,
@@ -101,7 +129,9 @@ vi.mock('react-native', () => {
       createElement(
         'button',
         { type: 'button', ...host(props), onClick: () => onPress?.() },
-        typeof children === 'function' ? children({ pressed: false }) : children,
+        typeof children === 'function'
+          ? children({ pressed: false })
+          : children,
       ),
   };
 });
@@ -114,7 +144,16 @@ vi.mock('react-native-svg', () => {
     children?: ReactNode;
     accessibilityRole?: string;
   }) => createElement('svg', { role: accessibilityRole }, children);
-  return { default: shape, Svg: shape, Circle: shape, Ellipse: shape, G: shape, Line: shape, Path: shape, Rect: shape };
+  return {
+    default: shape,
+    Svg: shape,
+    Circle: shape,
+    Ellipse: shape,
+    G: shape,
+    Line: shape,
+    Path: shape,
+    Rect: shape,
+  };
 });
 
 vi.mock('@hugeicons/react-native', () => ({
@@ -138,7 +177,8 @@ vi.mock('react-native-reanimated', () => {
   }
   return {
     default: {
-      View: ({ children }: { children?: ReactNode }) => createElement('div', null, children),
+      View: ({ children }: { children?: ReactNode }) =>
+        createElement('div', null, children),
     },
     Easing: { bezier: () => 'bezier' },
     FadeIn: chain(),
@@ -155,14 +195,16 @@ vi.mock('expo-image', () => ({
 }));
 
 vi.mock('expo-linear-gradient', () => ({
-  LinearGradient: ({ children }: { children?: ReactNode }) => createElement('div', null, children),
+  LinearGradient: ({ children }: { children?: ReactNode }) =>
+    createElement('div', null, children),
 }));
 
 vi.mock('expo-blur', () => ({
-  BlurView: ({ children }: { children?: ReactNode }) => createElement('div', null, children),
-  BlurTargetView: ({ children }: { children?: ReactNode }) => createElement('div', null, children),
+  BlurView: ({ children }: { children?: ReactNode }) =>
+    createElement('div', null, children),
+  BlurTargetView: ({ children }: { children?: ReactNode }) =>
+    createElement('div', null, children),
 }));
-
 
 vi.mock('expo-router', () => ({
   useRouter: () => ({
@@ -175,18 +217,26 @@ vi.mock('expo-router', () => ({
 }));
 
 vi.mock('../../components/layout', () => ({
-  AppShell: ({ children }: { children?: ReactNode }) => createElement('div', null, children),
+  AppShell: ({ children }: { children?: ReactNode }) =>
+    createElement('div', null, children),
 }));
 
 vi.mock('../../components/figma/WorkCoverCardGrid', () => ({
-  FigmaButton: ({ label }: { label: string }) => createElement('button', { type: 'button' }, label),
+  FigmaButton: ({ label }: { label: string }) =>
+    createElement('button', { type: 'button' }, label),
   FilterSortBar: ({
     filterLabel = 'Фильтры',
     sortLabel = 'Сортировка',
   }: {
     filterLabel?: string;
     sortLabel?: string;
-  }) => createElement('div', { 'data-marker': 'filter-sort' }, filterLabel, sortLabel),
+  }) =>
+    createElement(
+      'div',
+      { 'data-marker': 'filter-sort' },
+      filterLabel,
+      sortLabel,
+    ),
   FilterSortSheet: () => null,
   WorkCoverCardGrid: ({
     items,
@@ -196,7 +246,9 @@ vi.mock('../../components/figma/WorkCoverCardGrid', () => ({
     createElement(
       'ul',
       { 'data-marker': 'work-cards' },
-      items.map((item) => createElement('li', { key: item.work.publicId }, item.work.title)),
+      items.map((item) =>
+        createElement('li', { key: item.work.publicId }, item.work.title),
+      ),
     ),
 }));
 
@@ -214,7 +266,9 @@ function jsonResponse(body: unknown) {
 function catalogBody(url: URL) {
   if (url.pathname === '/api/categories') {
     return {
-      categories: [{ id: categoryId, slug: 'glass', name: 'Glass', description: null }],
+      categories: [
+        { id: categoryId, slug: 'glass', name: 'Glass', active: true },
+      ],
     };
   }
   if (url.pathname === '/api/portfolio/facets') {
@@ -227,23 +281,14 @@ function catalogBody(url: URL) {
           id: '11111111-0000-4000-8000-000000000001',
           publicId: 'w0000000001',
           title: 'Glass bowl',
-          story: null,
           categoryId,
-          technique: null,
-          materials: 'Glass',
-          dimensions: null,
-          year: null,
-          uniqueness: null,
           images: [
             {
               id: '33333333-0000-4000-8000-000000000001',
-              position: 0,
-              url: '/api/images/33333333-0000-4000-8000-000000000001',
-              mimeType: 'image/png',
-              byteLength: 128,
-              checksum,
-              width: null,
-              height: null,
+              previewUrl:
+                '/api/images/33333333-0000-4000-8000-000000000001?variant=PREVIEW&generation=1',
+              width: 640,
+              height: 480,
             },
           ],
           publishedAt: '2026-04-01T00:00:00.000Z',
@@ -256,28 +301,27 @@ function catalogBody(url: URL) {
           country: 'Belarus',
           city: 'Minsk',
           discipline: 'Ceramics',
-          practice: null,
-          biography: null,
-          profilePhotoUrl: '/api/sellers/maker-1/photo',
-          telegramUrl: null,
-          instagramUrl: null,
-          websiteUrl: null,
-          shortDescription: 'Practice 1',
-          achievements: [],
+          profilePhotoUrl:
+            '/api/images/44444444-4444-4444-8444-444444444444?variant=PREVIEW&generation=1',
           sharePath: '/authors/maker-1',
         },
       },
     ],
-    pagination: { page: 1, limit: 12, total: 1 },
+    pagination: { page: 1, limit: 12, hasMore: false },
   };
 }
 
-type Mounted = { unmount: () => void; root: HTMLElement; queryClient: QueryClient };
+type Mounted = {
+  unmount: () => void;
+  root: HTMLElement;
+  queryClient: QueryClient;
+};
 
 const mounted: Mounted[] = [];
 
 function mountCatalog() {
-  harness.state.fetchImpl = (input) => Promise.resolve(jsonResponse(catalogBody(new URL(String(input)))));
+  harness.state.fetchImpl = (input) =>
+    Promise.resolve(jsonResponse(catalogBody(new URL(String(input)))));
   const queryClient = new QueryClient({
     defaultOptions: { queries: { refetchOnWindowFocus: false } },
   });
@@ -326,15 +370,22 @@ afterEach(() => {
   act(() => {
     for (const entry of entries) entry.queryClient.clear();
   });
-  harness.state.fetchImpl = () => Promise.reject(new Error('catalog fetch was not installed'));
+  harness.state.fetchImpl = () =>
+    Promise.reject(new Error('catalog fetch was not installed'));
   document.body.replaceChildren();
 });
 
 describe('Explore works catalog', () => {
   it('renders the filtered public works using the existing API and cache', async () => {
     const view = mountCatalog();
-    await act(async () => { await vi.waitFor(() => expect(nodeWithText(view.container, 'Glass bowl')).toBeTruthy()); });
+    await act(async () => {
+      await vi.waitFor(() =>
+        expect(nodeWithText(view.container, 'Glass bowl')).toBeTruthy(),
+      );
+    });
     const queries = view.queryClient.getQueryCache().getAll();
-    expect(queries.some((query) => query.queryKey[0] === 'portfolio-works')).toBe(true);
+    expect(
+      queries.some((query) => query.queryKey[0] === 'portfolio-works'),
+    ).toBe(true);
   });
 });

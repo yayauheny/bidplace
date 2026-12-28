@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  adminProductStatusUpdateRequestSchema,
-  adminSellerStatusUpdateRequestSchema,
   acceptRulesResponseSchema,
   emailOtpRequestSchema,
   emailOtpVerifyRequestSchema,
@@ -18,16 +16,10 @@ import {
   isEditableProductStatus,
   listCountries,
   listingStatusSchema,
-  normalizeCatalogName,
   productWriteRequestSchema,
   portfolioWorksQuerySchema,
-  portfolioWorkDetailResponseSchema,
-  portfolioHomeResponseSchema,
   portfolioWorkListItemSchema,
-  portfolioAuthorApplicationResponseSchema,
   portfolioDiscoveryFacetsResponseSchema,
-  adminCuratorSelectionRequestSchema,
-  sellerProductDetailResponseSchema,
   sellerProfileCreateRequestSchema,
   sellerProfileUpdateRequestSchema,
   slugSchema,
@@ -130,49 +122,40 @@ describe('shared contracts', () => {
     );
   });
 
-  it('keeps portfolio public work responses free of commerce fields', () => {
+  it('keeps public cards free of commerce and private fields', () => {
+    const id = '2c03a90b-4e8e-4a3c-8f5f-7cf4f7f3d7d1';
     const work = {
-      id: '2c03a90b-4e8e-4a3c-8f5f-7cf4f7f3d7d1',
+      id,
       publicId: 'portfolio01',
       title: 'Work',
-      story: null,
-      categoryId: '3c03a90b-4e8e-4a3c-8f5f-7cf4f7f3d7d1',
-      technique: null,
-      materials: null,
-      dimensions: null,
-      year: null,
-      images: [
-        {
-          id: '4c03a90b-4e8e-4a3c-8f5f-7cf4f7f3d7d1',
-          position: 0,
-          url: '/api/images/4c03a90b-4e8e-4a3c-8f5f-7cf4f7f3d7d1',
-          mimeType: 'image/jpeg',
-          byteLength: 1,
-          checksum: 'a'.repeat(64),
-          width: 1,
-          height: 1,
-        },
-      ],
+      categoryId: id,
+      images: [{ id, previewUrl: `/api/images/${id}`, width: 1, height: 1 }],
       publishedAt: '2026-09-08T00:00:00.000Z',
+      sharePath: '/works/portfolio01',
     };
     const author = {
-      id: '5c03a90b-4e8e-4a3c-8f5f-7cf4f7f3d7d1',
+      id,
       slug: 'author',
       fullName: 'Author',
-      country: 'Belarus',
+      country: 'BY',
+      city: null,
       discipline: 'Painting',
-      profilePhotoUrl: '/api/sellers/author/photo',
-      telegramUrl: null,
-      instagramUrl: null,
-      websiteUrl: null,
-      shortDescription: 'Bio',
+      profilePhotoUrl: `/api/images/${id}`,
+      sharePath: '/authors/author',
     };
-
     expect(
-      portfolioWorkDetailResponseSchema.safeParse({
+      portfolioWorkListItemSchema.safeParse({ work, author }).success,
+    ).toBe(true);
+    expect(
+      portfolioWorkListItemSchema.safeParse({
         work: { ...work, listing: null },
         author,
-        relatedWorks: [],
+      }).success,
+    ).toBe(false);
+    expect(
+      portfolioWorkListItemSchema.safeParse({
+        work,
+        author: { ...author, privateEmail: 'hidden@example.test' },
       }).success,
     ).toBe(false);
   });
@@ -186,276 +169,33 @@ describe('shared contracts', () => {
     ).toBe(false);
   });
 
-  it('keeps curator note on the home selection, not catalog work items', () => {
-    const work = {
-      id: '2c03a90b-4e8e-4a3c-8f5f-7cf4f7f3d7d1',
-      publicId: 'portfolio01',
-      title: 'Work',
-      story: null,
-      categoryId: '3c03a90b-4e8e-4a3c-8f5f-7cf4f7f3d7d1',
-      technique: null,
-      materials: null,
-      dimensions: null,
-      year: null,
-      uniqueness: null,
-      images: [
-        {
-          id: '4c03a90b-4e8e-4a3c-8f5f-7cf4f7f3d7d1',
-          position: 0,
-          url: '/api/images/4c03a90b-4e8e-4a3c-8f5f-7cf4f7f3d7d1',
-          mimeType: 'image/jpeg',
-          byteLength: 1,
-          checksum: 'a'.repeat(64),
-          width: 1,
-          height: 1,
-        },
-      ],
-      publishedAt: '2026-09-08T00:00:00.000Z',
-      sharePath: '/works/portfolio01',
-    };
-    const author = {
-      id: '5c03a90b-4e8e-4a3c-8f5f-7cf4f7f3d7d1',
-      slug: 'author',
-      fullName: 'Author',
-      country: 'Belarus',
-      city: 'Minsk',
-      discipline: 'Painting',
-      practice: null,
-      profilePhotoUrl: '/api/sellers/author/photo',
-      telegramUrl: null,
-      instagramUrl: null,
-      websiteUrl: null,
-      publicEmail: null,
-      biography: null,
-      shortDescription: 'Bio',
-      achievements: [],
-      sharePath: '/authors/author',
-    };
-    const curator = {
-      ...author,
-      id: '6c03a90b-4e8e-4a3c-8f5f-7cf4f7f3d7d1',
-      slug: 'vex',
-      sharePath: '/authors/vex',
-      profilePhotoUrl: '/api/sellers/vex/photo',
-    };
-    const openingWork = { ...work, author };
-
-    expect(
-      portfolioWorkListItemSchema.safeParse({ work, author, note: 'x' })
-        .success,
-    ).toBe(false);
-    expect(
-      portfolioHomeResponseSchema.safeParse({
-        curatorSelection: { work, author, note: null },
-        newWorks: [],
-        newAuthors: [],
-      }).success,
-    ).toBe(false);
-    expect(
-      portfolioHomeResponseSchema.parse({
-        curatorSelection: { curator, work: openingWork, note: null },
-        newWorks: [],
-        newAuthors: [],
-      }).curatorSelection?.note,
-    ).toBeNull();
-    expect(
-      portfolioHomeResponseSchema.parse({
-        curatorSelection: {
-          curator,
-          work: openingWork,
-          note: ' Главная визуальная находка этой недели. ',
-        },
-        newWorks: [],
-        newAuthors: [],
-      }).curatorSelection,
-    ).toMatchObject({
-      curator: { slug: 'vex' },
-      work: { author: { slug: 'author' } },
-      note: 'Главная визуальная находка этой недели.',
-    });
-    expect(
-      adminCuratorSelectionRequestSchema.safeParse({
-        publicId: 'portfolio01',
-        note: null,
-      }).success,
-    ).toBe(false);
-    expect(
-      adminCuratorSelectionRequestSchema.parse({
-        publicId: 'portfolio01',
-        curatorSlug: 'bala_klava',
-        note: null,
-      }),
-    ).toEqual({
-      publicId: 'portfolio01',
-      curatorSlug: 'bala_klava',
-      note: null,
-    });
-    expect(slugSchema.safeParse('bala_klava').success).toBe(true);
-    expect(slugSchema.safeParse('bala__klava').success).toBe(false);
-  });
-
-  it('keeps author application projections free of private handoff data', () => {
-    expect(
-      portfolioAuthorApplicationResponseSchema.safeParse({
-        application: {
-          slug: 'author',
-          fullName: 'Author',
-          country: 'Belarus',
-          discipline: 'Painting',
-          shortDescription: 'Bio',
-          status: 'PENDING_REVIEW',
-          handoffContactValue: '@private_contact',
-        },
-      }).success,
-    ).toBe(false);
-  });
-
-  it('accepts draft and submitted application revisions with their hydration token', () => {
-    for (const status of ['DRAFT', 'PENDING_REVIEW'] as const) {
-      expect(
-        portfolioAuthorApplicationResponseSchema.safeParse({
-          application: {
-            slug: 'author',
-            fullName: 'Author',
-            country: 'Belarus',
-            city: 'Minsk',
-            discipline: 'Painting',
-            practice: null,
-            shortDescription: 'Bio',
-            status,
-            applicationStage: status === 'DRAFT' ? 'CONTACTS' : null,
-          },
-          editingRevision: {
-            id: '0a0d82a1-0317-49eb-904f-a8bc87d311a5',
-            version: 1,
-            status,
-            updatedAt: '2026-09-23T00:00:00.000Z',
-          },
-          achievements: [],
-        }).success,
-      ).toBe(true);
-    }
-  });
-
-  it('reads partial editing applications independently from the published parent status', () => {
-    const draft = {
-      application: {
-        slug: 'author',
-        fullName: 'Author',
-        country: 'Belarus',
-        city: 'Minsk',
-        discipline: null,
-        practice: null,
-        shortDescription: null,
-        status: 'DRAFT',
-        applicationStage: 'CONTACTS',
-      },
-      editingRevision: null,
-      achievements: [],
-    };
-
-    expect(
-      portfolioAuthorApplicationResponseSchema.safeParse(draft).success,
-    ).toBe(true);
-    expect(
-      portfolioAuthorApplicationResponseSchema.safeParse({
-        ...draft,
-        application: { ...draft.application, status: 'APPROVED' },
-        editingRevision: {
-          id: '22222222-2222-4222-8222-222222222222',
-          version: 2,
-          status: 'DRAFT',
-          updatedAt: '2026-10-12T00:00:00.000Z',
-        },
-      }).success,
-    ).toBe(true);
-  });
-
-  it('normalizes public email and rejects impossible achievement calendar dates', () => {
+  it('normalizes explicit public email', () => {
     expect(
       sellerProfileCreateRequestSchema.parse({
-        fullName: 'Author',
-        country: 'BY',
-        city: 'Minsk',
         publicEmail: ' AUTHOR@EXAMPLE.COM ',
       }).publicEmail,
     ).toBe('author@example.com');
-    expect(
-      portfolioAuthorApplicationResponseSchema.safeParse({
-        application: {
-          slug: 'author',
-          fullName: 'Author',
-          country: 'Belarus',
-          city: 'Minsk',
-          discipline: 'Painting',
-          practice: null,
-          shortDescription: 'Bio',
-          status: 'PENDING_REVIEW',
-          applicationStage: null,
-        },
-        editingRevision: null,
-        achievements: [
-          {
-            id: '0a0d82a1-0317-49eb-904f-a8bc87d311a5',
-            occurredDate: { year: 2025, month: 2, day: 29 },
-            body: 'Exhibition',
-            image: null,
-          },
-        ],
-      }).success,
-    ).toBe(false);
   });
 
-  it('accepts a draft Product without art-only fields', () => {
+  it('accepts free text or partial work without requiring catalog terms', () => {
     expect(
       productWriteRequestSchema.safeParse({ title: 'Personal item' }).success,
     ).toBe(true);
     expect(
-      productWriteRequestSchema.safeParse({ materials: 'Clay' }).success,
-    ).toBe(false);
+      productWriteRequestSchema.safeParse({
+        materials: 'Clay',
+        technique: 'Oil',
+      }).success,
+    ).toBe(true);
     expect(
-      productWriteRequestSchema.safeParse({ technique: 'Oil' }).success,
+      productWriteRequestSchema.safeParse({ materialTermIds: ['old'] }).success,
     ).toBe(false);
-    expect(normalizeCatalogName('Ⅰ')).toBe(normalizeCatalogName('I'));
-    expect(normalizeCatalogName('  ХОЛСТ  ')).toBe('холст');
   });
+
   it('rejects an unknown listing leftover status', () => {
     expect(listingStatusSchema.safeParse('active').success).toBe(false);
   });
-  it('requires a reason and an explicit target for limiting admin actions', () => {
-    const sellerParent = {
-      kind: 'parent' as const,
-      status: 'APPROVED' as const,
-      updatedAt: '2026-09-26T12:00:00.000Z',
-    };
-    const productParent = {
-      kind: 'parent' as const,
-      status: 'APPROVED' as const,
-      updatedAt: '2026-09-26T12:00:00.000Z',
-    };
-    expect(
-      adminSellerStatusUpdateRequestSchema.safeParse({
-        status: 'SUSPENDED',
-        target: sellerParent,
-      }).success,
-    ).toBe(false);
-    expect(
-      adminProductStatusUpdateRequestSchema.safeParse({
-        status: 'CHANGES_REQUESTED',
-        target: productParent,
-      }).success,
-    ).toBe(false);
-    expect(
-      adminSellerStatusUpdateRequestSchema.safeParse({ status: 'APPROVED' })
-        .success,
-    ).toBe(false);
-    expect(
-      adminSellerStatusUpdateRequestSchema.safeParse({
-        status: 'APPROVED',
-        target: sellerParent,
-      }).success,
-    ).toBe(true);
-  });
+
   it('accepts only the country picker list', () => {
     const listed = listCountries();
     expect(listed.length).toBeGreaterThan(200);
@@ -474,21 +214,21 @@ describe('shared contracts', () => {
       fullName: 'Creator',
       country: 'BY',
       city: 'Minsk',
-      socialLink: 'https://example.com/creator',
-      shortDescription: 'About creator',
+      websiteUrl: 'https://example.com/creator',
+      biography: 'About creator',
     };
 
     expect(sellerProfileCreateRequestSchema.safeParse(base).success).toBe(true);
     expect(
       sellerProfileCreateRequestSchema.safeParse({
         ...base,
-        socialLink: undefined,
+        websiteUrl: undefined,
       }).success,
     ).toBe(true);
     expect(
       sellerProfileCreateRequestSchema.safeParse({
         ...base,
-        socialLink: null,
+        websiteUrl: null,
       }).success,
     ).toBe(true);
     expect(
@@ -505,6 +245,7 @@ describe('shared contracts', () => {
     ).toBe(false);
     expect(
       sellerProfileUpdateRequestSchema.safeParse({
+        expectedVersion: 0,
         discipline: 'a'.repeat(161),
       }).success,
     ).toBe(false);
@@ -519,14 +260,16 @@ describe('shared contracts', () => {
     ['file:///etc/passwd', false],
     ['/relative/path', false],
     ['ftp://example.com/file', false],
-  ])('accepts only HTTPS public seller URLs: %s', (socialLink, expected) => {
+    ['https://user:pass@example.com', false],
+    ['not a URL', false],
+  ])('accepts only HTTPS public seller URLs: %s', (websiteUrl, expected) => {
     const parsed = sellerProfileCreateRequestSchema.safeParse({
       discipline: 'Керамика',
       fullName: 'Creator',
       country: 'BY',
       city: 'Minsk',
-      socialLink,
-      shortDescription: 'About creator',
+      websiteUrl,
+      biography: 'About creator',
     });
     expect(parsed.success).toBe(expected);
   });
@@ -537,7 +280,7 @@ describe('shared contracts', () => {
       fullName: 'Creator',
       country: 'BY',
       city: 'Minsk',
-      shortDescription: 'About creator',
+      biography: 'About creator',
     };
 
     expect(
@@ -561,7 +304,7 @@ describe('shared contracts', () => {
     expect(
       sellerProfileCreateRequestSchema.safeParse({
         ...base,
-        socialLink: '',
+        websiteUrl: '',
       }).success,
     ).toBe(false);
   });
@@ -573,8 +316,8 @@ describe('shared contracts', () => {
         fullName: 'Creator',
         country: 'BY',
         city: 'Minsk',
-        socialLink: 'https://example.com/creator',
-        shortDescription: 'About creator',
+        websiteUrl: 'https://example.com/creator',
+        biography: 'About creator',
         handoffContactType: 'TELEGRAM',
         handoffContactValue: '@creator_name',
       }).success,
@@ -624,44 +367,11 @@ describe('shared contracts', () => {
       }).success,
     ).toBe(false);
   });
-  it('treats rejected products as owner-editable without opening approved or live states', () => {
+  it('only permits owner editing in a draft state', () => {
     expect(isEditableProductStatus('DRAFT')).toBe(true);
-    expect(isEditableProductStatus('CHANGES_REQUESTED')).toBe(true);
-    expect(isEditableProductStatus('REJECTED')).toBe(true);
     expect(isEditableProductStatus('PENDING_REVIEW')).toBe(false);
     expect(isEditableProductStatus('APPROVED')).toBe(false);
     expect(isEditableProductStatus('ARCHIVED')).toBe(false);
-  });
-  it('requires lastModerationReason on owner product detail', () => {
-    expect(
-      sellerProductDetailResponseSchema.shape.lastModerationReason.safeParse(
-        null,
-      ).success,
-    ).toBe(true);
-    expect(
-      sellerProductDetailResponseSchema.shape.lastModerationReason.safeParse(
-        'Добавьте подтверждение происхождения',
-      ).success,
-    ).toBe(true);
-    expect(
-      sellerProductDetailResponseSchema.safeParse({
-        product: {},
-        creationIntro: null,
-        creationSteps: [],
-      }).success,
-    ).toBe(false);
-    expect(
-      sellerProductDetailResponseSchema.shape.editingRevision.safeParse({
-        id: 'a0d82a10-3170-49eb-904f-a8bc87d311a5',
-        version: 2,
-        status: 'DRAFT',
-        updatedAt: '2026-09-22T10:00:00.000Z',
-      }).success,
-    ).toBe(true);
-    expect(
-      sellerProductDetailResponseSchema.shape.editingRevision.safeParse(null)
-        .success,
-    ).toBe(true);
   });
 });
 
@@ -755,24 +465,50 @@ describe('auth challenge requests', () => {
         slug: 'author',
       }).success,
     ).toBe(false);
-    expect(registrationEmailRequestSchema.safeParse({ email: 'author@example.com', idempotencyKey: key }).success).toBe(false);
-    expect(registrationEmailRequestSchema.parse({ email: 'author@example.com', idempotencyKey: key, turnstileToken: proof }).turnstileToken).toBe(proof);
-    expect(registerRequestSchema.parse({
-      email: 'author@example.com', password: 'password123', slug: 'author', legal: registrationLegal,
-    })).not.toHaveProperty('turnstileToken');
+    expect(
+      registrationEmailRequestSchema.safeParse({
+        email: 'author@example.com',
+        idempotencyKey: key,
+      }).success,
+    ).toBe(false);
+    expect(
+      registrationEmailRequestSchema.parse({
+        email: 'author@example.com',
+        idempotencyKey: key,
+        turnstileToken: proof,
+      }).turnstileToken,
+    ).toBe(proof);
+    expect(
+      registerRequestSchema.parse({
+        email: 'author@example.com',
+        password: 'password123',
+        slug: 'author',
+        legal: registrationLegal,
+      }),
+    ).not.toHaveProperty('turnstileToken');
 
-    expect(registerRequestSchema.safeParse({
-      email: 'author@example.com',
-      password: 'password123',
-      slug: 'author',
-      legal: { ...registrationLegal, age18Confirmed: false },
-    }).success).toBe(false);
-    expect(registerRequestSchema.safeParse({
-      email: 'author@example.com',
-      password: 'password123',
-      slug: 'author',
-      legal: { ...registrationLegal, dataConsent: { version: registrationLegal.dataConsent.version, confirmed: false } },
-    }).success).toBe(false);
+    expect(
+      registerRequestSchema.safeParse({
+        email: 'author@example.com',
+        password: 'password123',
+        slug: 'author',
+        legal: { ...registrationLegal, age18Confirmed: false },
+      }).success,
+    ).toBe(false);
+    expect(
+      registerRequestSchema.safeParse({
+        email: 'author@example.com',
+        password: 'password123',
+        slug: 'author',
+        legal: {
+          ...registrationLegal,
+          dataConsent: {
+            version: registrationLegal.dataConsent.version,
+            confirmed: false,
+          },
+        },
+      }).success,
+    ).toBe(false);
 
     const login = { email: 'author@example.com', password: 'password123' };
     expect(loginRequestSchema.parse(login)).toEqual(login);

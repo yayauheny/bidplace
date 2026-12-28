@@ -5,7 +5,7 @@ import { ApiClientError, createApiClient } from '../src';
 
 const worksPayload = {
   works: [],
-  pagination: { page: 1, limit: 20, total: 0 },
+  pagination: { page: 1, limit: 20, hasMore: false },
 };
 
 function bodyThatAborts(

@@ -1,14 +1,6 @@
-import { publicMediaUrlSchema, mediaDeliverySchema } from './media';
 import { z } from 'zod';
-import { portfolioAchievementSchema } from './portfolio';
-
-import {
-  authorApplicationStageSchema,
-  sellerProfileRevisionStatusSchema,
-  sellerStatusSchema,
-  sellerTypeSchema,
-} from './enums';
-import { selectedCategorySchema } from './catalog';
+import { sellerStatusSchema } from './enums';
+import { mediaAssetSchema, mediaUrlSchema } from './media';
 import { isCountryCode } from './countries';
 import {
   httpsUrlSchema,
@@ -29,142 +21,72 @@ export const sellerInstagramHandleSchema = z
   .regex(
     /^(?:@[A-Za-z0-9._]{1,30}|https:\/\/(?:www\.)?instagram\.com\/[A-Za-z0-9._]{1,30})$/,
   );
-const sellerProfilePhotoUrlSchema = z.union([
-  z.string().regex(/^\/api\/sellers\/[A-Za-z0-9_-]+\/photo$/),
-  publicMediaUrlSchema,
-]);
-
 export const sellerDisciplineSchema = z.string().trim().min(1).max(160);
-export const sellerPublicUrlSchema = httpsUrlSchema;
+export const sellerPublicUrlSchema = httpsUrlSchema.refine((value) => {
+  try {
+    const url = new URL(value);
+    return value.length <= 255 && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}, 'Invalid public HTTPS URL');
 export const sellerPublicEmailSchema = z
   .string()
   .trim()
   .email('Введите корректный email')
   .max(254)
   .transform((value) => value.toLowerCase());
-
-export const sellerProfileConflictDetailsSchema = z
-  .object({
-    reason: z.enum(['profile_exists', 'slug_taken']),
-  })
+export const contentVersionSchema = z.number().int().min(0).max(2147483647);
+export const versionRequestSchema = z
+  .object({ expectedVersion: contentVersionSchema })
   .strict();
-
-const authorNameSchema = z.string().trim().min(1, 'Введите имя или название');
-const authorCountrySchema = z
-  .string()
-  .trim()
-  .toUpperCase()
-  .refine(isCountryCode, 'Укажите страну');
-const authorCitySchema = z.string().trim().min(1).max(160);
-
-export const sellerProfileSchema = z
-  .object({
+const text = (limit: number) => z.string().trim().min(1).max(limit).nullable();
+const fields = z.object({
+  fullName: text(160),
+  country: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .refine(isCountryCode, 'Укажите страну')
+    .nullable(),
+  city: text(160),
+  discipline: sellerDisciplineSchema.nullable(),
+  biography: text(5000),
+  telegramUrl: sellerPublicUrlSchema.nullable(),
+  instagramUrl: sellerPublicUrlSchema.nullable(),
+  websiteUrl: sellerPublicUrlSchema.nullable(),
+  publicEmail: sellerPublicEmailSchema.nullable(),
+  showContactsToBuyer: z.boolean(),
+});
+export const sellerProfileCreateRequestSchema = fields.partial().strict();
+export const sellerProfileUpdateRequestSchema = fields
+  .partial()
+  .merge(versionRequestSchema)
+  .strict();
+export const sellerProfileSchema = fields
+  .extend({
     id: uuidSchema,
     userId: uuidSchema,
-    slug: slugSchema,
-    sellerType: sellerTypeSchema,
-    discipline: sellerDisciplineSchema.nullable(),
-    fullName: z.string().trim().min(1),
-    country: z.string().trim().min(1),
-    city: z.string().trim().min(1).nullable(),
-    practice: z.string().trim().min(1).nullable(),
-    biography: z.string().trim().min(1).nullable(),
-    profilePhotoUrl: sellerProfilePhotoUrlSchema,
-    socialLink: sellerPublicUrlSchema.nullable(),
-    telegramUrl: sellerPublicUrlSchema.nullable(),
-    instagramUrl: sellerPublicUrlSchema.nullable(),
-    websiteUrl: sellerPublicUrlSchema.nullable(),
-    publicEmail: sellerPublicEmailSchema.nullable(),
-    shortDescription: z.string().trim().min(1).nullable(),
-    directionCategoryIds: z.array(uuidSchema).default([]),
-    directions: z.array(selectedCategorySchema).default([]),
+    slug: slugSchema.nullable(),
     status: sellerStatusSchema,
-    applicationStage: authorApplicationStageSchema.nullable(),
+    contentVersion: contentVersionSchema,
+    avatar: mediaAssetSchema.nullable(),
+    profilePhotoUrl: mediaUrlSchema.nullable(),
+    lastModerationReason: z.string().nullable(),
+    publicationReady: z.boolean(),
     createdAt: isoDateTimeSchema,
     updatedAt: isoDateTimeSchema,
   })
   .strict();
-
-export const publicSellerProfileSchema = sellerProfileSchema
-  .pick({
-    id: true,
-    slug: true,
-    sellerType: true,
-    discipline: true,
-    fullName: true,
-    profilePhotoUrl: true,
-    country: true,
-    city: true,
-    practice: true,
-    biography: true,
-    socialLink: true,
-    telegramUrl: true,
-    instagramUrl: true,
-    websiteUrl: true,
-    publicEmail: true,
-    shortDescription: true,
-  })
-  .extend({
-    discipline: sellerDisciplineSchema.nullable(),
-    shortDescription: z.string().trim().min(1),
-    directionCategoryIds: z.array(uuidSchema).default([]),
-    directions: z.array(selectedCategorySchema).default([]),
-    achievements: z.array(portfolioAchievementSchema).optional(),
-  });
-
-export const sellerProfileCreateRequestSchema = z
-  .object({
-    fullName: authorNameSchema,
-    country: authorCountrySchema,
-    city: authorCitySchema.nullable().optional(),
-    directionCategoryIds: z.array(uuidSchema).optional(),
-    discipline: sellerDisciplineSchema.optional(),
-    practice: z.string().trim().min(1).nullable().optional(),
-    biography: z.string().trim().min(1).nullable().optional(),
-    socialLink: sellerPublicUrlSchema.nullable().optional(),
-    telegramUrl: sellerPublicUrlSchema.nullable().optional(),
-    instagramUrl: sellerPublicUrlSchema.nullable().optional(),
-    websiteUrl: sellerPublicUrlSchema.nullable().optional(),
-    publicEmail: sellerPublicEmailSchema.nullable().optional(),
-    shortDescription: z.string().trim().min(1).optional(),
-  })
-  .strict();
-
-export const sellerProfileUpdateRequestSchema = z
-  .object({
-    sellerType: sellerTypeSchema.optional(),
-    discipline: sellerDisciplineSchema.optional(),
-    fullName: authorNameSchema.optional(),
-    country: authorCountrySchema.optional(),
-    city: authorCitySchema.nullable().optional(),
-    directionCategoryIds: z.array(uuidSchema).optional(),
-    practice: z.string().trim().min(1).nullable().optional(),
-    biography: z.string().trim().min(1).nullable().optional(),
-    socialLink: sellerPublicUrlSchema.nullable().optional(),
-    telegramUrl: sellerPublicUrlSchema.nullable().optional(),
-    instagramUrl: sellerPublicUrlSchema.nullable().optional(),
-    websiteUrl: sellerPublicUrlSchema.nullable().optional(),
-    publicEmail: sellerPublicEmailSchema.nullable().optional(),
-    shortDescription: z.string().trim().min(1).nullable().optional(),
-  })
-  .strict();
-
 export const sellerProfileResponseSchema = z
-  .object({
-    publication: mediaDeliverySchema.optional(),
-    sellerProfile: sellerProfileSchema,
-    editingRevision: z
-      .object({
-        id: uuidSchema,
-        version: z.number().int().positive(),
-        status: sellerProfileRevisionStatusSchema,
-        updatedAt: isoDateTimeSchema,
-      })
-      .strict()
-      .nullable(),
+  .object({ sellerProfile: sellerProfileSchema })
+  .strict();
+export const authorModerationRequestSchema = versionRequestSchema
+  .extend({
+    status: z.enum(['APPROVED', 'DRAFT', 'SUSPENDED']),
+    reason: z.string().trim().min(1).max(2000).optional(),
   })
   .strict();
-
 export type SellerProfile = z.infer<typeof sellerProfileSchema>;
 export type SellerProfileCreateRequest = z.infer<
   typeof sellerProfileCreateRequestSchema
@@ -173,3 +95,6 @@ export type SellerProfileUpdateRequest = z.infer<
   typeof sellerProfileUpdateRequestSchema
 >;
 export type SellerProfileResponse = z.infer<typeof sellerProfileResponseSchema>;
+export type AuthorModerationInput = z.infer<
+  typeof authorModerationRequestSchema
+>;

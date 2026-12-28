@@ -1,7 +1,6 @@
 import { ExecutionContextHost } from '@nestjs/core/helpers/execution-context-host';
 import 'reflect-metadata';
 
-import { type AnalyticsIngestRequest } from '@bidplace/contracts';
 import { PrismaClient } from '@bidplace/database';
 import { HttpException, SetMetadata } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
@@ -10,8 +9,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { AnalyticsModule } from '../../../../src/analytics/analytics.module';
-import { AnalyticsService } from '../../../../src/analytics/analytics.service';
 import { AppModule } from '../../../../src/app.module';
 import { SessionService } from '../../../../src/auth/session.service';
 import { AuthController } from '../../../../src/auth/auth.controller';
@@ -22,7 +19,7 @@ import { OtpService } from '../../../../src/otp/otp.service';
 import { PasswordResetModule } from '../../../../src/password-reset/password-reset.module';
 import { PasswordResetService } from '../../../../src/password-reset/password-reset.service';
 import { PrismaService } from '../../../../src/core/database';
-import { ImageStore, PostgresImageStore, S3ImageStore } from '../../../../src/core/image-store';
+import { MediaObjectStore, LocalMediaObjectStore, S3MediaObjectStore } from '../../../../src/core/media/media-object-store';
 import { LocalMailTransport, MailTransport, SmtpMailTransport } from '../../../../src/core/mail';
 import { RATE_LIMIT_METADATA_KEY, RateLimitModule, RateLimitGuard, RateLimitService } from '../../../../src/antifraud';
 import { SERVER_ENV, loadServerEnv } from '../../../../src/core/config/env';
@@ -162,19 +159,7 @@ describe('server env ownership', () => {
       try {
         expect(app.get(SERVER_ENV)).toBe(env);
 
-        await app
-          .select(AuthModule)
-          .get(AuthService, { strict: true })
-          .getRules();
-        await app
-          .select(AnalyticsModule)
-          .get(AnalyticsService, { strict: true })
-          .ingest({
-            anonymousId: '11111111-1111-4111-8111-111111111111',
-            environment: 'local',
-            events: [],
-          } as AnalyticsIngestRequest);
-
+        expect(app.select(AuthModule).get(AuthService, { strict: true })).toBeInstanceOf(AuthService);
         expect(app.get(SERVER_ENV)).toBe(env);
         expect(app.get(SERVER_ENV).DATABASE_URL).toBe(databaseUrl);
         expect(loadServerEnv(explicitEnv).DATABASE_URL).toBe(replacementUrl);
@@ -236,8 +221,8 @@ describe('server env ownership', () => {
       expect(productionApp.get(MailTransport)).toBeInstanceOf(
         SmtpMailTransport,
       );
-      expect(localApp.get(ImageStore)).toBeInstanceOf(PostgresImageStore);
-      expect(productionApp.get(ImageStore)).toBeInstanceOf(S3ImageStore);
+      expect(localApp.get(MediaObjectStore)).toBeInstanceOf(LocalMediaObjectStore);
+      expect(productionApp.get(MediaObjectStore)).toBeInstanceOf(S3MediaObjectStore);
 
 
       vi.spyOn(localApp.get(SessionService), 'withLease').mockImplementation(async (_request, operation) => operation());

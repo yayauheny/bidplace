@@ -1,12 +1,12 @@
 import type { ServerEnv } from '../config';
 export abstract class PublicMediaCache {
-  abstract purge(urls: readonly string[]): Promise<void>;
+  abstract purge(urls: readonly string[], signal?: AbortSignal): Promise<void>;
 }
 export class CloudflarePublicMediaCache extends PublicMediaCache {
   constructor(private readonly env: ServerEnv) {
     super();
   }
-  async purge(urls: readonly string[]) {
+  async purge(urls: readonly string[], signal?: AbortSignal) {
     const base = this.env.MEDIA_PUBLIC_BASE_URL;
     if (
       !base ||
@@ -27,7 +27,9 @@ export class CloudflarePublicMediaCache extends PublicMediaCache {
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({ files: urls.slice(index, index + 30) }),
-          signal: AbortSignal.timeout(15_000),
+          signal: signal
+            ? AbortSignal.any([signal, AbortSignal.timeout(15_000)])
+            : AbortSignal.timeout(15_000),
         },
       );
       const body: unknown = await response.json();
@@ -52,8 +54,13 @@ export function publicMediaUrl(base: string, key: string) {
     origin.username ||
     origin.password ||
     origin.hostname.endsWith('.r2.dev') ||
-    !/^assets\/[a-f0-9-]{36}\/p[12]\/(preview|full)\.webp$/.test(key)
+    !/^assets\/[a-f0-9-]{36}\/g[1-9][0-9]*\/p2\/(preview|full)\.webp$/.test(key)
   )
     throw new Error('Invalid public media URL');
   return new URL(key, origin).href;
+}
+
+/** Local media is only served through authorization; there is no independently cached URL. */
+export class LocalPublicMediaCache extends PublicMediaCache {
+  async purge(): Promise<void> {}
 }

@@ -24,6 +24,7 @@ export default defineConfig({
     '**/work-media-lifecycle.spec.ts',
     '**/auth-abuse.spec.ts',
     '**/auth-wave1-live.spec.ts',
+    '**/portfolio-wave2-live.spec.ts',
     '**/sheet-live.spec.ts',
   ],
   globalTimeout: 45 * 60_000,

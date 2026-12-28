@@ -1,13 +1,22 @@
 import type { Prisma } from '@bidplace/database';
 import { ForbiddenException } from '@nestjs/common';
 
-// Caller holds the actor's user row lock until the sensitive transaction commits.
-export async function assertActiveAdmin(tx: Prisma.TransactionClient, adminId: string): Promise<void> {
+export type AdminActor = { id: string; sessionVersion: number };
+
+/** Mutating callers hold the shared trade/publication gate before this recheck. */
+export async function assertActiveAdmin(
+  tx: Pick<Prisma.TransactionClient, 'user'>,
+  actor: AdminActor,
+): Promise<void> {
   const admin = await tx.user.findUnique({
-    where: { id: adminId },
-    select: { role: true, status: true },
+    where: { id: actor.id },
+    select: { role: true, status: true, sessionVersion: true },
   });
-  if (admin?.role !== 'admin' || admin.status !== 'active') {
+  if (
+    admin?.role !== 'ADMIN' ||
+    admin.status !== 'ACTIVE' ||
+    admin.sessionVersion !== actor.sessionVersion
+  ) {
     throw new ForbiddenException('Active admin required');
   }
 }

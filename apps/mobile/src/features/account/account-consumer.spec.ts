@@ -17,7 +17,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiClientError } from '@bidplace/api-client';
 import { lightColorMap } from '@bidplace/design-tokens';
 
-import { sellerKeys } from '../../lib/query-cache';
+import {
+  ownerWorkKeys,
+  replaceAuthenticatedSession,
+  sellerKeys,
+} from '../../lib/query-cache';
 import { flush } from '../../testing/dom';
 import { publicAuthorKeys, useAuthorWorks } from '../sellers/use-author-works';
 
@@ -34,6 +38,7 @@ const harness = vi.hoisted(() => ({
   getMyProfile: vi.fn(),
   listCabinetWorks: vi.fn(),
   getAuthor: vi.fn(),
+  getImage: vi.fn(),
   hideWork: vi.fn(),
   unhideWork: vi.fn(),
   auth: {
@@ -41,6 +46,7 @@ const harness = vi.hoisted(() => ({
     isAdmin: false,
     logout: vi.fn(),
     user: {
+      id: 'user-a',
       email: 'account@example.com',
       emailVerifiedAt: '2026-09-27T00:00:00.000Z',
       role: 'user',
@@ -57,11 +63,18 @@ vi.mock('react-native', () => ({
     style,
   }: {
     children?: ReactNode;
-    style?: { backgroundColor?: string } & Record<string, unknown>;
+    style?:
+      | ({ backgroundColor?: string } & Record<string, unknown>)
+      | Array<Record<string, unknown> | null | false>;
   }) =>
     createElement(
       'div',
-      { style, 'data-bg': style?.backgroundColor },
+      {
+        style: Array.isArray(style)
+          ? Object.assign({}, ...style.filter(Boolean))
+          : style,
+        'data-bg': Array.isArray(style) ? undefined : style?.backgroundColor,
+      },
       children,
     ),
   ActivityIndicator: () => null,
@@ -133,6 +146,7 @@ vi.mock('../../providers/theme-provider', () => ({
 vi.mock('../../providers/api-provider', () => ({
   useApiClient: () => ({
     sellers: { getMyProfile: harness.getMyProfile },
+    images: { getImage: harness.getImage },
     portfolio: {
       listCabinetWorks: harness.listCabinetWorks,
       getAuthor: harness.getAuthor,
@@ -200,13 +214,7 @@ vi.mock('../../components/ui', () => {
       children?: ReactNode;
     }) =>
       open
-        ? createElement(
-            'div',
-            { role: 'dialog' },
-            title,
-            description,
-            children,
-          )
+        ? createElement('div', { role: 'dialog' }, title, description, children)
         : null,
     AppText: ({ children }: { children?: ReactNode }) =>
       createElement('span', null, children),
@@ -214,7 +222,8 @@ vi.mock('../../components/ui', () => {
       createElement('div', null, title, message),
     ImagePlaceholder: ({ label }: { label: string }) =>
       createElement('div', null, label),
-    PageHeader: ({ title }: { title: string }) => createElement('h1', null, title),
+    PageHeader: ({ title }: { title: string }) =>
+      createElement('h1', null, title),
     PrimaryButton: PressButton,
     SecondaryButton: PressButton,
   };
@@ -226,13 +235,21 @@ vi.mock('../../components/ui/AppText', () => ({
 }));
 
 vi.mock('../../components/ui/ResilientRemoteImage', () => ({
-  ResilientRemoteImage: ({ accessibilityLabel }: { accessibilityLabel?: string }) =>
-    createElement('div', { 'data-remote-image': accessibilityLabel ?? '' }),
+  ResilientRemoteImage: ({
+    accessibilityLabel,
+  }: {
+    accessibilityLabel?: string;
+  }) => createElement('div', { 'data-remote-image': accessibilityLabel ?? '' }),
 }));
 
 vi.mock('../../components/figma/BackButton', () => ({
-  BackButton: ({ onPress, label = 'Назад' }: { onPress: () => void; label?: string }) =>
-    createElement('button', { type: 'button', onClick: onPress }, label),
+  BackButton: ({
+    onPress,
+    label = 'Назад',
+  }: {
+    onPress: () => void;
+    label?: string;
+  }) => createElement('button', { type: 'button', onClick: onPress }, label),
 }));
 
 vi.mock('../../components/figma/FigmaButton', () => ({
@@ -245,7 +262,13 @@ vi.mock('../../components/figma/FigmaButton', () => ({
 }));
 
 vi.mock('../../components/figma/FigmaIconButton', () => ({
-  FigmaIconButton: ({ label, onPress }: { label: string; onPress?: () => void }) =>
+  FigmaIconButton: ({
+    label,
+    onPress,
+  }: {
+    label: string;
+    onPress?: () => void;
+  }) =>
     createElement(
       'button',
       { type: 'button', 'aria-label': label, onClick: onPress },
@@ -279,7 +302,11 @@ vi.mock('../sellers/AuthorShare', () => ({
   AuthorShare: ({ sharePath }: { sharePath: string }) =>
     createElement(
       'button',
-      { type: 'button', 'aria-label': 'Поделиться профилем', 'data-share-path': sharePath },
+      {
+        type: 'button',
+        'aria-label': 'Поделиться профилем',
+        'data-share-path': sharePath,
+      },
       'Поделиться профилем',
     ),
 }));
@@ -287,35 +314,46 @@ vi.mock('../sellers/AuthorShare', () => ({
 import { AccountScreen } from './account-screen';
 import { AuthorCabinetScreen } from '../sellers/author-cabinet-screen';
 
-const sellerProfile = (status: string, fullName = 'Editing Name B') => ({
+const sellerProfile = (status: string, fullName = 'Stale Owner Name B') => ({
   sellerProfile: {
     id: '44444444-4444-4444-8444-444444444444',
+    userId: '11111111-1111-4111-8111-111111111112',
     slug: 'owner-a',
     fullName,
     status,
+    contentVersion: 4,
+    publicationReady: status === 'APPROVED',
+    country: 'BY',
+    city: null,
+    discipline: 'Ceramics',
+    biography: 'Maker',
+    telegramUrl: null,
+    instagramUrl: null,
+    websiteUrl: null,
+    publicEmail: null,
+    showContactsToBuyer: true,
+    avatar: null,
+    profilePhotoUrl: null,
+    lastModerationReason: null,
+    createdAt: '2026-09-27T00:00:00.000Z',
     updatedAt: '2026-09-27T00:00:00.000Z',
   },
-  editingRevision: null,
 });
 
 const publicAuthor = (overrides: Record<string, unknown> = {}) => ({
-  id: '66666666-6666-4666-8666-666666666666',
+  id: '44444444-4444-4444-8444-444444444444',
   slug: 'owner-a',
   fullName: 'Public Name A',
-  country: 'Россия',
+  country: 'BY',
   city: null,
-  discipline: null,
-  directionCategoryIds: [],
-  directions: [],
-  practice: null,
-  biography: null,
-  profilePhotoUrl: '/api/sellers/owner-a/photo',
+  discipline: 'Ceramics',
+  biography: 'Current public biography',
+  profilePhotoUrl:
+    '/api/images/66666666-6666-4666-8666-666666666666?variant=PREVIEW&generation=1',
   telegramUrl: null,
   instagramUrl: null,
   websiteUrl: null,
   publicEmail: null,
-  shortDescription: 'Короткое описание',
-  achievements: [],
   sharePath: '/authors/owner-a',
   ...overrides,
 });
@@ -323,28 +361,65 @@ const publicAuthor = (overrides: Record<string, unknown> = {}) => ({
 const authorPage = (author: ReturnType<typeof publicAuthor>) => ({
   author,
   works: [],
-  pagination: { page: 1, limit: 20, total: 0 },
+  pagination: { page: 1, limit: 20, hasMore: false },
 });
 
-const cabinetWork = (status: string, overrides: Record<string, unknown> = {}) => ({
+const cabinetWork = (
+  status: string,
+  overrides: Record<string, unknown> = {},
+) => ({
   id: productId,
   publicId: 'work00000a1',
   title: 'Work title',
   status,
-  editingRevisionStatus: null,
+  contentVersion: 7,
+  publicationReady: status === 'APPROVED',
   updatedAt: '2026-09-27T00:00:00.000Z',
   moderationMessage: null,
   coverImage: {
     id: '55555555-5555-4555-8555-555555555555',
+    kind: 'WORK_PHOTO',
+    state: 'READY',
     position: 0,
-    url: '/api/images/55555555-5555-4555-8555-555555555555',
-    mimeType: 'image/png',
-    byteLength: 4,
-    checksum: 'a'.repeat(64),
-    width: null,
-    height: null,
+    previewUrl: '/api/images/55555555-5555-4555-8555-555555555555',
+    fullUrl: null,
+    width: 640,
+    height: 480,
   },
   ...overrides,
+});
+
+const visibilityResponse = (
+  status: 'ARCHIVED' | 'DRAFT',
+  id = productId,
+  expectedVersion = 7,
+) => ({
+  product: {
+    id,
+    publicId: id === productId ? 'work00000a1' : 'work00000b2',
+    sellerProfileId: '44444444-4444-4444-8444-444444444444',
+    categoryId: null,
+    title: 'Work title',
+    story: null,
+    technique: null,
+    materials: null,
+    dimensions: null,
+    year: null,
+    condition: null,
+    uniqueness: null,
+    provenance: null,
+    deliveryInfo: null,
+    publishedAt: null,
+    status,
+    contentVersion: expectedVersion + 1,
+    publicationReady: false,
+    images: [],
+    storyImages: [],
+    storyBlocks: [],
+    lastModerationReason: null,
+    createdAt: '2026-09-27T00:00:00.000Z',
+    updatedAt: '2026-09-27T00:00:00.000Z',
+  },
 });
 
 function PublicAuthorProbe() {
@@ -410,10 +485,15 @@ function buttons(container: HTMLElement) {
   return [...container.querySelectorAll('button')];
 }
 
-function clickButton(container: HTMLElement, match: string, scope?: HTMLElement) {
-  const target = (scope ?? container);
+function clickButton(
+  container: HTMLElement,
+  match: string,
+  scope?: HTMLElement,
+) {
+  const target = scope ?? container;
   const button = buttons(target as HTMLElement).find(
-    (item) => item.textContent === match || item.getAttribute('aria-label') === match,
+    (item) =>
+      item.textContent === match || item.getAttribute('aria-label') === match,
   );
   expect(button, `button "${match}"`).toBeTruthy();
   act(() => button?.click());
@@ -425,7 +505,16 @@ beforeEach(() => {
   harness.getAuthor.mockReset();
   harness.hideWork.mockReset();
   harness.unhideWork.mockReset();
+  harness.getImage.mockReset();
+  harness.getImage.mockResolvedValue(
+    new Blob(['photo'], { type: 'image/png' }),
+  );
+  Object.assign(URL, {
+    createObjectURL: vi.fn(() => 'blob:private-photo'),
+    revokeObjectURL: vi.fn(),
+  });
   harness.auth.user = {
+    id: 'user-a',
     email: 'account@example.com',
     emailVerifiedAt: '2026-09-27T00:00:00.000Z',
     role: 'user',
@@ -434,11 +523,15 @@ beforeEach(() => {
   };
   harness.listCabinetWorks.mockResolvedValue({
     works: [cabinetWork('APPROVED')],
-    pagination: { page: 1, limit: 20, total: 1 },
+    pagination: { page: 1, limit: 20, hasMore: false },
   });
   harness.getAuthor.mockResolvedValue(authorPage(publicAuthor()));
-  harness.hideWork.mockResolvedValue(undefined);
-  harness.unhideWork.mockResolvedValue(undefined);
+  harness.hideWork.mockImplementation((id: string, version: number) =>
+    Promise.resolve(visibilityResponse('ARCHIVED', id, version)),
+  );
+  harness.unhideWork.mockImplementation((id: string, version: number) =>
+    Promise.resolve(visibilityResponse('DRAFT', id, version)),
+  );
 });
 
 afterEach(() => {
@@ -458,12 +551,16 @@ describe('account screen consumers', () => {
     expect(view.container.textContent).toContain('@account-user');
     expect(view.container.textContent).not.toContain('Работы');
     expect(harness.getAuthor).not.toHaveBeenCalled();
-    // Share/settings actions доступны; share — typed public path от slug аккаунта.
+    // An ordinary user cannot share an unpublished author URL; the action explains the prerequisite.
     const share = buttons(view.container).find(
       (item) => item.getAttribute('aria-label') === 'Поделиться профилем',
     );
     expect(share).toBeTruthy();
-    expect(share?.getAttribute('data-share-path')).toBe('/authors/account-user');
+    expect(share?.getAttribute('data-share-path')).toBeNull();
+    act(() => share?.click());
+    expect(
+      view.container.querySelector('[role="dialog"]')?.textContent,
+    ).toContain('Ссылка станет доступна');
     expect(
       buttons(view.container).some(
         (item) => item.getAttribute('aria-label') === 'Настройки',
@@ -472,7 +569,7 @@ describe('account screen consumers', () => {
     view.unmount();
   });
 
-  it('approved: published identity A wins over editing overlay B', async () => {
+  it('approved: current public identity wins over a stale owner cache', async () => {
     harness.getMyProfile.mockResolvedValue(sellerProfile('APPROVED'));
     const view = mount();
     await until(
@@ -481,11 +578,13 @@ describe('account screen consumers', () => {
       'published identity',
     );
     expect(view.container.textContent).toContain('@owner-a');
-    expect(view.container.textContent).not.toContain('Editing Name B');
+    expect(view.container.textContent).not.toContain('Stale Owner Name B');
     expect(view.container.textContent).toContain('Создать работу');
-    // Фото берётся из публичного author, не из owner profile.
+    // Photo and current identity come from the public author read, not a stale owner cache.
     expect(
-      view.container.querySelector('[data-remote-image]')?.getAttribute('data-remote-image'),
+      view.container
+        .querySelector('[data-remote-image]')
+        ?.getAttribute('data-remote-image'),
     ).toBe('Фото профиля: Public Name A');
     expect(harness.getAuthor).toHaveBeenCalledWith(
       'owner-a',
@@ -495,20 +594,72 @@ describe('account screen consumers', () => {
     view.unmount();
   });
 
+  it('shows approval pending publication without a false 404 or a public share link', async () => {
+    const pending = sellerProfile('APPROVED', 'Pending Owner');
+    pending.sellerProfile.publicationReady = false;
+    harness.getMyProfile.mockResolvedValue(pending);
+    const view = mount();
+    await until(
+      view.container,
+      () =>
+        view.container.textContent?.includes(
+          'Профиль готовится к публикации',
+        ) === true,
+      'publication preparation',
+    );
+    expect(view.container.textContent).toContain('Pending Owner');
+    expect(view.container.textContent).toContain('Work title');
+    expect(harness.getAuthor).not.toHaveBeenCalled();
+    expect(view.container.textContent).not.toContain(
+      'Не удалось загрузить профиль',
+    );
+    expect(
+      buttons(view.container)
+        .find(
+          (button) =>
+            button.getAttribute('aria-label') === 'Поделиться профилем',
+        )
+        ?.getAttribute('data-share-path'),
+    ).toBeNull();
+    act(() => {
+      view.queryClient.setQueryData(
+        sellerKeys.profile,
+        sellerProfile('APPROVED', 'Pending Owner'),
+      );
+    });
+    await until(
+      view.container,
+      () => view.container.textContent?.includes('Public Name A') === true,
+      'ready public identity',
+    );
+    expect(harness.getAuthor).toHaveBeenCalledTimes(1);
+    expect(
+      buttons(view.container)
+        .find(
+          (button) =>
+            button.getAttribute('aria-label') === 'Поделиться профилем',
+        )
+        ?.getAttribute('data-share-path'),
+    ).toBe('/authors/owner-a');
+    view.unmount();
+  });
+
   it('shares one public-author request with the author screen observer', async () => {
     harness.getMyProfile.mockResolvedValue(sellerProfile('APPROVED'));
     const view = mount(createElement(PublicAuthorProbe));
     await until(
       view.container,
       () =>
-        view.container.querySelector('[data-probe-author]')?.getAttribute(
-          'data-probe-author',
-        ) === 'Public Name A',
+        view.container
+          .querySelector('[data-probe-author]')
+          ?.getAttribute('data-probe-author') === 'Public Name A',
       'shared author query',
     );
     expect(harness.getAuthor.mock.calls.length).toBe(1);
     expect(
-      view.queryClient.getQueryData(publicAuthorKeys.detail('owner-a', 'newest')),
+      view.queryClient.getQueryData(
+        publicAuthorKeys.detail('owner-a', 'newest'),
+      ),
     ).toBeTruthy();
     view.unmount();
   });
@@ -553,63 +704,129 @@ describe('account screen consumers', () => {
     ).toBe(false);
     expect(
       buttons(view.container).some(
-        (item) => item.textContent === 'Вернуть в профиль',
+        (item) => item.textContent === 'Вернуть в черновик',
       ),
     ).toBe(false);
     view.unmount();
   });
 
   it.each([
-    ['PRODUCT_IN_SALE', 'Работа сейчас в продаже. Снимите лот, чтобы изменить или скрыть её'],
-    ['PRODUCT_STATE_CONFLICT', 'Работа изменилась. Обновите страницу и попробуйте снова'],
+    [
+      'PRODUCT_IN_SALE',
+      'Работа сейчас в продаже. Снимите лот, чтобы изменить или скрыть её',
+    ],
+    [
+      'PRODUCT_STATE_CONFLICT',
+      'Работа изменилась. Обновите страницу и попробуйте снова',
+    ],
     ['conflict', 'Данные изменились. Смотрите актуальное состояние.'],
-  ] as const)('shows the hide failure for %s inside the existing dialog', async (code, message) => {
-    harness.getMyProfile.mockResolvedValue(sellerProfile('APPROVED'));
-    harness.hideWork.mockRejectedValue(new ApiClientError('Internal detail', {
-      kind: 'conflict', status: 409, code,
-    }));
-    const view = mount();
-    await until(view.container, () => view.container.textContent?.includes('Work title') === true, 'cabinet works');
-    clickButton(view.container, 'Скрыть');
-    await until(view.container, () => view.container.querySelector('[role="dialog"]') !== null, 'hide dialog');
-    const dialog = view.container.querySelector('[role="dialog"]') as HTMLElement;
-    clickButton(view.container, 'Скрыть', dialog);
-    await until(view.container, () => dialog.textContent?.includes(message) === true, 'work hide error');
-    expect(dialog.textContent).not.toContain('Internal detail');
-    expect(view.container.textContent).toContain('Work title');
-    view.unmount();
-  });
+  ] as const)(
+    'shows the hide failure for %s inside the existing dialog',
+    async (code, message) => {
+      harness.getMyProfile.mockResolvedValue(sellerProfile('APPROVED'));
+      harness.hideWork.mockRejectedValue(
+        new ApiClientError('Internal detail', {
+          kind: 'conflict',
+          status: 409,
+          code,
+        }),
+      );
+      const view = mount();
+      await until(
+        view.container,
+        () => view.container.textContent?.includes('Work title') === true,
+        'cabinet works',
+      );
+      clickButton(view.container, 'Скрыть');
+      await until(
+        view.container,
+        () => view.container.querySelector('[role="dialog"]') !== null,
+        'hide dialog',
+      );
+      const dialog = view.container.querySelector(
+        '[role="dialog"]',
+      ) as HTMLElement;
+      clickButton(view.container, 'Скрыть', dialog);
+      await until(
+        view.container,
+        () => dialog.textContent?.includes(message) === true,
+        'work hide error',
+      );
+      expect(dialog.textContent).not.toContain('Internal detail');
+      expect(view.container.textContent).toContain('Work title');
+      view.unmount();
+    },
+  );
 
   it.each([
-    ['PRODUCT_IN_SALE', 'Работа сейчас в продаже. Снимите лот, чтобы изменить или скрыть её'],
-    ['PRODUCT_STATE_CONFLICT', 'Работа изменилась. Обновите страницу и попробуйте снова'],
+    [
+      'PRODUCT_IN_SALE',
+      'Работа сейчас в продаже. Снимите лот, чтобы изменить или скрыть её',
+    ],
+    [
+      'PRODUCT_STATE_CONFLICT',
+      'Работа изменилась. Обновите страницу и попробуйте снова',
+    ],
     ['conflict', 'Данные изменились. Смотрите актуальное состояние.'],
-  ] as const)('keeps the cabinet hide reason for %s reachable inside the dialog', async (code, message) => {
-    harness.getMyProfile.mockResolvedValue(sellerProfile('APPROVED'));
-    harness.hideWork.mockRejectedValue(new ApiClientError('Internal detail', {
-      kind: 'conflict', status: 409, code,
-    }));
-    harness.listCabinetWorks.mockResolvedValue({
-      works: [cabinetWork('APPROVED', { coverImage: null })],
-      pagination: { page: 1, limit: 20, total: 1 },
-    });
-    const view = mount(null, AuthorCabinetScreen);
-    await until(view.container, () => view.container.textContent?.includes('Work title') === true, 'cabinet works');
-    clickButton(view.container, 'Скрыть');
-    await until(view.container, () => view.container.querySelector('[role="dialog"]') !== null, 'cabinet hide dialog');
-    const dialog = view.container.querySelector('[role="dialog"]') as HTMLElement;
-    clickButton(dialog, 'Скрыть');
-    await until(view.container, () => dialog.textContent?.includes(message) === true, 'cabinet hide reason inside dialog');
-    expect(view.container.querySelector('[role="dialog"]')).toBe(dialog);
-    expect(harness.hideWork).toHaveBeenLastCalledWith(productId);
-    clickButton(dialog, 'Скрыть');
-    await until(view.container, () => harness.hideWork.mock.calls.length === 2, 'cabinet hide retry');
-    await until(view.container, () => dialog.textContent?.includes(message) === true, 'cabinet retry reason');
-    clickButton(dialog, 'Отмена');
-    await until(view.container, () => view.container.querySelector('[role="dialog"]') === null, 'cabinet hide cancel');
-    expect(view.container.textContent).not.toContain(message);
-    view.unmount();
-  });
+  ] as const)(
+    'keeps the cabinet hide reason for %s reachable inside the dialog',
+    async (code, message) => {
+      harness.getMyProfile.mockResolvedValue(sellerProfile('APPROVED'));
+      harness.hideWork.mockRejectedValue(
+        new ApiClientError('Internal detail', {
+          kind: 'conflict',
+          status: 409,
+          code,
+        }),
+      );
+      harness.listCabinetWorks.mockResolvedValue({
+        works: [cabinetWork('APPROVED', { coverImage: null })],
+        pagination: { page: 1, limit: 20, hasMore: false },
+      });
+      const view = mount(null, AuthorCabinetScreen);
+      await until(
+        view.container,
+        () => view.container.textContent?.includes('Work title') === true,
+        'cabinet works',
+      );
+      clickButton(view.container, 'Скрыть');
+      await until(
+        view.container,
+        () => view.container.querySelector('[role="dialog"]') !== null,
+        'cabinet hide dialog',
+      );
+      const dialog = view.container.querySelector(
+        '[role="dialog"]',
+      ) as HTMLElement;
+      clickButton(dialog, 'Скрыть');
+      await until(
+        view.container,
+        () => dialog.textContent?.includes(message) === true,
+        'cabinet hide reason inside dialog',
+      );
+      expect(view.container.querySelector('[role="dialog"]')).toBe(dialog);
+      expect(harness.hideWork).toHaveBeenLastCalledWith(productId, 7);
+      clickButton(dialog, 'Скрыть');
+      await until(
+        view.container,
+        () => harness.hideWork.mock.calls.length === 2,
+        'cabinet hide retry',
+      );
+      await until(
+        view.container,
+        () => dialog.textContent?.includes(message) === true,
+        'cabinet retry reason',
+      );
+      clickButton(dialog, 'Отмена');
+      await until(
+        view.container,
+        () => view.container.querySelector('[role="dialog"]') === null,
+        'cabinet hide cancel',
+      );
+      expect(view.container.textContent).not.toContain(message);
+      view.unmount();
+    },
+  );
 
   it('failed hide keeps the dialog open with an in-dialog retry', async () => {
     harness.getMyProfile.mockResolvedValue(sellerProfile('APPROVED'));
@@ -626,15 +843,22 @@ describe('account screen consumers', () => {
       () => view.container.textContent?.includes('Скрыть работу?') === true,
       'hide dialog',
     );
-    clickButton(view.container, 'Скрыть', view.container.querySelector('[role="dialog"]') as HTMLElement);
+    clickButton(
+      view.container,
+      'Скрыть',
+      view.container.querySelector('[role="dialog"]') as HTMLElement,
+    );
     await until(
       view.container,
       () =>
-        view.container.textContent?.includes('Не удалось скрыть работу') === true,
+        view.container.textContent?.includes('Не удалось скрыть работу') ===
+        true,
       'hide error',
     );
     expect(harness.hideWork).toHaveBeenCalledTimes(1);
-    const dialog = view.container.querySelector('[role="dialog"]') as HTMLElement;
+    const dialog = view.container.querySelector(
+      '[role="dialog"]',
+    ) as HTMLElement;
     clickButton(dialog, 'Повторить');
     await until(
       view.container,
@@ -649,7 +873,7 @@ describe('account screen consumers', () => {
     harness.getMyProfile.mockResolvedValue(sellerProfile('APPROVED'));
     harness.listCabinetWorks.mockResolvedValue({
       works: [cabinetWork('ARCHIVED')],
-      pagination: { page: 1, limit: 20, total: 1 },
+      pagination: { page: 1, limit: 20, hasMore: false },
     });
     harness.unhideWork.mockRejectedValue(new Error('network'));
     const view = mount();
@@ -658,7 +882,7 @@ describe('account screen consumers', () => {
       () => view.container.textContent?.includes('Work title') === true,
       'cabinet works',
     );
-    clickButton(view.container, 'Вернуть в профиль');
+    clickButton(view.container, 'Вернуть в черновик');
     await until(
       view.container,
       () =>
@@ -668,9 +892,8 @@ describe('account screen consumers', () => {
       'restore error',
     );
     expect(harness.unhideWork).toHaveBeenCalledTimes(1);
-    expect(
-      view.container.querySelector('[role="dialog"]'),
-    ).toBeNull();
+    expect(harness.unhideWork.mock.calls[0]).toEqual([productId, 7]);
+    expect(view.container.querySelector('[role="dialog"]')).toBeNull();
     clickButton(view.container, 'Повторить');
     await until(
       view.container,
@@ -681,57 +904,74 @@ describe('account screen consumers', () => {
     view.unmount();
   });
 
-  it('next-page failure keeps the works and offers an inline retry', async () => {
-    harness.getMyProfile.mockResolvedValue(sellerProfile('APPROVED'));
-    let pageTwoCalls = 0;
-    harness.listCabinetWorks.mockImplementation(
-      async ({ page }: { page: number }) => {
-        if (page === 1) {
+  it.each([
+    ['account', AccountScreen],
+    ['cabinet', AuthorCabinetScreen],
+  ] as const)(
+    '%s next-page failure keeps the works and offers an inline retry',
+    async (_screen, Screen) => {
+      harness.getMyProfile.mockResolvedValue(sellerProfile('APPROVED'));
+      let pageTwoCalls = 0;
+      harness.listCabinetWorks.mockImplementation(
+        async ({ page }: { page: number }) => {
+          if (page === 1) {
+            return {
+              works: [cabinetWork('APPROVED')],
+              pagination: { page: 1, limit: 20, hasMore: true },
+            };
+          }
+          pageTwoCalls += 1;
+          if (pageTwoCalls === 1) throw new Error('network');
           return {
-            works: [cabinetWork('APPROVED')],
-            pagination: { page: 1, limit: 20, total: 21 },
+            works: [
+              cabinetWork('APPROVED', {
+                title: 'Stale overlap title',
+                contentVersion: 6,
+              }),
+              cabinetWork('APPROVED', {
+                id: '22222222-2222-4222-8222-222222222222',
+                publicId: 'work00000b2',
+                title: 'Second work',
+              }),
+            ],
+            pagination: { page: 2, limit: 20, hasMore: false },
           };
-        }
-        pageTwoCalls += 1;
-        if (pageTwoCalls === 1) throw new Error('network');
-        return {
-          works: [
-            cabinetWork('APPROVED', {
-              id: '22222222-2222-4222-8222-222222222222',
-              publicId: 'work00000b2',
-              title: 'Second work',
-            }),
-          ],
-          pagination: { page: 2, limit: 20, total: 2 },
-        };
-      },
-    );
-    const view = mount();
-    await until(
-      view.container,
-      () => view.container.textContent?.includes('Показать ещё') === true,
-      'next page button',
-    );
-    clickButton(view.container, 'Показать ещё');
-    await until(
-      view.container,
-      () =>
-        view.container.textContent?.includes(
-          'Не удалось загрузить следующие работы',
-        ) === true,
-      'next page error',
-    );
-    // Данные первой страницы сохранились.
-    expect(view.container.textContent).toContain('Work title');
-    clickButton(view.container, 'Повторить');
-    await until(
-      view.container,
-      () => view.container.textContent?.includes('Second work') === true,
-      'next page retry',
-    );
-    expect(harness.listCabinetWorks.mock.calls.length).toBe(3);
-    view.unmount();
-  });
+        },
+      );
+      const view = mount(null, Screen);
+      await until(
+        view.container,
+        () => view.container.textContent?.includes('Показать ещё') === true,
+        'next page button',
+      );
+      clickButton(view.container, 'Показать ещё');
+      await until(
+        view.container,
+        () =>
+          view.container.textContent?.includes(
+            'Не удалось загрузить следующие работы',
+          ) === true,
+        'next page error',
+      );
+      // Данные первой страницы сохранились.
+      expect(view.container.textContent).toContain('Work title');
+      clickButton(view.container, 'Повторить');
+      await until(
+        view.container,
+        () => view.container.textContent?.includes('Second work') === true,
+        'next page retry',
+      );
+      expect(harness.listCabinetWorks.mock.calls.length).toBe(3);
+      expect(view.container.textContent).toContain('Work title');
+      expect(view.container.textContent).not.toContain('Stale overlap title');
+      expect(
+        buttons(view.container).filter(
+          (button) => button.textContent === 'Скрыть',
+        ),
+      ).toHaveLength(2);
+      view.unmount();
+    },
+  );
 
   it('keeps one capability request shared with other owner observers', async () => {
     harness.getMyProfile.mockRejectedValue(notFound());
@@ -778,10 +1018,17 @@ const workB = {
   id: '22222222-2222-4222-8222-222222222222',
   publicId: 'work00000b2',
   title: 'Work B',
+  contentVersion: 12,
 };
 
 function cardOf(container: HTMLElement, title: string): HTMLElement {
-  const cover = container.querySelector(`[data-cover="${title}"]`);
+  const cover =
+    container.querySelector(`[data-cover="${title}"]`) ??
+    [...container.querySelectorAll('div')].find(
+      (item) =>
+        item.childElementCount === 0 &&
+        item.textContent?.endsWith(` — ${title}`),
+    );
   expect(cover, `cover for ${title}`).toBeTruthy();
   let el: HTMLElement | null = cover as HTMLElement;
   while (
@@ -789,7 +1036,7 @@ function cardOf(container: HTMLElement, title: string): HTMLElement {
     !buttons(el).some(
       (item) =>
         item.textContent === 'Скрыть' ||
-        item.textContent === 'Вернуть в профиль',
+        item.textContent === 'Вернуть в черновик',
     )
   ) {
     el = el.parentElement;
@@ -817,7 +1064,7 @@ describe('visibility intent ownership (CR-01)', () => {
         cabinetWork('APPROVED', aOverrides),
         cabinetWork('APPROVED', { ...workB, ...bOverrides }),
       ],
-      pagination: { page: 1, limit: 20, total: 2 },
+      pagination: { page: 1, limit: 20, hasMore: false },
     });
     return mount();
   }
@@ -835,7 +1082,9 @@ describe('visibility intent ownership (CR-01)', () => {
   it('failed hide A → cancel → confirm B addresses only B', async () => {
     harness.hideWork
       .mockRejectedValueOnce(new Error('network'))
-      .mockResolvedValue(undefined);
+      .mockImplementation((id: string, version: number) =>
+        Promise.resolve(visibilityResponse('ARCHIVED', id, version)),
+      );
     const view = mountTwoWorks();
     await untilWorks(view);
 
@@ -858,7 +1107,7 @@ describe('visibility intent ownership (CR-01)', () => {
       'hide A error',
     );
     expect(harness.hideWork).toHaveBeenCalledTimes(1);
-    expect(harness.hideWork.mock.calls[0]?.[0]).toBe(productId);
+    expect(harness.hideWork.mock.calls[0]).toEqual([productId, 7]);
 
     act(() => dialogButton(view.container, 'Отмена').click());
     await until(
@@ -878,7 +1127,9 @@ describe('visibility intent ownership (CR-01)', () => {
       'confirm B',
     );
     // Ошибка A не переезжает в confirm B: ни текста, ни чужого retry.
-    const dialog = view.container.querySelector('[role="dialog"]') as HTMLElement;
+    const dialog = view.container.querySelector(
+      '[role="dialog"]',
+    ) as HTMLElement;
     expect(dialog.textContent).not.toContain('Не удалось скрыть работу');
     expect(
       buttons(dialog).some((item) => item.textContent === 'Повторить'),
@@ -890,17 +1141,14 @@ describe('visibility intent ownership (CR-01)', () => {
       () => harness.hideWork.mock.calls.length === 2,
       'hide B',
     );
-    expect(harness.hideWork.mock.calls[1]?.[0]).toBe(workB.id);
+    expect(harness.hideWork.mock.calls[1]).toEqual([workB.id, 12]);
     view.unmount();
   });
 
   it('failed restore A → hide confirm B never retries unhide A', async () => {
     harness.listCabinetWorks.mockResolvedValue({
-      works: [
-        cabinetWork('ARCHIVED'),
-        cabinetWork('APPROVED', workB),
-      ],
-      pagination: { page: 1, limit: 20, total: 2 },
+      works: [cabinetWork('ARCHIVED'), cabinetWork('APPROVED', workB)],
+      pagination: { page: 1, limit: 20, hasMore: false },
     });
     harness.getMyProfile.mockResolvedValue(sellerProfile('APPROVED'));
     harness.unhideWork.mockRejectedValue(new Error('network'));
@@ -908,13 +1156,12 @@ describe('visibility intent ownership (CR-01)', () => {
 
     await until(
       view.container,
-      () =>
-        view.container.textContent?.includes('Вернуть в профиль') === true,
+      () => view.container.textContent?.includes('Вернуть в черновик') === true,
       'restore action',
     );
     act(() =>
       buttons(cardOf(view.container, 'Work title'))
-        .find((item) => item.textContent === 'Вернуть в профиль')
+        .find((item) => item.textContent === 'Вернуть в черновик')
         ?.click(),
     );
     await until(
@@ -926,6 +1173,7 @@ describe('visibility intent ownership (CR-01)', () => {
       'restore A error',
     );
     expect(harness.unhideWork).toHaveBeenCalledTimes(1);
+    expect(harness.unhideWork.mock.calls[0]).toEqual([productId, 7]);
 
     act(() =>
       buttons(cardOf(view.container, 'Work B'))
@@ -944,7 +1192,10 @@ describe('visibility intent ownership (CR-01)', () => {
       ),
     ).toBe(false);
     expect(harness.unhideWork).toHaveBeenCalledTimes(1);
-    const dialog = view.container.querySelector('[role="dialog"]') as HTMLElement;
+    expect(harness.unhideWork.mock.calls[0]).toEqual([productId, 7]);
+    const dialog = view.container.querySelector(
+      '[role="dialog"]',
+    ) as HTMLElement;
     expect(
       buttons(dialog).some((item) => item.textContent === 'Повторить'),
     ).toBe(false);
@@ -955,8 +1206,9 @@ describe('visibility intent ownership (CR-01)', () => {
       () => harness.hideWork.mock.calls.length === 1,
       'hide B',
     );
-    expect(harness.hideWork.mock.calls[0]?.[0]).toBe(workB.id);
+    expect(harness.hideWork.mock.calls[0]).toEqual([workB.id, 12]);
     expect(harness.unhideWork).toHaveBeenCalledTimes(1);
+    expect(harness.unhideWork.mock.calls[0]).toEqual([productId, 7]);
     view.unmount();
   });
 
@@ -1025,14 +1277,101 @@ describe('visibility intent ownership (CR-01)', () => {
       () => harness.hideWork.mock.calls.length === 2,
       'hide B',
     );
-    expect(harness.hideWork.mock.calls[1]?.[0]).toBe(workB.id);
+    expect(harness.hideWork.mock.calls[1]).toEqual([workB.id, 12]);
+    view.unmount();
+  });
+
+  it('late visibility response from the previous session cannot invalidate the new owner cabinet', async () => {
+    let resolveHide: () => void = () => undefined;
+    harness.hideWork.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveHide = () =>
+            resolve(visibilityResponse('ARCHIVED', productId, 7));
+        }),
+    );
+    const view = mountTwoWorks();
+    await untilWorks(view);
+    act(() =>
+      buttons(cardOf(view.container, 'Work title'))
+        .find((button) => button.textContent === 'Скрыть')
+        ?.click(),
+    );
+    await until(
+      view.container,
+      () => view.container.querySelector('[role="dialog"]') !== null,
+      'old hide confirmation',
+    );
+    act(() => dialogButton(view.container, 'Скрыть').click());
+    await until(
+      view.container,
+      () => harness.hideWork.mock.calls.length === 1,
+      'old pending request',
+    );
+    expect(harness.hideWork.mock.calls[0]).toEqual([productId, 7]);
+    const newProfile = sellerProfile('APPROVED', 'New Owner');
+    newProfile.sellerProfile.slug = 'owner-b';
+    harness.getMyProfile.mockResolvedValue(newProfile);
+    harness.getAuthor.mockResolvedValue(
+      authorPage(
+        publicAuthor({
+          slug: 'owner-b',
+          fullName: 'New Owner',
+          sharePath: '/authors/owner-b',
+        }),
+      ),
+    );
+    harness.listCabinetWorks.mockResolvedValue({
+      works: [cabinetWork('APPROVED', { ...workB, title: 'New owner work' })],
+      pagination: { page: 1, limit: 20, hasMore: false },
+    });
+    harness.auth.user = {
+      ...harness.auth.user,
+      id: 'user-b',
+      slug: 'owner-b',
+      displayName: 'New Owner',
+    };
+    await act(async () => {
+      await replaceAuthenticatedSession(view.queryClient, { id: 'user-b' });
+    });
+    // Install the new account's current data exactly as the fresh authorized request would.
+    act(() => {
+      view.queryClient.setQueryData(sellerKeys.profile, newProfile);
+      view.queryClient.setQueryData(ownerWorkKeys.cabinet, {
+        pages: [
+          {
+            works: [
+              cabinetWork('APPROVED', { ...workB, title: 'New owner work' }),
+            ],
+            pagination: { page: 1, limit: 20, hasMore: false },
+          },
+        ],
+        pageParams: [1],
+      });
+    });
+    await until(
+      view.container,
+      () => view.container.textContent?.includes('New owner work') === true,
+      'new owner cabinet',
+    );
+    const reads = harness.listCabinetWorks.mock.calls.length;
+    await act(async () => {
+      resolveHide();
+      await Promise.resolve();
+    });
+    await flush();
+    expect(harness.listCabinetWorks.mock.calls.length).toBe(reads);
+    expect(view.container.textContent).toContain('New owner work');
+    expect(view.container.textContent).not.toContain('Work title');
     view.unmount();
   });
 
   it('retry repeats the same un-cancelled operation and the error stays visible', async () => {
     harness.hideWork
       .mockRejectedValueOnce(new Error('network'))
-      .mockResolvedValue(undefined);
+      .mockImplementation((id: string, version: number) =>
+        Promise.resolve(visibilityResponse('ARCHIVED', id, version)),
+      );
     const view = mountTwoWorks();
     await untilWorks(view);
 
@@ -1062,7 +1401,7 @@ describe('visibility intent ownership (CR-01)', () => {
       () => harness.hideWork.mock.calls.length === 2,
       'retry A',
     );
-    expect(harness.hideWork.mock.calls[1]?.[0]).toBe(productId);
+    expect(harness.hideWork.mock.calls[1]).toEqual([productId, 7]);
     // Успех закрывает confirm того же intent.
     await until(
       view.container,

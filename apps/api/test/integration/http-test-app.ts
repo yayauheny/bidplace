@@ -2,8 +2,7 @@ import { NestFactory } from '@nestjs/core';
 import type { INestApplication } from '@nestjs/common';
 
 import { configureHttpApp } from '../../src/bootstrap';
-import { CatalogService } from '../../src/catalog/catalog.service';
-import { loadServerEnv, resolveCorsOrigin } from '../../src/core/config';
+import { syntheticServerEnv } from '../../src/core/config/synthetic-server-env';
 
 export type HttpTestApp = {
   app: INestApplication;
@@ -14,39 +13,62 @@ export type HttpTestApp = {
 export async function createHttpTestApp(
   databaseUrl: string,
   corsOrigin = 'http://localhost:8081',
+  options: { env?: NodeJS.ProcessEnv; port?: number; logErrors?: boolean } = {},
 ): Promise<HttpTestApp> {
-  process.env.BIDPLACE_ENV_FILE ??=
-    '/private/tmp/bidplace-missing-auth-abuse-env';
-  process.env.NODE_ENV = 'test';
-  process.env.APP_ENV = 'local';
+  const url = new URL(databaseUrl);
+  const socket = url.searchParams.get('host');
+  if (!['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ||
+      (socket !== null && !socket.startsWith('/')) ||
+      !/^(?:itest_|auth_browser_)[a-f0-9]+$/.test(url.searchParams.get('schema') ?? ''))
+    throw new Error('HTTP tests require a helper-owned disposable database schema');
+  const previous = process.env.DATABASE_URL;
   process.env.DATABASE_URL = databaseUrl;
-  process.env.CORS_ORIGIN = corsOrigin;
-  process.env.TRUST_PROXY = 'true';
-  process.env.SESSION_SECRET = 'wave-3-http-test-secret';
-  process.env.TEST_EMAIL_BYPASS = 'false';
-  process.env.TURNSTILE_VERIFIER = 'test';
-  process.env.TURNSTILE_HOSTNAME = 'localhost';
-
-  const { AppModule } = await import('../../src/app.module');
-  const serverEnv = loadServerEnv();
-  const runtimeEnv = {
-    ...serverEnv,
-    CORS_ORIGIN: resolveCorsOrigin(serverEnv),
+  // Tests use explicit synthetic config, never the developer's dotenv or real providers.
+  const restoreDatabaseUrl = () => {
+    if (previous === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = previous;
   };
-  const app = await NestFactory.create(AppModule.forRoot(serverEnv), {
-    logger: false,
-    abortOnError: false,
-  });
-  await app.get(CatalogService).bootstrap();
-
-  configureHttpApp(app, runtimeEnv);
-  await app.listen(0, '127.0.0.1');
-
-  return {
-    app,
-    baseUrl: await app.getUrl(),
-    close: () => app.close(),
-  };
+  let app: INestApplication | undefined;
+  try {
+    const env = syntheticServerEnv({
+      ...options.env,
+      NODE_ENV: 'test',
+      APP_ENV: 'local',
+      DATABASE_URL: databaseUrl,
+      CORS_ORIGIN: corsOrigin,
+      TRUST_PROXY: 'true',
+      MEDIA_STORAGE_PROVIDER: 'local',
+      TEST_EMAIL_BYPASS: 'false',
+      TURNSTILE_VERIFIER: 'test',
+      TURNSTILE_HOSTNAME: 'localhost',
+    });
+    const { AppModule } = await import('../../src/app.module');
+    app = await NestFactory.create(AppModule.forRoot(env), {
+      logger: options.logErrors ? ['error'] : false,
+      abortOnError: false,
+    });
+    configureHttpApp(app, env);
+    await app.listen(options.port ?? 0, '127.0.0.1');
+    const runningApp = app;
+    return {
+      app: runningApp,
+      baseUrl: await runningApp.getUrl(),
+      close: async () => {
+        try {
+          await runningApp.close();
+        } finally {
+          restoreDatabaseUrl();
+        }
+      },
+    };
+  } catch (error) {
+    try {
+      await app?.close();
+    } finally {
+      restoreDatabaseUrl();
+    }
+    throw error;
+  }
 }
 
 export type HttpRequestInit = Omit<RequestInit, 'body'> & {
@@ -153,5 +175,3 @@ export class HttpTestClient {
 export async function responseJson(response: Response): Promise<unknown> {
   return response.json();
 }
-
-process.env.OTP_HASH_SECRET ??= 'synthetic-otp-hash-key-for-tests-only';

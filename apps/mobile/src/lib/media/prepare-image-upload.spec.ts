@@ -47,65 +47,55 @@ vi.mock('react-native', () => ({ Platform: { OS: 'web' } }));
 
 describe('image upload preparation', () => {
   beforeEach(() => vi.clearAllMocks());
-  it.each(['work', 'avatar'] as const)(
-    'renders confirmed %s transforms once and only crops avatar pixels',
-    async (purpose) => {
-      const operations: unknown[] = [];
-      const output = new Blob(['transparent-output'], { type: 'image/png' });
-      const fetchSpy = vi
-        .spyOn(globalThis, 'fetch')
-        .mockResolvedValue({ ok: true, blob: async () => output } as Response);
-      renderer.save.mockResolvedValue({
-        uri: 'blob:rendered',
-        width: purpose === 'avatar' ? 20 : 40,
-        height: purpose === 'avatar' ? 40 : 80,
+  it('renders confirmed transforms and crop into the uploaded copy once', async () => {
+    const operations: unknown[] = [];
+    const output = new Blob(['transparent-output'], { type: 'image/png' });
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue({ ok: true, blob: async () => output } as Response);
+    renderer.save.mockResolvedValue({
+      uri: 'blob:rendered',
+      width: 20,
+      height: 40,
+    });
+    renderer.manipulate.mockReturnValue({
+      flip: (value: unknown) => operations.push(['flip', value]),
+      rotate: (value: unknown) => operations.push(['rotate', value]),
+      crop: (value: unknown) => operations.push(['crop', value]),
+      renderAsync: async () => ({
+        saveAsync: renderer.save,
+        release: renderer.renderRelease,
+      }),
+      release: renderer.contextRelease,
+    });
+    try {
+      const crop = { x: 0.25, y: 0.25, width: 0.5, height: 0.5 };
+      const result = await preparePhotoEdit(
+        {
+          uri: 'blob:source',
+          file: new File(['source'], 'source.png', { type: 'image/png' }),
+          width: 80,
+          height: 40,
+        },
+        { ...originalPhotoEdit, rotate: 90, flipHorizontal: true, crop },
+      );
+      expect(operations).toEqual([
+        ['flip', 'horizontal'],
+        ['rotate', 90],
+        ['crop', { originX: 10, originY: 20, width: 20, height: 40 }],
+      ]);
+      expect(renderer.manipulate).toHaveBeenCalledOnce();
+      expect(renderer.save).toHaveBeenCalledExactlyOnceWith({
+        format: 'png',
+        compress: 1,
       });
-      renderer.manipulate.mockReturnValue({
-        flip: (value: unknown) => operations.push(['flip', value]),
-        rotate: (value: unknown) => operations.push(['rotate', value]),
-        crop: (value: unknown) => operations.push(['crop', value]),
-        renderAsync: async () => ({
-          saveAsync: renderer.save,
-          release: renderer.renderRelease,
-        }),
-        release: renderer.contextRelease,
-      });
-      try {
-        const crop = { x: 0.25, y: 0.25, width: 0.5, height: 0.5 };
-        const result = await preparePhotoEdit(
-          {
-            uri: 'blob:source',
-            file: new File(['source'], 'source.png', { type: 'image/png' }),
-            width: 80,
-            height: 40,
-          },
-          { ...originalPhotoEdit, rotate: 90, flipHorizontal: true, crop },
-          purpose,
-        );
-        expect(operations).toEqual([
-          ['flip', 'horizontal'],
-          ['rotate', 90],
-          ...(purpose === 'avatar'
-            ? [['crop', { originX: 10, originY: 20, width: 20, height: 40 }]]
-            : []),
-        ]);
-        expect(renderer.manipulate).toHaveBeenCalledOnce();
-        expect(renderer.save).toHaveBeenCalledExactlyOnceWith({
-          format: 'png',
-          compress: 1,
-        });
-        expect(result.blob).toBe(output);
-        expect(result.input).toMatchObject(
-          purpose === 'avatar'
-            ? { width: 20, height: 40 }
-            : { width: 40, height: 80 },
-        );
-        result.dispose();
-      } finally {
-        fetchSpy.mockRestore();
-      }
-    },
-  );
+      expect(result.blob).toBe(output);
+      expect(result.input).toMatchObject({ width: 20, height: 40 });
+      result.dispose();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 
   it.each(['png', 'jpeg', 'heic'])(
     'reads an unchanged %s input without dimensions or pixel processing',
@@ -196,17 +186,13 @@ describe('image upload preparation', () => {
     ).toEqual(originalPhotoEdit);
   });
 
-  it('leaves Work pixels unchanged for a crop-only edit', async () => {
+  it('leaves unedited Work pixels unchanged', async () => {
     const file = new File(['full image'], 'work.png', { type: 'image/png' });
     const input = { uri: 'blob:work', width: 800, height: 600, file };
-    const prepared = await preparePhotoEdit(
-      input,
-      {
-        ...originalPhotoEdit,
-        crop: { x: 0.1, y: 0.1, width: 0.6, height: 0.6 },
-      },
-      'work',
-    );
+    const prepared = await preparePhotoEdit(input, {
+      ...originalPhotoEdit,
+      crop: null,
+    });
     expect(prepared.blob).toBe(file);
     expect(prepared.input).toBe(input);
     expect(renderer.manipulate).not.toHaveBeenCalled();
@@ -494,9 +480,9 @@ describe('image upload preparation', () => {
           options,
         ),
       ).rejects.toMatchObject({ code: 'OUTPUT_TOO_LARGE' });
-      expect(generated.deleteGeneratedImage.mock.calls.map((call) => call[0])).toEqual(
-        uris,
-      );
+      expect(
+        generated.deleteGeneratedImage.mock.calls.map((call) => call[0]),
+      ).toEqual(uris);
       expect(file.size).toBe('source'.length);
     } finally {
       fetchSpy.mockRestore();
@@ -549,9 +535,9 @@ describe('image upload preparation', () => {
       );
       expect(result.uri).toBe('blob:accepted');
       expect(result.blob.size).toBe(compact.size);
-      expect(generated.deleteGeneratedImage.mock.calls.map((call) => call[0])).toEqual([
-        'blob:rejected',
-      ]);
+      expect(
+        generated.deleteGeneratedImage.mock.calls.map((call) => call[0]),
+      ).toEqual(['blob:rejected']);
       expect(file.size).toBe('source'.length);
     } finally {
       fetchSpy.mockRestore();

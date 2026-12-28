@@ -126,43 +126,21 @@ Compose reads the required keys from `.env` at the repo root. Default local Post
 
 Do not run multiple API replicas behind a load balancer in the pilot; rate limits and cron are not multi-instance safe.
 
-## Media backfill and R2 cutover
+## Media storage and recovery
 
-Current CLI: `pnpm ops:backfill-media`, dry-run by default; `--apply` enables
-object writes and missing-key updates. Runtime selection is a separate operation.
-The CLI consumes the source `DATABASE_URL` and target `S3_*` settings from an
-operator-controlled environment; do not print or commit credentials.
+The clean MVP baseline no longer stores image bytes in database columns. The
+legacy binary-backfill CLI has been retired; use the archived pre-baseline
+repository and backups for any separately approved old-data migration.
 
-It covers Product images, seller parent photos, creation-step images, seller
-revision photos and achievement images. All source metadata and retained bytes
-are checked before writes. Existing target objects are read and verified before
-reuse; an incompatible object is not overwritten. After PUT the CLI reads and
-checks SHA-256, length and MIME type before recording a missing DB key. Repeated
-apply verifies existing objects and does not rewrite a valid object.
+The production image uses `MEDIA_STORAGE_PROVIDER=s3` with distinct private and
+public buckets. Before first release, verify owner/admin access to private
+images, public derivatives only after approval, denied draft/stranger reads,
+cache behavior after replacement and revocation. Test both database and object
+restores. Switching or restoring the database alone never restores object bytes.
 
-1. Confirm the intended source dataset and target bucket. This script copies
-   bytes retained in PostgreSQL; it does not fetch an old S3 provider. A
-   metadata-only reference needs an existing target or another matching source
-   row. Resolve missing objects explicitly before cutover.
-2. Freeze uploads, media edits and moderation for the migration window. Paging
-   does not provide a cross-table transaction snapshot. Record DB and object
-   backups and the previous runtime configuration.
-3. Run dry-run and review the five owner counts plus shared-key inventory.
-   A source checksum failure must be investigated; do not skip that row.
-4. Run `ops:media-preflight` on the actual R2 target, then apply backfill. Run
-   apply again: uploads and missing-key updates should be zero and all unique
-   objects verified. Original DB bytes stay intact.
-5. Switch the API to the verified target with `MEDIA_STORAGE_PROVIDER=s3`.
-   Verify all five media classes through owner/admin/public reads and denied
-   draft/stranger reads. Enable the separately approved CDN architecture and
-   verify cache hits, replacement, unpublication and seller suspension.
-6. Complete DB + object restore verification before reopening writes/traffic.
-
-Rollback while writes are frozen: restore the previous runtime configuration;
-retained bytes/backups remain available. After new R2-only writes begin, a
-provider rollback requires copying those new objects too; switching to the old
-database alone is not a complete rollback. Do not delete old DB bytes or objects
-as part of this migration.
+Source-byte budgets limit uploads conservatively; they are not the total storage
+bill. Monitor real private/public bytes (including derivative, staged and pending
+cleanup objects) and object requests before adjusting these limits.
 
 Live R2/SMTP/CDN evidence remains a release prerequisite. Current verification
 and open choices: launch audit.
@@ -377,8 +355,10 @@ TARGET_DATABASE_URL='postgresql://…/bidplace_restore?schema=public' pnpm ops:v
 
 `scripts/ops/restore-db.sh` отказывается восстанавливать в базу `bidplace` и
 требует в имени `restore`, `integration`, `_test` или `_e2e`.
-`pnpm ops:verify-restore` печатает `users`, `listings`, `bids`, `orders`,
-`productImages`. Для дампа эталон — состояние источника в момент дампа, не
+`pnpm ops:verify-restore` печатает counts of users, authors, works, listings,
+bids, orders and READY media objects by tier. It samples actual object bytes in
+both configured private/public buckets and compares SHA-256 and length against
+metadata. For a database-only dump, the reference is the source at dump time, not
 позднейший production. Этот скрипт не заменяет PITR-сверку точки `T` и сам
 связность не проверяет. Дамп базы не восстанавливает байты медиа.
 

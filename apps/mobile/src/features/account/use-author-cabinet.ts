@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   useInfiniteQuery,
   useMutation,
@@ -12,6 +12,7 @@ import {
   currentAuthEpoch,
   invalidateWorkSurfaces,
 } from '../../lib/query-cache';
+import { usePrivateCacheEpoch } from '../../lib/use-private-cache-epoch';
 import { useApiClient } from '../../providers/api-provider';
 import {
   AUTHOR_CABINET_PAGE_SIZE,
@@ -24,9 +25,7 @@ import { ownerWorkQueryKeys } from '../sellers/owner-work-query';
  * Единый owner-контроллер кабинета: /cabinet и /account делят этот hook,
  * запрос не дублируется (один query key, дедупликация react-query).
  */
-export function useAuthorCabinetWorks(
-  status: SellerProfile['status'] | null,
-) {
+export function useAuthorCabinetWorks(status: SellerProfile['status'] | null) {
   const api = useApiClient();
   const queryClient = useQueryClient();
   const query = useInfiniteQuery({
@@ -44,9 +43,7 @@ export function useAuthorCabinetWorks(
       return page;
     },
     getNextPageParam: (page) =>
-      page.pagination.page * page.pagination.limit < page.pagination.total
-        ? page.pagination.page + 1
-        : undefined,
+      page.pagination.hasMore ? page.pagination.page + 1 : undefined,
     enabled: isAuthorCabinetAvailable(status),
   });
   return {
@@ -67,62 +64,93 @@ export type CabinetVisibilityAction = 'hide' | 'restore';
 export type CabinetVisibilityIntent = {
   workId: string;
   action: CabinetVisibilityAction;
+  expectedVersion: number;
 };
 
 function sameIntent(
   a: CabinetVisibilityIntent | null,
   b: CabinetVisibilityIntent | null,
 ) {
-  return a?.workId === b?.workId && a?.action === b?.action;
+  return (
+    a?.workId === b?.workId &&
+    a?.action === b?.action &&
+    a?.expectedVersion === b?.expectedVersion
+  );
 }
 
 export function useAuthorCabinetVisibility() {
   const api = useApiClient();
   const queryClient = useQueryClient();
-  const [intent, setIntent] = useState<CabinetVisibilityIntent | null>(null);
-
-  const invalidate = () => {
-    void invalidateWorkSurfaces(queryClient);
-  };
+  const epoch = usePrivateCacheEpoch(queryClient);
+  const [selection, setSelection] = useState<{
+    intent: CabinetVisibilityIntent;
+    epoch: number;
+  } | null>(null);
+  const intent = selection?.epoch === epoch ? selection.intent : null;
+  const pending = useRef<number | null>(null);
   const mutation = useMutation({
-    mutationFn: ({ workId, action }: CabinetVisibilityIntent) =>
-      action === 'restore'
-        ? api.portfolio.unhideWork(workId)
-        : api.portfolio.hideWork(workId),
+    mutationFn: ({
+      intent: { workId, action, expectedVersion },
+      epoch,
+    }: {
+      intent: CabinetVisibilityIntent;
+      epoch: number;
+    }) => {
+      if (!canWritePrivateCache(queryClient, epoch))
+        throw new Error('Private cache is closed');
+      return action === 'restore'
+        ? api.portfolio.unhideWork(workId, expectedVersion)
+        : api.portfolio.hideWork(workId, expectedVersion);
+    },
     onSuccess: (_data, vars) => {
-      // Поздний ответ предыдущего intent не закрывает чужой confirm.
-      setIntent((current) => (sameIntent(current, vars) ? null : current));
-      invalidate();
+      if (!canWritePrivateCache(queryClient, vars.epoch)) return;
+      setSelection((current) =>
+        current?.epoch === vars.epoch && sameIntent(current.intent, vars.intent)
+          ? null
+          : current,
+      );
+      void invalidateWorkSurfaces(queryClient);
+    },
+    onSettled: (_data, _error, vars) => {
+      if (pending.current === vars.epoch) pending.current = null;
     },
   });
+  const reset = mutation.reset;
+  useEffect(() => {
+    // Session replacement owns the new confirmation state. Late completions cannot repopulate it.
+    pending.current = null;
+    setSelection(null);
+    reset();
+  }, [epoch, reset]);
 
-  const begin = (next: CabinetVisibilityIntent): boolean => {
-    // Пока операция pending, она владеет сессией: другую карточку не начать.
-    if (mutation.isPending && !sameIntent(intent, next)) return false;
-    if (!sameIntent(intent, next)) mutation.reset();
-    setIntent(next);
+  function begin(next: CabinetVisibilityIntent) {
+    if (!canWritePrivateCache(queryClient, epoch) || pending.current !== null)
+      return false;
+    if (!sameIntent(intent, next)) reset();
+    setSelection({ intent: next, epoch });
     return true;
-  };
-  const cancel = () => {
-    if (mutation.isPending) return;
-    mutation.reset();
-    setIntent(null);
-  };
-  // Restore — одношаговый intent: начало = исполнение.
-  const restore = (workId: string) => {
-    if (mutation.isPending) return;
-    const next: CabinetVisibilityIntent = { workId, action: 'restore' };
-    if (!sameIntent(intent, next)) mutation.reset();
-    setIntent(next);
-    mutation.mutate(next);
-  };
+  }
+  function cancel() {
+    if (pending.current !== null) return;
+    reset();
+    setSelection(null);
+  }
+  function execute(next: CabinetVisibilityIntent) {
+    if (!canWritePrivateCache(queryClient, epoch) || pending.current !== null)
+      return;
+    pending.current = epoch;
+    mutation.mutate({ intent: next, epoch });
+  }
+  function restore(workId: string, expectedVersion: number) {
+    const next: CabinetVisibilityIntent = {
+      workId,
+      action: 'restore',
+      expectedVersion,
+    };
+    if (begin(next)) execute(next);
+  }
   const confirm = () => {
-    if (intent) mutation.mutate(intent);
+    if (intent) execute(intent);
   };
-  // Повтор той же неотменённой операции: retry адресует текущий intent.
-  const retry = () => {
-    if (intent && !mutation.isPending) mutation.mutate(intent);
-  };
-
-  return { intent, begin, cancel, restore, confirm, retry, mutation };
+  return { intent, begin, cancel, restore, confirm, retry: confirm, mutation };
 }

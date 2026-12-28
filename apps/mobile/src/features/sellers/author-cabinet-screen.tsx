@@ -1,5 +1,6 @@
 import { PageScrollView } from '../../components/layout/PageScrollView';
-import { CroppedPhoto } from '../../components/shared/CroppedPhoto';
+import { PrivateStoryImage } from '../../components/shared/PrivateStoryImage';
+import { usePrivateCacheEpoch } from '../../lib/use-private-cache-epoch';
 import { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
@@ -18,7 +19,6 @@ import {
   PrimaryButton,
   SecondaryButton,
 } from '../../components/ui';
-import { getApiAssetUrl } from '../../lib/environment';
 import {
   isAuthorCabinetAvailable,
   useSellerCapability,
@@ -41,6 +41,7 @@ export function AuthorCabinetScreen() {
   const palette = useAppTheme();
   const router = useRouter();
   const queryClient = useQueryClient();
+  const authEpoch = usePrivateCacheEpoch(queryClient);
   const capability = useSellerCapability();
   const query = useAuthorCabinetWorks(capability.status);
   const visibility = useAuthorCabinetVisibility();
@@ -93,7 +94,7 @@ export function AuthorCabinetScreen() {
     );
   }
   if (!isAuthorCabinetAvailable(capability.status)) return null;
-  if (query.isError) {
+  if (query.isError && !query.data) {
     return (
       <AppShell contentLayout="bleed">
         <PageScrollView>
@@ -134,11 +135,18 @@ export function AuthorCabinetScreen() {
           />
           {capability.status === 'APPROVED' ? (
             <>
-              <SecondaryButton
-                label="Открыть профиль"
-                width="block"
-                href={`/authors/${capability.profile?.slug}`}
-              />
+              {capability.profile?.publicationReady &&
+              capability.profile.slug ? (
+                <SecondaryButton
+                  label="Открыть профиль"
+                  width="block"
+                  href={`/authors/${capability.profile?.slug}`}
+                />
+              ) : (
+                <AppText role="bodySmall" tone="secondary">
+                  Профиль готовится к публикации
+                </AppText>
+              )}
               <PrimaryButton
                 label="Создать работу"
                 width="block"
@@ -166,14 +174,10 @@ export function AuthorCabinetScreen() {
               }}
             >
               {work.coverImage ? (
-                <CroppedPhoto
-                  crop={work.coverImage.crop}
-                  sourceWidth={work.coverImage.width}
-                  sourceHeight={work.coverImage.height}
-                  uri={getApiAssetUrl(work.coverImage.url)}
-                  component="WorkCoverCard"
-                  accessibilityLabel={work.title ?? 'Работа'}
-                  fallbackLabel="Обложка работы недоступна"
+                <PrivateStoryImage
+                  mediaAssetId={work.coverImage.id}
+                  authEpoch={authEpoch}
+                  label={work.title ?? 'Работа'}
                   style={{
                     width: '100%',
                     aspectRatio: 1,
@@ -202,7 +206,6 @@ export function AuthorCabinetScreen() {
               <PrimaryButton
                 label={authorCabinetPrimaryAction({
                   status: work.status,
-                  editingRevisionStatus: work.editingRevisionStatus,
                   isSuspended: capability.status === 'SUSPENDED',
                 })}
                 width="block"
@@ -217,7 +220,11 @@ export function AuthorCabinetScreen() {
                   width="block"
                   disabled={visibility.mutation.isPending}
                   onPress={() =>
-                    void visibility.begin({ workId: work.id, action: 'hide' })
+                    void visibility.begin({
+                      workId: work.id,
+                      action: 'hide',
+                      expectedVersion: work.contentVersion,
+                    })
                   }
                 />
               ) : null}
@@ -226,11 +233,13 @@ export function AuthorCabinetScreen() {
                 isSuspended: capability.status === 'SUSPENDED',
               }).canRestore ? (
                 <SecondaryButton
-                  label="Вернуть в профиль"
+                  label="Вернуть в черновик"
                   width="block"
                   loading={visibility.mutation.isPending}
                   disabled={visibility.mutation.isPending}
-                  onPress={() => visibility.restore(work.id)}
+                  onPress={() =>
+                    visibility.restore(work.id, work.contentVersion)
+                  }
                 />
               ) : null}
             </View>
@@ -245,11 +254,26 @@ export function AuthorCabinetScreen() {
             onPress={() => void query.fetchNextPage()}
           />
         ) : null}
-        {visibility.mutation.isError && visibility.intent?.action === 'restore' ? (
-          <AppText role="bodySmall" tone="danger">
-            {apiErrorMessage(visibility.mutation.error) ??
-              'Не удалось изменить видимость работы. Попробуйте ещё раз.'}
-          </AppText>
+        {query.isError && query.data ? (
+          <View style={{ gap: designTokens.space.x2 }}>
+            <AppText role="bodySmall" tone="danger">
+              Не удалось загрузить следующие работы. Попробуйте ещё раз.
+            </AppText>
+            <SecondaryButton
+              label="Повторить"
+              onPress={() => void query.fetchNextPage()}
+            />
+          </View>
+        ) : null}
+        {visibility.mutation.isError &&
+        visibility.intent?.action === 'restore' ? (
+          <View style={{ gap: designTokens.space.x2 }}>
+            <AppText role="bodySmall" tone="danger">
+              {apiErrorMessage(visibility.mutation.error) ??
+                'Не удалось изменить видимость работы. Попробуйте ещё раз.'}
+            </AppText>
+            <SecondaryButton label="Повторить" onPress={visibility.retry} />
+          </View>
         ) : null}
         <AppDialog
           open={Boolean(pendingHide)}

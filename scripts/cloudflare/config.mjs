@@ -5,6 +5,7 @@ import { containerVariables, requiredSecrets, workerSecrets } from '../../deploy
 
 export const root = fileURLToPath(new URL('../../', import.meta.url));
 export const configPath = resolve(root, 'deploy/cloudflare/wrangler.jsonc');
+export const baselineGateSql = readFileSync(resolve(root, 'scripts/cloudflare/baseline-gate.sql'), 'utf8');
 
 export function deploymentConfig(target) {
   if (target !== 'production') throw new Error('Choose production');

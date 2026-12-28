@@ -1,4 +1,7 @@
-import type { PortfolioWorkDetailResponse, StoryBlock } from '@bidplace/contracts';
+import type {
+  PortfolioWorkDetailResponse,
+  StoryBlock,
+} from '@bidplace/contracts';
 
 export type WorkTab = 'story' | 'details' | 'delivery';
 
@@ -6,9 +9,7 @@ export function workTabs(blocks: readonly StoryBlock[], sale: boolean) {
   return [
     ...(blocks.length > 0 ? [{ value: 'story', label: 'История' }] : []),
     { value: 'details', label: 'Детали' },
-    ...(sale
-      ? [{ value: 'delivery', label: 'Как проходит сделка' }]
-      : []),
+    ...(sale ? [{ value: 'delivery', label: 'Как проходит сделка' }] : []),
   ];
 }
 
@@ -31,6 +32,10 @@ export function workFacts(work: PortfolioWorkDetailResponse['work']) {
     { label: 'Материал', value: work.materials },
     { label: 'Техника', value: work.technique },
     { label: 'Тираж', value: work.uniqueness },
+    { label: 'Описание', value: work.story },
+    { label: 'Состояние', value: work.condition },
+    { label: 'Происхождение', value: work.provenance },
+    { label: 'Условия передачи', value: work.deliveryInfo },
     {
       label: 'Год создания',
       value: work.year === null ? null : String(work.year),

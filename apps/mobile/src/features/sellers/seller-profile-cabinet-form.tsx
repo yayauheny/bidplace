@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react';
 import { Image as LocalPreviewImage } from 'react-native';
 import { Link } from 'expo-router';
 
@@ -13,23 +12,16 @@ import {
   SecondaryButton,
 } from '../../components/ui';
 import { SellerProfileFormSteps } from './seller-profile-steps';
-import type { SellerProfileDirectionLabel } from './seller-profile-application-steps';
 
 export function SellerProfileCabinetForm({
   photo,
   fieldsEditable,
   slugEditable,
-  profileStep,
-  directionLabels,
-  directionsError,
-  onOpenDirections,
   editable,
-  achievements,
-  achievementsVisible,
   savePending,
   saveDisabled,
   onSave,
-  canSubmitRevision,
+  canSubmit,
   submitPending,
   submitDisabled,
   onSubmit,
@@ -46,17 +38,11 @@ export function SellerProfileCabinetForm({
   };
   fieldsEditable: boolean;
   slugEditable: boolean;
-  profileStep: 1 | 2 | 3 | 4;
-  directionLabels: SellerProfileDirectionLabel[];
-  directionsError: string | undefined;
-  onOpenDirections: () => void;
   editable: boolean;
-  achievements: ReactNode;
-  achievementsVisible: boolean;
   savePending: boolean;
   saveDisabled: boolean;
   onSave: () => void;
-  canSubmitRevision: boolean;
+  canSubmit: boolean;
   submitPending: boolean;
   submitDisabled: boolean;
   onSubmit: () => void;
@@ -115,16 +101,10 @@ export function SellerProfileCabinetForm({
         }
       >
         <SellerProfileFormSteps
-          profileStep={profileStep}
-          showAllSteps
           editable={fieldsEditable}
           slugEditable={slugEditable}
-          directionLabels={directionLabels}
-          directionsError={directionsError}
-          onOpenDirections={onOpenDirections}
         />
       </FormPageColumns>
-      {achievementsVisible ? achievements : null}
       {editable ? (
         <PrimaryButton
           loading={savePending}
@@ -134,7 +114,7 @@ export function SellerProfileCabinetForm({
           width="block"
         />
       ) : null}
-      {canSubmitRevision ? (
+      {canSubmit ? (
         <PrimaryButton
           loading={submitPending}
           disabled={submitDisabled}

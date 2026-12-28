@@ -518,17 +518,16 @@ describe('app theme owner', () => {
           createElement(AuthGoogleIcon, { key: 'google' }),
           createElement(ProductDraftStoryStep, {
             key: 'story',
-            productId: 'p1',
             authEpoch: 1,
             isCreationFlow: false,
-            storyNeedsDraft: false,
+
             blocks: [],
-            images: [],
+
             editable: true,
             savePending: false,
-          uploading: false,
-          canAddText: true,
-          canAddImage: true,
+            uploading: false,
+            canAddText: true,
+            canAddImage: true,
             saveError: null,
             retryUpload: false,
             onAddText: () => undefined,
@@ -613,7 +612,7 @@ describe('app theme owner', () => {
         id: 'w1',
         publicId: 'pub1',
         title: 'Натюрморт',
-        images: [{ url: '/x.webp' }],
+        images: [{ previewUrl: '/x.webp' }],
       },
       author: { slug: 'author-a' },
     };
@@ -623,15 +622,14 @@ describe('app theme owner', () => {
         children: createElement(CreatorWorkCard, {
           item,
           isOwner: true,
-          onUnavailable: () => undefined,
           onHide: () => undefined,
         }),
       });
     }
     act(() => root.render(createElement(Card, { theme: 'light' })));
 
-    const like = container.querySelector(
-      '[aria-label="Нравится работа Натюрморт"]',
+    const edit = container.querySelector(
+      '[aria-label="Редактировать работу Натюрморт"]',
     ) as HTMLElement;
     const hide = container.querySelector(
       '[aria-label="Скрыть работу Натюрморт"]',
@@ -640,14 +638,16 @@ describe('app theme owner', () => {
 
     for (const theme of ['light', 'black'] as const) {
       const palette = theme === 'light' ? lightColorMap : blackColorMap;
-      expect(like.style.backgroundColor).toBe(rgbOf(palette.white));
+      expect(edit.style.backgroundColor).toBe(rgbOf(palette.white));
       expect(hide.style.backgroundColor).toBe(rgbOf(palette.danger));
       expect(hideIcon.style.color).toBe(rgbOf(palette.white));
       if (theme === 'light') {
         act(() => root.render(createElement(Card, { theme: 'black' })));
         expect(
-          container.querySelector('[aria-label="Нравится работа Натюрморт"]'),
-        ).toBe(like);
+          container.querySelector(
+            '[aria-label="Редактировать работу Натюрморт"]',
+          ),
+        ).toBe(edit);
         expect(
           container.querySelector('[aria-label="Скрыть работу Натюрморт"]'),
         ).toBe(hide);
@@ -689,17 +689,16 @@ describe('app theme owner', () => {
           }),
           createElement(HomeNewAuthors, { authors }),
           createElement(ProductDraftStoryStep, {
-            productId: 'p1',
             authEpoch: 1,
             isCreationFlow: true,
-            storyNeedsDraft: false,
+
             blocks: [],
-            images: [],
+
             editable: true,
             savePending: false,
-          uploading: false,
-          canAddText: true,
-          canAddImage: true,
+            uploading: false,
+            canAddText: true,
+            canAddImage: true,
             saveError: null,
             retryUpload: false,
             onAddText: noop,
@@ -774,20 +773,19 @@ describe('app theme owner', () => {
         createElement(ThemeProvider, {
           theme: 'light',
           children: createElement(ProductDraftStoryStep, {
-            productId: 'p1',
             authEpoch: 1,
             isCreationFlow: true,
-            storyNeedsDraft: false,
+
             blocks: [
               { key: 'h', type: 'HEADING', text: 'Title' },
               { key: 'p', type: 'PARAGRAPH', text: 'Body' },
             ],
-            images: [],
+
             editable: true,
             savePending: false,
-          uploading: false,
-          canAddText: true,
-          canAddImage: true,
+            uploading: false,
+            canAddText: true,
+            canAddImage: true,
             saveError: null,
             retryUpload: false,
             onAddText: noop,
@@ -834,12 +832,16 @@ describe('app theme owner', () => {
     expect(parseFloat(paragraph.style.paddingRight || '0')).toBe(0);
     const textColumn = paragraph.parentElement as HTMLElement;
     expect(textColumn.parentElement?.style.flexDirection).toBe('row');
-    expect(parseFloat(textColumn.style.marginRight)).toBe(designTokens.space.x2);
+    expect(parseFloat(textColumn.style.marginRight)).toBe(
+      designTokens.space.x2,
+    );
     const gutter = textColumn.nextElementSibling as HTMLElement;
     expect(parseFloat(gutter.style.width)).toBe(designTokens.size.touch);
     expect(gutter.style.pointerEvents).toBe('none');
     expect(gutter.childElementCount).toBe(0);
-    expect(container.querySelector('[aria-label="Действия с блоком"]')).toBeNull();
+    expect(
+      container.querySelector('[aria-label="Действия с блоком"]'),
+    ).toBeNull();
     const focusField = (field: HTMLTextAreaElement) => {
       act(() => {
         field.focus();
@@ -853,19 +855,27 @@ describe('app theme owner', () => {
     expect(parseFloat(headingMenu.style.width)).toBe(designTokens.size.touch);
     expect(parseFloat(headingMenu.style.height)).toBe(designTokens.size.touch);
     expect(
-      container.querySelector('[data-block-key="p"] [aria-label="Действия с блоком"]'),
+      container.querySelector(
+        '[data-block-key="p"] [aria-label="Действия с блоком"]',
+      ),
     ).toBeNull();
     focusField(paragraph);
     const paragraphMenu = container.querySelector(
       '[data-block-key="p"] [aria-label="Действия с блоком"]',
     ) as HTMLElement;
     expect(parseFloat(paragraphMenu.style.width)).toBe(designTokens.size.touch);
-    expect(parseFloat(paragraphMenu.style.height)).toBe(designTokens.size.touch);
+    expect(parseFloat(paragraphMenu.style.height)).toBe(
+      designTokens.size.touch,
+    );
     expect(
-      container.querySelector('[data-block-key="h"] [aria-label="Действия с блоком"]'),
+      container.querySelector(
+        '[data-block-key="h"] [aria-label="Действия с блоком"]',
+      ),
     ).toBeNull();
     act(() => paragraphMenu.click());
-    const remove = container.querySelector('[aria-label="Удалить"]') as HTMLElement;
+    const remove = container.querySelector(
+      '[aria-label="Удалить"]',
+    ) as HTMLElement;
     expect(parseFloat(remove.style.width)).toBe(designTokens.size.touch);
     expect(parseFloat(remove.style.height)).toBe(designTokens.size.touch);
     act(() => root.unmount());
@@ -882,17 +892,16 @@ describe('app theme owner', () => {
         createElement(ThemeProvider, {
           theme: 'light',
           children: createElement(ProductDraftStoryStep, {
-            productId: 'p1',
             authEpoch: 1,
             isCreationFlow: true,
-            storyNeedsDraft: false,
+
             blocks: [],
-            images: [],
+
             editable: true,
             savePending: false,
-          uploading: false,
-          canAddText: true,
-          canAddImage: true,
+            uploading: false,
+            canAddText: true,
+            canAddImage: true,
             saveError: null,
             retryUpload: false,
             onAddText: noop,
