@@ -76,7 +76,7 @@ describe('persisted auth challenges and admission', () => {
     const user = await prisma.user.create({ data: { email: 'artist@example.com' } });
     const state = await service.issueChallenge(issue(register(user.email)));
     expect(state.codeExpiresAt?.getTime()).toBe(state.serverNow.getTime() + 90_000);
-    await expect(service.issueChallenge({ ...issue(register(user.email)), purpose: 'VERIFY_EMAIL', userId: user.id })).rejects.toMatchObject({ apiCode: ApiErrorCode.MAIL_QUOTA });
+    await expect(service.issueChallenge({ ...issue(register(user.email)), purpose: 'VERIFY_EMAIL', userId: user.id, expectedSessionVersion: user.sessionVersion })).rejects.toMatchObject({ apiCode: ApiErrorCode.MAIL_QUOTA });
     await service.issueChallenge(issue(register('another@example.com', 'new-flow')));
     const next = issue(register('third@example.com', 'third-flow'));
     await expect(service.issueChallenge(next)).rejects.toMatchObject({ apiCode: ApiErrorCode.MAIL_QUOTA });
@@ -181,7 +181,7 @@ describe('persisted auth challenges and admission', () => {
     await expect(service.issueChallenge(input)).rejects.toMatchObject({ apiCode: ApiErrorCode.MAIL_REJECTED });
     await expect(service.verifyChallenge({ ...context, code: code() })).rejects.toMatchObject({ apiCode: ApiErrorCode.OTP_INVALID });
     const user = await prisma.user.create({ data: { email: 'unverified@example.com' } });
-    await expect(service.issueChallenge({ ...issue(), purpose: 'VERIFY_EMAIL', email: user.email, userId: user.id })).rejects.toMatchObject({ apiCode: ApiErrorCode.MAIL_BUDGET });
+    await expect(service.issueChallenge({ ...issue(), purpose: 'VERIFY_EMAIL', email: user.email, userId: user.id, expectedSessionVersion: user.sessionVersion })).rejects.toMatchObject({ apiCode: ApiErrorCode.MAIL_BUDGET });
     expect(send).toHaveBeenCalledTimes(1);
   });
 

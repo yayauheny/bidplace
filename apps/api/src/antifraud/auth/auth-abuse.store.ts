@@ -157,7 +157,7 @@ export class AuthAbuseStore implements OnModuleInit {
     });
   }
 
-  async reserve(input: ChallengeContext & { idempotencyKey: string; ip: string }): Promise<ReserveResult> {
+  async reserve(input: ChallengeContext & { idempotencyKey: string; ip: string; expectedSessionVersion?: number | undefined }): Promise<ReserveResult> {
     const context = normalizedChallenge(input);
     return this.prisma.$transaction(async tx => {
       await lockAuthAbuse(tx);
@@ -170,10 +170,10 @@ export class AuthAbuseStore implements OnModuleInit {
       let ownerUserId: string | null = context.userId;
       let send = true;
       if (context.purpose !== 'REGISTER_EMAIL') {
-        const user = await tx.user.findUnique({ where: context.userId ? { id: context.userId } : { email: context.email }, select: { id: true, email: true, status: true, emailVerifiedAt: true } });
+        const user = await tx.user.findUnique({ where: context.userId ? { id: context.userId } : { email: context.email }, select: { id: true, email: true, status: true, emailVerifiedAt: true, sessionVersion: true } });
         const active = user?.status === 'ACTIVE' && user.email === context.email;
         if (context.purpose === 'VERIFY_EMAIL') {
-          if (!active) return { kind: 'missing' };
+          if (!active || user?.sessionVersion !== input.expectedSessionVersion) return { kind: 'missing' };
           if (user.emailVerifiedAt) return { kind: 'already_verified', state: { ...state, delivery: 'already_verified', verifiedAt: user.emailVerifiedAt } };
         }
         send = Boolean(active && (context.purpose !== 'LOGIN_EMAIL' || user.emailVerifiedAt));

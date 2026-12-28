@@ -95,6 +95,7 @@ export class OtpService {
     await this.limit('email-otp:request:ip', ip, AUTH_HTTP_GUARDS.proofRequest);
     const state = await this.abuse.issueChallenge({
       ...this.context(user, context.sessionID),
+      expectedSessionVersion: user.sessionVersion,
       idempotencyKey: context.idempotencyKey,
       turnstileToken: context.turnstileToken,
       ip,

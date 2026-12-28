@@ -19,6 +19,8 @@ type IssueInput = ChallengeContext & {
   idempotencyKey: string;
   turnstileToken: string;
   ip: string;
+  /** Required for authenticated VERIFY_EMAIL issuance, captured from the current server session. */
+  expectedSessionVersion?: number;
   /** Server-selected onboarding action; never accept it from the request body. */
   turnstileAction?: 'register' | 'email_verification';
 };
@@ -68,7 +70,7 @@ export class AuthAbuseService {
       context.purpose === 'VERIFY_EMAIL' ? 'email_verification' : context.purpose === 'LOGIN_EMAIL' ? 'email_login' : 'password_reset';
     const contentHash = createHash('sha256').update(JSON.stringify(context)).digest('hex');
     await this.verifyRequired(action, input.turnstileToken, input.ip, { operationKey: input.idempotencyKey, contentHash });
-    const reserved = await this.store.reserve({ ...context, idempotencyKey: input.idempotencyKey, ip: input.ip });
+    const reserved = await this.store.reserve({ ...context, idempotencyKey: input.idempotencyKey, ip: input.ip, expectedSessionVersion: input.expectedSessionVersion });
     if (reserved.kind !== 'reserved' || !reserved.rawSecret || !reserved.state.challengeId) return this.resolveReservation(context, reserved);
     const id = reserved.state.challengeId;
     let outcome: 'accepted' | 'unknown' | 'rejected' = 'accepted';

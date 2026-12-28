@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   AuthAbuseService,
   RateLimitService,
@@ -7,6 +7,8 @@ import {
   TurnstileVerifier,
 } from '../../src/antifraud';
 import { PasswordHasherService } from '../../src/auth/password-hasher.service';
+import { AuthService } from '../../src/auth/auth.service';
+import type { ServerEnv } from '../../src/core/config';
 import { syntheticServerEnv } from '../../src/core/config/synthetic-server-env';
 import type { PrismaService } from '../../src/core/database';
 import { MailTransport, type MailMessage } from '../../src/core/mail';
@@ -32,6 +34,9 @@ let context: IntegrationDatabaseContext;
 let otp: OtpService;
 let reset: PasswordResetService;
 let mail: CapturedMail;
+let abuse: AuthAbuseService;
+let turnstile: AcceptedTurnstile;
+let env: ServerEnv;
 const hasher = new PasswordHasherService();
 const password = 'synthetic-initial-password';
 const baseRequest = { ip: '192.0.2.4', turnstileToken: 'synthetic-turnstile' };
@@ -41,17 +46,18 @@ beforeAll(async () => {
     throw new Error('Explicit disposable integration database URL required');
   context = await createIntegrationDatabaseContext();
   const prisma = context.prisma as PrismaService;
-  const env = syntheticServerEnv({ AUTH_MAIL_RESEND_DELAYS_SECONDS: '1,1,1' });
+  env = syntheticServerEnv({ AUTH_MAIL_RESEND_DELAYS_SECONDS: '1,1,1' });
   const rate = new RateLimitService(prisma);
   mail = new CapturedMail();
   // Direct invocation deliberately doesn't start the app's unrelated commerce/portfolio modules or background tick.
   const store = new AuthAbuseStore(prisma, rate, env, {
     register: () => {},
   } as never);
-  const abuse = new AuthAbuseService(
+  turnstile = new AcceptedTurnstile();
+  abuse = new AuthAbuseService(
     store,
     mail,
-    new AcceptedTurnstile(),
+    turnstile,
     new DisposableEmailList(),
     env,
   );
@@ -106,6 +112,91 @@ describe('identity recovery against the Wave 1 baseline', () => {
       verified: true,
       email: user.email,
     });
+  });
+  it('does not reserve or send verification mail if logout commits while Turnstile is pending', async () => {
+    const user = await context.prisma.user.create({
+      data: { email: 'retired-verification@example.com' },
+    });
+    const principal = {
+      sub: user.id,
+      email: user.email,
+      role: 'user' as const,
+      sessionVersion: user.sessionVersion,
+    };
+    const browser = {
+      ...baseRequest,
+      sessionID: 'retired-verification-browser',
+      idempotencyKey: 'retired-verification-request',
+    };
+    let entered!: () => void;
+    let release!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const proof = vi
+      .spyOn(turnstile, 'verify')
+      .mockImplementationOnce(async () => {
+        entered();
+        await held;
+        return { outcome: 'accepted' };
+      });
+    const before = mail.messages.length;
+    const mailCounters = () =>
+      context.prisma.rateLimitCounter.findMany({
+        where: { scope: { startsWith: 'auth-mail-' } },
+        orderBy: [{ scope: 'asc' }, { subjectKey: 'asc' }],
+      });
+    const budgetBefore = await mailCounters();
+    const request = otp.request(principal, browser).then(
+      () => ({ status: 'accepted' }),
+      (error: unknown) => ({ status: 'refused', error }),
+    );
+    try {
+      await Promise.race([
+        waiting,
+        request.then(() => {
+          throw new Error('Verification did not wait for proof');
+        }),
+      ]);
+      await new AuthService(
+        context.prisma as PrismaService,
+        hasher,
+        abuse,
+        env,
+      ).logout(principal);
+    } finally {
+      release();
+      await request;
+      proof.mockRestore();
+    }
+    expect(mail.messages).toHaveLength(before);
+    expect(
+      await context.prisma.authChallenge.count({
+        where: { userId: user.id, purpose: 'VERIFY_EMAIL' },
+      }),
+    ).toBe(0);
+    expect(await request).toMatchObject({
+      status: 'refused',
+      error: { status: 403 },
+    });
+    expect(await mailCounters()).toEqual(budgetBefore);
+    await otp.request(
+      { ...principal, sessionVersion: user.sessionVersion + 1 },
+      {
+        ...browser,
+        sessionID: 'current-verification-browser',
+        idempotencyKey: 'current-verification-request',
+      },
+    );
+    expect(mail.messages).toHaveLength(before + 1);
+    expect(
+      await context.prisma.authChallenge.count({
+        where: { userId: user.id, purpose: 'VERIFY_EMAIL' },
+      }),
+    ).toBe(1);
   });
   it('sends only to a known account, consumes the reset once and revokes older sessions', async () => {
     const user = await context.prisma.user.create({
