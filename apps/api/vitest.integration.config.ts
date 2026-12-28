@@ -5,9 +5,9 @@ export default defineConfig({
     environment: 'node',
     include: ['test/integration/**/*.spec.ts'],
     testTimeout: 60000,
-    // Each file migrates its own schema in the same local database. Prisma's
-    // migrate lock is per database, so unbounded file parallelism makes later
-    // beforeAll hooks exceed the existing 10s limit.
-    maxWorkers: 4,
+    // Each file owns its schema, but Prisma migrations and the production trade
+    // advisory lock are database-scoped. A deliberate lock-holding test must not
+    // block another file's requests. Concurrent requests within a test still race.
+    maxWorkers: 1,
   },
 });

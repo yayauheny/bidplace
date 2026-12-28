@@ -710,120 +710,117 @@ describe('account screen consumers', () => {
     view.unmount();
   });
 
+  // The message mapping table is tested once by api-error-messages.spec.ts. Here
+  // each screen must wire its own confirmation, retry and cancellation controls.
   it.each([
-    [
-      'PRODUCT_IN_SALE',
-      'Работа сейчас в продаже. Снимите лот, чтобы изменить или скрыть её',
-    ],
-    [
-      'PRODUCT_STATE_CONFLICT',
-      'Работа изменилась. Обновите страницу и попробуйте снова',
-    ],
-    ['conflict', 'Данные изменились. Смотрите актуальное состояние.'],
+    {
+      name: 'account',
+      Screen: AccountScreen,
+      code: 'PRODUCT_IN_SALE',
+      message:
+        'Работа сейчас в продаже. Снимите лот, чтобы изменить или скрыть её',
+      retry: 'Повторить',
+    },
+    {
+      name: 'cabinet',
+      Screen: AuthorCabinetScreen,
+      code: 'PRODUCT_STATE_CONFLICT',
+      message: 'Работа изменилась. Обновите страницу и попробуйте снова',
+      retry: 'Скрыть',
+    },
   ] as const)(
-    'shows the hide failure for %s inside the existing dialog',
-    async (code, message) => {
+    '$name keeps the exact work/version and failure in its confirmation dialog',
+    async ({ Screen, code, message, retry }) => {
       harness.getMyProfile.mockResolvedValue(sellerProfile('APPROVED'));
-      harness.hideWork.mockRejectedValue(
-        new ApiClientError('Internal detail', {
-          kind: 'conflict',
-          status: 409,
-          code,
-        }),
-      );
-      const view = mount();
+      harness.listCabinetWorks.mockResolvedValue({
+        works: [
+          cabinetWork('APPROVED', { coverImage: null }),
+          cabinetWork('APPROVED', { ...workB, coverImage: null }),
+        ],
+        pagination: { page: 1, limit: 20, hasMore: false },
+      });
+      const conflict = new ApiClientError('Internal detail', {
+        kind: 'conflict',
+        status: 409,
+        code,
+      });
+      let rejectHide!: (cause: unknown) => void;
+      harness.hideWork
+        .mockImplementationOnce(
+          () =>
+            new Promise((_resolve, reject) => {
+              rejectHide = reject;
+            }),
+        )
+        .mockRejectedValue(conflict);
+      const view = mount(null, Screen);
       await until(
         view.container,
-        () => view.container.textContent?.includes('Work title') === true,
-        'cabinet works',
+        () => view.container.textContent?.includes('Work B') === true,
+        'two works',
       );
-      clickButton(view.container, 'Скрыть');
-      await until(
-        view.container,
-        () => view.container.querySelector('[role="dialog"]') !== null,
-        'hide dialog',
-      );
+      clickButton(cardOf(view.container, 'Work title'), 'Скрыть');
+      expect(harness.hideWork).not.toHaveBeenCalled();
       const dialog = view.container.querySelector(
         '[role="dialog"]',
       ) as HTMLElement;
-      clickButton(view.container, 'Скрыть', dialog);
+      expect(dialog).toBeTruthy();
+      clickButton(dialog, 'Скрыть');
+      await until(
+        view.container,
+        () => harness.hideWork.mock.calls.length === 1,
+        'first confirmation',
+      );
+      expect(harness.hideWork).toHaveBeenLastCalledWith(productId, 7);
+      expect(
+        buttons(view.container)
+          .filter((button) => button.textContent === 'Скрыть')
+          .every((button) => button.disabled),
+      ).toBe(true);
+      await act(async () => rejectHide(conflict));
       await until(
         view.container,
         () => dialog.textContent?.includes(message) === true,
-        'work hide error',
+        'in-dialog error',
       );
       expect(dialog.textContent).not.toContain('Internal detail');
       expect(view.container.textContent).toContain('Work title');
-      view.unmount();
-    },
-  );
-
-  it.each([
-    [
-      'PRODUCT_IN_SALE',
-      'Работа сейчас в продаже. Снимите лот, чтобы изменить или скрыть её',
-    ],
-    [
-      'PRODUCT_STATE_CONFLICT',
-      'Работа изменилась. Обновите страницу и попробуйте снова',
-    ],
-    ['conflict', 'Данные изменились. Смотрите актуальное состояние.'],
-  ] as const)(
-    'keeps the cabinet hide reason for %s reachable inside the dialog',
-    async (code, message) => {
-      harness.getMyProfile.mockResolvedValue(sellerProfile('APPROVED'));
-      harness.hideWork.mockRejectedValue(
-        new ApiClientError('Internal detail', {
-          kind: 'conflict',
-          status: 409,
-          code,
-        }),
-      );
-      harness.listCabinetWorks.mockResolvedValue({
-        works: [cabinetWork('APPROVED', { coverImage: null })],
-        pagination: { page: 1, limit: 20, hasMore: false },
-      });
-      const view = mount(null, AuthorCabinetScreen);
-      await until(
-        view.container,
-        () => view.container.textContent?.includes('Work title') === true,
-        'cabinet works',
-      );
-      clickButton(view.container, 'Скрыть');
-      await until(
-        view.container,
-        () => view.container.querySelector('[role="dialog"]') !== null,
-        'cabinet hide dialog',
-      );
-      const dialog = view.container.querySelector(
-        '[role="dialog"]',
-      ) as HTMLElement;
-      clickButton(dialog, 'Скрыть');
-      await until(
-        view.container,
-        () => dialog.textContent?.includes(message) === true,
-        'cabinet hide reason inside dialog',
-      );
-      expect(view.container.querySelector('[role="dialog"]')).toBe(dialog);
-      expect(harness.hideWork).toHaveBeenLastCalledWith(productId, 7);
-      clickButton(dialog, 'Скрыть');
+      clickButton(dialog, retry);
       await until(
         view.container,
         () => harness.hideWork.mock.calls.length === 2,
-        'cabinet hide retry',
+        'retry',
       );
+      expect(harness.hideWork.mock.calls).toEqual([
+        [productId, 7],
+        [productId, 7],
+      ]);
       await until(
         view.container,
         () => dialog.textContent?.includes(message) === true,
-        'cabinet retry reason',
+        'retry error',
       );
       clickButton(dialog, 'Отмена');
       await until(
         view.container,
         () => view.container.querySelector('[role="dialog"]') === null,
-        'cabinet hide cancel',
+        'cancelled',
       );
       expect(view.container.textContent).not.toContain(message);
+      clickButton(cardOf(view.container, 'Work B'), 'Скрыть');
+      expect(harness.hideWork).toHaveBeenCalledTimes(2);
+      act(() => dialogButton(view.container, 'Скрыть').click());
+      await until(
+        view.container,
+        () => harness.hideWork.mock.calls.length === 3,
+        'second work confirmation',
+      );
+      expect(harness.hideWork).toHaveBeenLastCalledWith(workB.id, 12);
+      await until(
+        view.container,
+        () => view.container.textContent?.includes(message) === true,
+        'second work error',
+      );
       view.unmount();
     },
   );
@@ -869,40 +866,46 @@ describe('account screen consumers', () => {
     view.unmount();
   });
 
-  it('failed restore surfaces an inline error with a retry of the same attempt', async () => {
-    harness.getMyProfile.mockResolvedValue(sellerProfile('APPROVED'));
-    harness.listCabinetWorks.mockResolvedValue({
-      works: [cabinetWork('ARCHIVED')],
-      pagination: { page: 1, limit: 20, hasMore: false },
-    });
-    harness.unhideWork.mockRejectedValue(new Error('network'));
-    const view = mount();
-    await until(
-      view.container,
-      () => view.container.textContent?.includes('Work title') === true,
-      'cabinet works',
-    );
-    clickButton(view.container, 'Вернуть в черновик');
-    await until(
-      view.container,
-      () =>
-        view.container.textContent?.includes(
-          'Не удалось изменить видимость работы',
-        ) === true,
-      'restore error',
-    );
-    expect(harness.unhideWork).toHaveBeenCalledTimes(1);
-    expect(harness.unhideWork.mock.calls[0]).toEqual([productId, 7]);
-    expect(view.container.querySelector('[role="dialog"]')).toBeNull();
-    clickButton(view.container, 'Повторить');
-    await until(
-      view.container,
-      () => harness.unhideWork.mock.calls.length === 2,
-      'restore retry',
-    );
-    expect(view.container.textContent).toContain('Work title');
-    view.unmount();
-  });
+  it.each([
+    ['account', AccountScreen],
+    ['cabinet', AuthorCabinetScreen],
+  ] as const)(
+    '%s failed restore surfaces an inline error with a retry of the same attempt',
+    async (_screen, Screen) => {
+      harness.getMyProfile.mockResolvedValue(sellerProfile('APPROVED'));
+      harness.listCabinetWorks.mockResolvedValue({
+        works: [cabinetWork('ARCHIVED')],
+        pagination: { page: 1, limit: 20, hasMore: false },
+      });
+      harness.unhideWork.mockRejectedValue(new Error('network'));
+      const view = mount(null, Screen);
+      await until(
+        view.container,
+        () => view.container.textContent?.includes('Work title') === true,
+        'cabinet works',
+      );
+      clickButton(view.container, 'Вернуть в черновик');
+      await until(
+        view.container,
+        () =>
+          view.container.textContent?.includes(
+            'Не удалось изменить видимость работы',
+          ) === true,
+        'restore error',
+      );
+      expect(harness.unhideWork).toHaveBeenCalledTimes(1);
+      expect(harness.unhideWork.mock.calls[0]).toEqual([productId, 7]);
+      expect(view.container.querySelector('[role="dialog"]')).toBeNull();
+      clickButton(view.container, 'Повторить');
+      await until(
+        view.container,
+        () => harness.unhideWork.mock.calls.length === 2,
+        'restore retry',
+      );
+      expect(view.container.textContent).toContain('Work title');
+      view.unmount();
+    },
+  );
 
   it.each([
     ['account', AccountScreen],
@@ -1024,10 +1027,11 @@ const workB = {
 function cardOf(container: HTMLElement, title: string): HTMLElement {
   const cover =
     container.querySelector(`[data-cover="${title}"]`) ??
-    [...container.querySelectorAll('div')].find(
+    [...container.querySelectorAll('div, span')].find(
       (item) =>
         item.childElementCount === 0 &&
-        item.textContent?.endsWith(` — ${title}`),
+        (item.textContent === title ||
+          item.textContent?.endsWith(` — ${title}`)),
     );
   expect(cover, `cover for ${title}`).toBeTruthy();
   let el: HTMLElement | null = cover as HTMLElement;
@@ -1078,208 +1082,6 @@ describe('visibility intent ownership (CR-01)', () => {
       'both works',
     );
   }
-
-  it('failed hide A → cancel → confirm B addresses only B', async () => {
-    harness.hideWork
-      .mockRejectedValueOnce(new Error('network'))
-      .mockImplementation((id: string, version: number) =>
-        Promise.resolve(visibilityResponse('ARCHIVED', id, version)),
-      );
-    const view = mountTwoWorks();
-    await untilWorks(view);
-
-    act(() =>
-      buttons(cardOf(view.container, 'Work title'))
-        .find((item) => item.textContent === 'Скрыть')
-        ?.click(),
-    );
-    await until(
-      view.container,
-      () => view.container.textContent?.includes('Скрыть работу?') === true,
-      'confirm A',
-    );
-    act(() => dialogButton(view.container, 'Скрыть').click());
-    await until(
-      view.container,
-      () =>
-        view.container.textContent?.includes('Не удалось скрыть работу') ===
-        true,
-      'hide A error',
-    );
-    expect(harness.hideWork).toHaveBeenCalledTimes(1);
-    expect(harness.hideWork.mock.calls[0]).toEqual([productId, 7]);
-
-    act(() => dialogButton(view.container, 'Отмена').click());
-    await until(
-      view.container,
-      () => view.container.textContent?.includes('Скрыть работу?') === false,
-      'dialog closed',
-    );
-
-    act(() =>
-      buttons(cardOf(view.container, 'Work B'))
-        .find((item) => item.textContent === 'Скрыть')
-        ?.click(),
-    );
-    await until(
-      view.container,
-      () => view.container.textContent?.includes('Скрыть работу?') === true,
-      'confirm B',
-    );
-    // Ошибка A не переезжает в confirm B: ни текста, ни чужого retry.
-    const dialog = view.container.querySelector(
-      '[role="dialog"]',
-    ) as HTMLElement;
-    expect(dialog.textContent).not.toContain('Не удалось скрыть работу');
-    expect(
-      buttons(dialog).some((item) => item.textContent === 'Повторить'),
-    ).toBe(false);
-
-    act(() => dialogButton(view.container, 'Скрыть').click());
-    await until(
-      view.container,
-      () => harness.hideWork.mock.calls.length === 2,
-      'hide B',
-    );
-    expect(harness.hideWork.mock.calls[1]).toEqual([workB.id, 12]);
-    view.unmount();
-  });
-
-  it('failed restore A → hide confirm B never retries unhide A', async () => {
-    harness.listCabinetWorks.mockResolvedValue({
-      works: [cabinetWork('ARCHIVED'), cabinetWork('APPROVED', workB)],
-      pagination: { page: 1, limit: 20, hasMore: false },
-    });
-    harness.getMyProfile.mockResolvedValue(sellerProfile('APPROVED'));
-    harness.unhideWork.mockRejectedValue(new Error('network'));
-    const view = mount();
-
-    await until(
-      view.container,
-      () => view.container.textContent?.includes('Вернуть в черновик') === true,
-      'restore action',
-    );
-    act(() =>
-      buttons(cardOf(view.container, 'Work title'))
-        .find((item) => item.textContent === 'Вернуть в черновик')
-        ?.click(),
-    );
-    await until(
-      view.container,
-      () =>
-        view.container.textContent?.includes(
-          'Не удалось изменить видимость работы',
-        ) === true,
-      'restore A error',
-    );
-    expect(harness.unhideWork).toHaveBeenCalledTimes(1);
-    expect(harness.unhideWork.mock.calls[0]).toEqual([productId, 7]);
-
-    act(() =>
-      buttons(cardOf(view.container, 'Work B'))
-        .find((item) => item.textContent === 'Скрыть')
-        ?.click(),
-    );
-    await until(
-      view.container,
-      () => view.container.textContent?.includes('Скрыть работу?') === true,
-      'confirm B',
-    );
-    // Inline-ошибка restore A снята новым intent; retry чужой операции невозможен.
-    expect(
-      view.container.textContent?.includes(
-        'Не удалось изменить видимость работы',
-      ),
-    ).toBe(false);
-    expect(harness.unhideWork).toHaveBeenCalledTimes(1);
-    expect(harness.unhideWork.mock.calls[0]).toEqual([productId, 7]);
-    const dialog = view.container.querySelector(
-      '[role="dialog"]',
-    ) as HTMLElement;
-    expect(
-      buttons(dialog).some((item) => item.textContent === 'Повторить'),
-    ).toBe(false);
-
-    act(() => dialogButton(view.container, 'Скрыть').click());
-    await until(
-      view.container,
-      () => harness.hideWork.mock.calls.length === 1,
-      'hide B',
-    );
-    expect(harness.hideWork.mock.calls[0]).toEqual([workB.id, 12]);
-    expect(harness.unhideWork).toHaveBeenCalledTimes(1);
-    expect(harness.unhideWork.mock.calls[0]).toEqual([productId, 7]);
-    view.unmount();
-  });
-
-  it('pending A blocks switching target; late success does not close another confirm', async () => {
-    let resolveHide: () => void = () => undefined;
-    harness.hideWork.mockImplementation(
-      () =>
-        new Promise<void>((resolve) => {
-          resolveHide = resolve;
-        }),
-    );
-    const view = mountTwoWorks();
-    await untilWorks(view);
-
-    act(() =>
-      buttons(cardOf(view.container, 'Work title'))
-        .find((item) => item.textContent === 'Скрыть')
-        ?.click(),
-    );
-    await until(
-      view.container,
-      () => view.container.textContent?.includes('Скрыть работу?') === true,
-      'confirm A',
-    );
-    act(() => dialogButton(view.container, 'Скрыть').click());
-    await until(
-      view.container,
-      () => harness.hideWork.mock.calls.length === 1,
-      'hide A pending',
-    );
-
-    // Пока A pending, кнопка B disabled — смена цели невозможна.
-    const hideB = buttons(cardOf(view.container, 'Work B')).find(
-      (item) => item.textContent === 'Скрыть',
-    );
-    expect(hideB?.disabled).toBe(true);
-    act(() => hideB?.click());
-    await flush();
-    expect(harness.hideWork.mock.calls.length).toBe(1);
-    expect(view.container.textContent?.includes('Скрыть работу?')).toBe(true);
-
-    await act(async () => {
-      resolveHide();
-      await Promise.resolve();
-    });
-    await until(
-      view.container,
-      () => view.container.textContent?.includes('Скрыть работу?') === false,
-      'dialog closed by A success',
-    );
-
-    // Теперь B доступен: отдельный confirm, отдельная операция.
-    act(() =>
-      buttons(cardOf(view.container, 'Work B'))
-        .find((item) => item.textContent === 'Скрыть')
-        ?.click(),
-    );
-    await until(
-      view.container,
-      () => view.container.textContent?.includes('Скрыть работу?') === true,
-      'confirm B',
-    );
-    act(() => dialogButton(view.container, 'Скрыть').click());
-    await until(
-      view.container,
-      () => harness.hideWork.mock.calls.length === 2,
-      'hide B',
-    );
-    expect(harness.hideWork.mock.calls[1]).toEqual([workB.id, 12]);
-    view.unmount();
-  });
 
   it('late visibility response from the previous session cannot invalidate the new owner cabinet', async () => {
     let resolveHide: () => void = () => undefined;
@@ -1363,51 +1165,6 @@ describe('visibility intent ownership (CR-01)', () => {
     expect(harness.listCabinetWorks.mock.calls.length).toBe(reads);
     expect(view.container.textContent).toContain('New owner work');
     expect(view.container.textContent).not.toContain('Work title');
-    view.unmount();
-  });
-
-  it('retry repeats the same un-cancelled operation and the error stays visible', async () => {
-    harness.hideWork
-      .mockRejectedValueOnce(new Error('network'))
-      .mockImplementation((id: string, version: number) =>
-        Promise.resolve(visibilityResponse('ARCHIVED', id, version)),
-      );
-    const view = mountTwoWorks();
-    await untilWorks(view);
-
-    act(() =>
-      buttons(cardOf(view.container, 'Work title'))
-        .find((item) => item.textContent === 'Скрыть')
-        ?.click(),
-    );
-    await until(
-      view.container,
-      () => view.container.textContent?.includes('Скрыть работу?') === true,
-      'confirm A',
-    );
-    act(() => dialogButton(view.container, 'Скрыть').click());
-    await until(
-      view.container,
-      () =>
-        view.container.textContent?.includes('Не удалось скрыть работу') ===
-        true,
-      'hide A error',
-    );
-    expect(harness.hideWork).toHaveBeenCalledTimes(1);
-
-    act(() => dialogButton(view.container, 'Повторить').click());
-    await until(
-      view.container,
-      () => harness.hideWork.mock.calls.length === 2,
-      'retry A',
-    );
-    expect(harness.hideWork.mock.calls[1]).toEqual([productId, 7]);
-    // Успех закрывает confirm того же intent.
-    await until(
-      view.container,
-      () => view.container.textContent?.includes('Скрыть работу?') === false,
-      'dialog closed by retry success',
-    );
     view.unmount();
   });
 });

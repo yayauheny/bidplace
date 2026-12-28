@@ -78,25 +78,11 @@ jobs:
           pnpm --filter @bidplace/api exec vitest run \
             test/unit/images \
             test/unit/core/media \
-            test/unit/admin \
             test/unit/seller-capability.spec.ts
 
       - name: Verify Cloudflare boundaries on draft PR
         if: github.event_name == 'pull_request' && github.event.pull_request.draft == true
         run: pnpm cloudflare:check
-
-      - name: Legal registration regression tests for task-3 draft PR
-        if: github.event_name == 'pull_request' && github.event.pull_request.draft == true && github.head_ref == 'feat/portfolio-mvp-legal-ux'
-        run: |
-          pnpm --filter @bidplace/api exec vitest run \
-            test/unit/auth/auth.service.spec.ts \
-            test/unit/auth/auth.controller.spec.ts \
-            test/unit/auth/legal-documents.spec.ts
-          pnpm --filter @bidplace/mobile exec vitest run \
-            src/features/auth/schemas.spec.ts \
-            src/features/auth/auth-dismissal.spec.ts \
-            src/features/auth/registration-consent.spec.ts \
-            src/features/auth/auth-form-submit.spec.ts
 
       - name: Work editor regression tests for draft PR
         if: github.event_name == 'pull_request' && github.event.pull_request.draft == true
@@ -104,6 +90,10 @@ jobs:
           pnpm --filter @bidplace/mobile exec vitest run \
             src/features/sellers test/unit/features/sellers \
             src/features/admin test/unit/features/admin \
+            test/unit/features/products/portfolio-catalog-hooks.spec.ts \
+            test/unit/features/account/cabinet-visibility.spec.ts \
+            test/unit/features/search/search-panes.spec.ts \
+            test/unit/lib/category-query.spec.ts \
             PrivateStoryImage.spec.ts
           pnpm --filter @bidplace/api exec vitest run --config vitest.integration.config.ts \
             test/integration/runtime-wave2.integration.spec.ts \
@@ -112,13 +102,16 @@ jobs:
             test/integration/catalog-drafts.integration.spec.ts \
             test/integration/seed-contract.integration.spec.ts \
             test/integration/admin-moderation-pagination.integration.spec.ts \
-            test/integration/admin-user-emergency.integration.spec.ts
+            test/integration/admin-user-emergency.integration.spec.ts \
+            test/integration/uuid-params.integration.spec.ts
 
       - name: Auth regression tests for draft PR
-        if: github.event_name == 'pull_request' && github.event.pull_request.draft == true && (github.head_ref == 'feature/web-auth' || github.head_ref == 'feature/mvp-schema-simplification')
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft == true
         run: |
           pnpm --filter @bidplace/api exec vitest run test/unit/antifraud test/unit/auth test/unit/core/config
-          pnpm --filter @bidplace/mobile exec vitest run src/features/auth test/unit/features/auth
+          pnpm --filter @bidplace/mobile exec vitest run \
+            src/features/auth test/unit/features/auth \
+            auth-provider-logout.spec.ts auth-provider-refresh.spec.ts unauthorized-session-recovery.spec.ts
           pnpm --filter @bidplace/api exec vitest run --config vitest.integration.config.ts \
             test/integration/auth-abuse.integration.spec.ts \
             test/integration/rate-limit.integration.spec.ts \

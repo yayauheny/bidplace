@@ -50,7 +50,7 @@ module.exports = {
   overrides: [
     {
       // Specs legitimately hardcode expected hex values; drift is guarded by
-      // design-tokens-coverage.spec and visual-token.spec.
+      // visual-token.spec.
       files: ['**/*.spec.ts', '**/*.spec.tsx'],
       rules: { 'no-restricted-syntax': 'off' },
     },
@@ -70,7 +70,6 @@ module.exports = {
     {
       // Grandfathered debt: ratchet allowlist, removed wave by wave.
       files: [
-        'src/lib/category-query-identity.spec.ts',
         'src/features/sellers/author-cabinet-work-cache.spec.ts',
         'src/components/layout/AuthViewport.tsx',
         'src/features/sellers/product-draft-submit-lifecycle.spec.ts',

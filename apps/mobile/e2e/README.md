@@ -20,7 +20,7 @@ Create that empty schema yourself. Then, as a separate step, apply the repositor
    - `NODE_ENV=test`, `APP_ENV=local`
    - `DATABASE_URL` — task URL from [Caller-owned database](#caller-owned-database)
    - `API_PORT` — loopback port the API listens on
-   - `JWT_SECRET` — synthetic local test secret (caller-supplied string; do not reuse production material)
+   - `SESSION_SECRET`, `OTP_HASH_SECRET` — synthetic local test secrets (caller-supplied strings; do not reuse production material)
    - `CORS_ORIGIN` — must match the Expo web origin (for example `http://127.0.0.1:<expo-port>`)
    - `TEST_EMAIL_FILE` — same absolute path you pass as `E2E_TEST_EMAIL_FILE` below (not `e2e/.email.jsonl`)
    - `TEST_EMAIL_BYPASS=false` — verification bypass must stay off for this suite (real OTP/verification flow; `true` would skip the verified gate)
@@ -75,14 +75,15 @@ node --test e2e/support/auth-cookie-proxy.unit.mjs
 export BIDPLACE_BROWSER_HARNESS_DIR="$(mktemp -d)"
 export BIDPLACE_BROWSER_HARNESS_SCOPE=portfolio
 # Set INTEGRATION_DATABASE_URL to your isolated loopback task Postgres on a non-default port.
-pnpm --filter @bidplace/api exec vitest run --config vitest.browser.auth.config.ts
+NODE_ENV=test pnpm --filter @bidplace/api exec vitest run --config vitest.browser.auth.config.ts
 ```
 
 Keep this terminal open. After the harness writes `ready.json`, use its `databaseUrl` and `mailbox` as the dedicated suite's `E2E_DATABASE_URL` and `E2E_TEST_EMAIL_FILE`. API listens only on `127.0.0.1:48184`; use port 48182 for the cookie proxy, 48183 for its control port, and 48181 for the web origin. Set `EXPO_PUBLIC_APP_ENV=local`, the proxy URL and public test widget key when building or starting Expo, as above. Run separately from `apps/mobile`:
 
 ```sh
-./node_modules/.bin/playwright test --config=playwright.auth-abuse.config.ts --project=chromium portfolio-wave2-live.spec.ts
-./node_modules/.bin/playwright test --config=playwright.auth-abuse.config.ts --project=webkit portfolio-wave2-live.spec.ts
+pnpm test:e2e:current
 ```
 
-The scenario registers the author through verification, saves and reopens profile and work drafts, uploads images, preserves unsaved text during a concurrent version change, returns and reapproves the same work, verifies guest search/history/media, then hides it and bans the test account. It checks private reads and retired media URLs remain inaccessible. To stop the harness and clean its owned schema, create `stop` in `BIDPLACE_BROWSER_HARNESS_DIR`. Keep the test mailbox and ready file private and remove the disposable directory afterwards. No manual harness is part of the automatic CI gate.
+The explicit current gate runs `auth-wave1-live.spec.ts` and `portfolio-wave2-live.spec.ts` in Chromium and WebKit through the same actual AppModule. It verifies real identity/recovery, then registers an author, saves and reopens profile and work drafts, uploads images, preserves unsaved text during a concurrent version change, returns and reapproves the same work, verifies guest search/history/media, then hides it and bans the test account. It checks private reads and retired media URLs remain inaccessible. The portfolio harness disables the periodic timer only for this test process; the browser test invokes the real authenticated internal tick endpoint after approval and verifies that pending media is private until that tick succeeds. To stop the harness and clean its owned schema, create `stop` in `BIDPLACE_BROWSER_HARNESS_DIR`. Keep the test mailbox and ready file private and remove the disposable directory afterwards.
+
+This is the current W1/W2 browser acceptance, not a replacement for the full release gate. The default `test:e2e` and remaining legacy commerce/revision fixtures must be migrated and verified when Wave 3 is implemented. No manual harness is part of the automatic CI gate.

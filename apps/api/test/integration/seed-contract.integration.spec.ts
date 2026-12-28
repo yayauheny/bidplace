@@ -28,13 +28,33 @@ function runSeed(appEnv: string) {
   });
 }
 describe('clean baseline seed contract', () => {
-  it('creates exactly the fixed catalog; no demo accounts, works, auctions or orders', async () => {
+  it('installs only the fixed catalog; the retired demo seed never changes existing data', async () => {
     const db = context.prisma;
     const categories = await db.category.findMany({ orderBy: { slug: 'asc' } });
-    expect(categories).toHaveLength(18);
-    expect(
-      categories.find((category) => category.slug === 'other'),
-    ).toMatchObject({ name: 'Другое', active: true });
+    expect(categories.map((category) => category.slug)).toEqual([
+      'bags',
+      'ceramics',
+      'clothing',
+      'collage',
+      'decorative',
+      'drawing',
+      'furniture',
+      'installation',
+      'interior',
+      'jewelry',
+      'other',
+      'painting',
+      'photography',
+      'printmaking',
+      'sculpture',
+      'tableware',
+      'textile',
+      'toys',
+    ]);
+    expect(categories.every((category) => category.active)).toBe(true);
+    expect(categories.find((category) => category.slug === 'other')?.name).toBe(
+      'Другое',
+    );
     expect([
       await db.user.count(),
       await db.author.count(),
@@ -43,27 +63,31 @@ describe('clean baseline seed contract', () => {
       await db.bid.count(),
       await db.order.count(),
     ]).toEqual([0, 0, 0, 0, 0, 0]);
-    expect(runSeed('local')).toContain('Demo seeding is disabled');
-    expect(await db.category.findMany({ orderBy: { slug: 'asc' } })).toEqual(
-      categories,
-    );
-    expect(await db.user.count()).toBe(0);
-  });
-  it('never overwrites existing records even when old destructive flags are supplied', async () => {
-    const db = context.prisma;
+
     const user = await db.user.create({
       data: { email: 'seed-preserve@catalog.test' },
     });
-    const categories = await db.category.findMany({ orderBy: { slug: 'asc' } });
-    expect(runSeed('prod')).toContain('Demo seeding is disabled');
-    expect(runSeed('local')).toContain('Demo seeding is disabled');
-    expect(await db.user.findUniqueOrThrow({ where: { id: user.id } })).toEqual(
-      user,
-    );
+    const author = await db.author.create({ data: { userId: user.id } });
+    const work = await db.work.create({
+      data: {
+        authorId: author.id,
+        publicId: 'seedwork001',
+        title: 'Saved draft',
+        categoryId: categories[0]!.id,
+      },
+    });
+    runSeed('prod');
+    runSeed('local');
+    expect(await db.user.findMany()).toEqual([user]);
+    expect(await db.author.findMany()).toEqual([author]);
+    expect(await db.work.findMany()).toEqual([work]);
     expect(await db.category.findMany({ orderBy: { slug: 'asc' } })).toEqual(
       categories,
     );
-    expect(await db.user.count()).toBe(1);
-    expect(await db.work.count()).toBe(0);
+    expect([
+      await db.listing.count(),
+      await db.bid.count(),
+      await db.order.count(),
+    ]).toEqual([0, 0, 0]);
   });
 });

@@ -34,9 +34,6 @@ test('auth CI selectors cover the migrated suites and use an explicit isolated d
     assert.doesNotMatch(config, /AUTH_ABUSE_TEST_DATABASE_URL|bidplace_auth_abuse_test/);
   }
   for (const file of [
-    'test/unit/auth/auth.service.spec.ts',
-    'test/unit/auth/auth.controller.spec.ts',
-    'test/unit/auth/legal-documents.spec.ts',
     'test/integration/auth-abuse.integration.spec.ts',
     'test/integration/rate-limit.integration.spec.ts',
     'test/integration/identity-http-wave1.integration.spec.ts',
@@ -47,7 +44,13 @@ test('auth CI selectors cover the migrated suites and use an explicit isolated d
   }
   assert.doesNotMatch(workflow, /src\/auth\/.*\.spec\.ts|(?:auth-transport|social-auth|password-reset)\.integration\.spec\.ts/);
   assert.doesNotMatch(workflow, /test\/manual\/identity-browser-harness\.spec\.ts/);
-  assert.match(workflow, /github\.head_ref == 'feature\/mvp-schema-simplification'/);
+  const authStep = workflow.split('      - name: Auth regression tests for draft PR')[1]?.split('      - name: ')[0];
+  assert.ok(authStep);
+  assert.match(authStep, /if: github\.event_name == 'pull_request' && github\.event\.pull_request\.draft == true\s*\n/);
+  assert.doesNotMatch(authStep, /head_ref/);
+  for (const selector of ['test/unit/auth', 'test/unit/antifraud', 'test/unit/core/config', 'src/features/auth', 'test/unit/features/auth',
+    'auth-provider-logout.spec.ts', 'auth-provider-refresh.spec.ts', 'unauthorized-session-recovery.spec.ts'])
+    assert.ok(authStep.includes(selector), `Missing auth regression selector: ${selector}`);
 });
 
 test('work editor CI selects actual current API suites and the current mobile editor', async () => {
@@ -60,15 +63,25 @@ test('work editor CI selects actual current API suites and the current mobile ed
     'test/integration/seed-contract.integration.spec.ts',
     'test/integration/admin-moderation-pagination.integration.spec.ts',
     'test/integration/admin-user-emergency.integration.spec.ts',
+    'test/integration/uuid-params.integration.spec.ts',
     'test/unit/seller-capability.spec.ts',
   ]) {
     assert.ok(workflow.includes(file), `Missing current API test: ${file}`);
     await readFile(resolve(root, 'apps/api', file));
   }
-  for (const directory of ['test/unit/images', 'test/unit/core/media', 'test/unit/admin']) {
+  for (const directory of ['test/unit/images', 'test/unit/core/media']) {
     assert.ok(workflow.includes(directory));
   }
   assert.match(workflow, /test\/unit\/features\/sellers/);
+  for (const file of [
+    'test/unit/features/products/portfolio-catalog-hooks.spec.ts',
+    'test/unit/features/account/cabinet-visibility.spec.ts',
+    'test/unit/features/search/search-panes.spec.ts',
+    'test/unit/lib/category-query.spec.ts',
+  ]) {
+    assert.ok(workflow.includes(file), `Missing current mobile test: ${file}`);
+    await readFile(resolve(root, 'apps/mobile', file));
+  }
   assert.doesNotMatch(workflow, /src\/images\/images\.service\.spec\.ts|product-catalog-term-sheet\.spec\.ts|product-draft-save-race\.spec\.ts|AdminWorkCatalogProposals\.spec\.ts/);
 });
 

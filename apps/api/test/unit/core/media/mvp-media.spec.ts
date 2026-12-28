@@ -1,9 +1,7 @@
 import sharp from 'sharp';
 import { randomBytes } from 'node:crypto';
-import { LocalMediaObjectStore } from '../../../../src/core/media/media-object-store';
 import { describe, expect, it } from 'vitest';
 import { SharpImageProcessor } from '../../../../src/core/media/media-pipeline';
-import { publicMediaUrl } from '../../../../src/core/media/public-media-cache';
 
 describe('MVP media pipeline', () => {
   it('keeps a metadata-free private source, a small preview and a deterministic full derivative', async () => {
@@ -41,25 +39,6 @@ describe('MVP media pipeline', () => {
         .sha256,
     );
   });
-
-  it('does not re-use an old publicly cached key or accept source paths', () => {
-    const id = '11111111-1111-4111-a111-111111111111';
-    expect(
-      publicMediaUrl(
-        'https://media.example.test',
-        `assets/${id}/g2/p2/preview.webp`,
-      ),
-    ).toBe(`https://media.example.test/assets/${id}/g2/p2/preview.webp`);
-    expect(() =>
-      publicMediaUrl(
-        'https://media.example.test',
-        `assets/${id}/p2/preview.webp`,
-      ),
-    ).toThrow();
-    expect(() =>
-      publicMediaUrl('https://media.example.test', `assets/${id}/source.jpeg`),
-    ).toThrow();
-  });
 });
 
 describe('upload input limits', () => {
@@ -86,21 +65,6 @@ describe('upload input limits', () => {
     expect(preview!.bytes.length).toBeLessThanOrEqual(512 * 1024);
     expect(full.bytes.length).toBeLessThanOrEqual(3 * 1024 * 1024);
   }, 20_000);
-
-  it('rejects attempts to use a private key in the local public tier or escape its directory', async () => {
-    const store = new LocalMediaObjectStore(
-      '/tmp/unreachable-media-test-directory',
-    );
-    await expect(
-      store.get(
-        'PUBLIC',
-        'assets/11111111-1111-4111-a111-111111111111/source.jpeg',
-      ),
-    ).rejects.toThrow();
-    await expect(
-      store.get('PRIVATE', '../other/source.jpeg'),
-    ).rejects.toThrow();
-  });
 
   it('accepts only actual JPEG, PNG and WebP bytes when the declared type agrees', async () => {
     const processor = new SharpImageProcessor();

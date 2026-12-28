@@ -33,7 +33,7 @@ async function holdAdmission() {
 const processor = new SharpImageProcessor();
 
 describe('image processing admission', () => {
-  it('releases a slot after failure so later work can enter', async () => {
+  it('shares two slots across every media kind and releases them after failure', async () => {
     await expect(
       processor.process(
         { buffer: Buffer.from('broken image'), mimetype: 'image/jpeg' },
@@ -41,30 +41,22 @@ describe('image processing admission', () => {
       ),
     ).rejects.toThrow('Unsupported image type');
 
-    const held = [await holdAdmission(), await holdAdmission()];
-    await expect(
-      withImageProcessingAdmission(async () => 'busy'),
-    ).rejects.toBeInstanceOf(ServiceUnavailableException);
-    held.forEach((admission) => admission.release());
-    await Promise.all(held.map((admission) => admission.task));
-
     const source = await png();
+    const held = [await holdAdmission(), await holdAdmission()];
+    try {
+      for (const kind of ['AVATAR', 'STORY_PHOTO', 'WORK_PHOTO'] as const)
+        await expect(
+          processor.process({ buffer: source, mimetype: 'image/png' }, kind),
+        ).rejects.toBeInstanceOf(ServiceUnavailableException);
+    } finally {
+      held.forEach((admission) => admission.release());
+      await Promise.all(held.map((admission) => admission.task));
+    }
     const result = await processor.process(
       { buffer: source, mimetype: 'image/png' },
       'STORY_PHOTO',
     );
     expect(result.map((item) => item.variant)).toEqual(['SOURCE', 'PREVIEW']);
-    expect(result[0]?.mimeType).toBe('image/webp');
-  });
-
-  it('shares one admission across avatar, story, and work processing', async () => {
-    const source = await png();
-    const held = [await holdAdmission(), await holdAdmission()];
-    await expect(
-      processor.process({ buffer: source, mimetype: 'image/png' }, 'AVATAR'),
-    ).rejects.toBeInstanceOf(ServiceUnavailableException);
-    held.forEach((admission) => admission.release());
-    await Promise.all(held.map((admission) => admission.task));
   });
 
   it('does not consume a second slot for nested pipeline validation', async () => {
@@ -85,14 +77,20 @@ describe('image processing admission', () => {
       pipelineDone();
       await outerGate;
     });
-    await pipelineDonePromise;
-    const sibling = await holdAdmission();
-    await expect(
-      withImageProcessingAdmission(async () => 'overflow'),
-    ).rejects.toBeInstanceOf(ServiceUnavailableException);
-    sibling.release();
-    await sibling.task;
-    releaseOuter();
-    await outer;
+    try {
+      await Promise.race([pipelineDonePromise, outer]);
+      const sibling = await holdAdmission();
+      try {
+        await expect(
+          withImageProcessingAdmission(async () => 'overflow'),
+        ).rejects.toBeInstanceOf(ServiceUnavailableException);
+      } finally {
+        sibling.release();
+        await sibling.task;
+      }
+    } finally {
+      releaseOuter();
+      await outer;
+    }
   });
 });

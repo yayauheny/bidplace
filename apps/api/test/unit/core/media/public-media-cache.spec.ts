@@ -20,19 +20,18 @@ const env = () =>
   });
 afterEach(() => vi.unstubAllGlobals());
 describe('public media cache', () => {
-  it('constructs only custom-domain derivative URLs', () => {
-    expect(publicMediaUrl('https://media.example.com', key)).toBe(
-      `https://media.example.com/${key}`,
-    );
-    expect(
-      publicMediaUrl('https://media.example.com', key.replace('/g1/', '/g2/')),
-    ).toContain('/p2/preview.webp');
-    expect(() =>
-      publicMediaUrl(
-        'https://media.example.com',
-        key.replace('g1/p2/preview.webp', 'source.jpeg'),
-      ),
-    ).toThrow();
+  it('constructs generation-specific HTTPS derivative URLs, never old keys or SOURCE', () => {
+    const origin = 'https://media.example.com';
+    const newer = key.replace('/g1/', '/g2/');
+    expect(publicMediaUrl(origin, key)).toBe(origin + '/' + key);
+    expect(publicMediaUrl(origin, newer)).toBe(origin + '/' + newer);
+    for (const invalid of [
+      key.replace('/g1/', '/'),
+      key.replace('g1/p2/preview.webp', 'source.jpeg'),
+    ])
+      expect(() => publicMediaUrl(origin, invalid)).toThrow();
+    expect(() => publicMediaUrl('http://media.example.com', key)).toThrow();
+    expect(() => publicMediaUrl('https://bucket.r2.dev', key)).toThrow();
   });
   it('purges exact URLs and rejects an unsuccessful Cloudflare response', async () => {
     const fetch = vi

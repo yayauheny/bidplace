@@ -19,11 +19,6 @@ describe('Figma floating dock', () => {
     ]);
   });
 
-  it('keeps four dock items without a cart', () => {
-    expect(figmaDockItemIds).not.toContain('cart');
-    expect(figmaDockItems).toHaveLength(4);
-  });
-
   it('selects search and profile from public routes', () => {
     expect(isFigmaDockItemSelected('home', '/')).toBe(true);
     expect(isFigmaDockItemSelected('search', '/search')).toBe(true);

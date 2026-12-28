@@ -255,21 +255,27 @@ describe('wave 1 isolated identity HTTP', () => {
     expect(
       (await client.post('/auth/register/email/verify', verify(otp))).status,
     ).toBe(201);
-    const stale = {
-      ...legal,
-      agreement: { ...legal.agreement, version: 'stale-version' },
-    };
-    expect(
-      (
-        await client.post('/auth/register', {
-          email,
-          password,
-          slug: 'alice-test',
-          legal: stale,
-        })
-      ).status,
-    ).toBe(409);
-    expect(await database.prisma.user.count({ where: { email } })).toBe(0);
+    for (const invalid of [
+      { ...legal, agreement: { ...legal.agreement, version: 'stale-version' } },
+      { ...legal, agreement: { confirmed: true } },
+    ]) {
+      expect(
+        (
+          await client.post('/auth/register', {
+            email,
+            password,
+            slug: 'alice-test',
+            legal: invalid,
+          })
+        ).status,
+      ).toBe(409);
+      expect(await database.prisma.user.count({ where: { email } })).toBe(0);
+      expect(
+        await database.prisma.authChallenge.findFirstOrThrow({
+          where: { email, purpose: 'REGISTER_EMAIL' },
+        }),
+      ).toMatchObject({ verifiedAt: expect.any(Date), consumedAt: null });
+    }
     const result = await client.post('/auth/register', {
       email,
       password,
@@ -294,6 +300,14 @@ describe('wave 1 isolated identity HTTP', () => {
       where: { userId },
     });
     expect(rows.length).toBe(4);
+    expect(new Set(rows.map((row) => row.documentKind))).toEqual(
+      new Set([
+        'AGREEMENT',
+        'PRIVACY_NOTICE',
+        'DATA_CONSENT',
+        'AGE_CONFIRMATION',
+      ]),
+    );
     expect(new Set(rows.map((row) => row.documentVersion))).toEqual(
       new Set([LEGAL_VERSION]),
     );
@@ -378,6 +392,7 @@ describe('wave 1 isolated identity HTTP', () => {
     const guest = new Client();
     const candidate = 'negative-registration@example.test';
     const before = mail.length;
+    const evidenceBefore = await database.prisma.legalAcceptance.count();
     for (const input of [
       { email: candidate, idempotencyKey: randomUUID() },
       { email: candidate, turnstileToken: turnstileToken('register') },
@@ -418,12 +433,12 @@ describe('wave 1 isolated identity HTTP', () => {
         (
           await guest.post('/auth/register', {
             email: candidate,
-            slug: 'negative-registration',
+            slug: 'negative-register',
             password,
             legal: invalid,
           })
         ).status,
-      ).toBeGreaterThanOrEqual(400);
+      ).toBe(400);
     }
     expect(
       await database.prisma.user.count({ where: { email: candidate } }),
@@ -431,7 +446,27 @@ describe('wave 1 isolated identity HTTP', () => {
     const proof = await database.prisma.authChallenge.findFirstOrThrow({
       where: { email: candidate, purpose: 'REGISTER_EMAIL' },
     });
+    expect(proof.verifiedAt).toBeInstanceOf(Date);
     expect(proof.consumedAt).toBeNull();
+    // Retire the valid proof before finalization; a stale continuation must not create an account or legal evidence.
+    await database.prisma.authChallenge.update({
+      where: { id: proof.id },
+      data: { consumedAt: new Date() },
+    });
+    expect(
+      (
+        await guest.post('/auth/register', {
+          email: candidate,
+          slug: 'negative-register',
+          password,
+          legal,
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      await database.prisma.user.count({ where: { email: candidate } }),
+    ).toBe(0);
+    expect(await database.prisma.legalAcceptance.count()).toBe(evidenceBefore);
   });
   it('fails trade rules closed for portfolio docs; accepts only a published synthetic version and does not overwrite evidence', async () => {
     expect((await client.get('/auth/rules')).status).toBe(503);

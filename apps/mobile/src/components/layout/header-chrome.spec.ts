@@ -8,38 +8,6 @@ import {
   hasDesktopNavigation,
 } from './header-chrome';
 
-describe('header-chrome', () => {
-  it('computes mobile create href (login vs profile)', () => {
-    const loginHref = getMobileCreateHref({
-      isAuthenticated: false,
-      sellerStatus: null,
-      returnPath: '/works',
-    });
-    expect(typeof loginHref).toBe('object');
-    if (typeof loginHref === 'object' && loginHref && 'pathname' in loginHref) {
-      expect((loginHref as { pathname: string }).pathname).toBe('/login');
-      expect(
-        (loginHref as { pathname: string; params: { redirectTo: string } })
-          .params.redirectTo,
-      ).toBe('/works');
-    }
-
-    expect(
-      getMobileCreateHref({
-        isAuthenticated: true,
-        sellerStatus: 'APPROVED',
-      }),
-    ).toBe('/products/new');
-
-    expect(
-      getMobileCreateHref({
-        isAuthenticated: true,
-        sellerStatus: 'DRAFT',
-      }),
-    ).toBe('/profile');
-  });
-});
-
 describe('shared public navigation', () => {
   it.each([
     ['web', 1023, true, false],
@@ -68,20 +36,6 @@ describe('shared public navigation', () => {
           returnPath: '/works',
         }),
       ).toBe(destination);
-      expect(
-        getMobileCreateHref({
-          isAuthenticated: true,
-          sellerStatus: null,
-          returnPath: '/profile',
-        }),
-      ).toBe('/profile');
-      expect(
-        getProfileHref({
-          isAdmin: false,
-          isAuthenticated: true,
-          returnPath: '/works',
-        }),
-      ).toBe('/account');
     },
   );
 
@@ -143,8 +97,6 @@ describe('create navigation availability', () => {
     [null, false, false, true, '/profile?intro=1'],
     ['DRAFT', false, false, false, '/profile'],
     ['PENDING_REVIEW', false, false, false, '/profile'],
-    ['DRAFT', false, false, false, '/profile'],
-    ['DRAFT', false, false, false, '/profile'],
     ['APPROVED', false, false, false, '/products/new'],
     ['SUSPENDED', false, false, false, '/cabinet'],
     [null, true, false, false, '/profile'],

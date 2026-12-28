@@ -81,15 +81,38 @@ describe('MVP media with real PostgreSQL and local object storage', () => {
     }
   });
 
-  async function seed() {
-    const user = await prisma.user.create({
+  const publicId = () => randomUUID().replace(/-/g, '').slice(0, 16);
+  const actorFor = (user: { id: string; sessionVersion: number }) => ({
+    sub: user.id,
+    sessionVersion: user.sessionVersion,
+  });
+  const uploadInput = (
+    workId: string,
+    expectedVersion: number,
+    idempotencyKey: string,
+  ) => ({
+    scope: { kind: 'work', workId } as const,
+    kind: 'WORK_PHOTO' as const,
+    expectedVersion,
+    idempotencyKey,
+  });
+  async function testUser(role: 'USER' | 'ADMIN' = 'USER') {
+    return prisma.user.create({
       data: {
         email: randomUUID() + '@example.test',
         slug: randomUUID(),
         emailVerifiedAt: new Date(),
+        role,
       },
     });
-    const actor = { sub: user.id, sessionVersion: user.sessionVersion };
+  }
+  async function rejectsStatus(operation: Promise<unknown>, status: number) {
+    await expect(operation).rejects.toMatchObject({ status });
+  }
+
+  async function seed() {
+    const user = await testUser();
+    const actor = actorFor(user);
     const author = await prisma.author.create({
       data: { userId: user.id, fullName: 'Test author', country: 'BY' },
     });
@@ -119,7 +142,7 @@ describe('MVP media with real PostgreSQL and local object storage', () => {
     const work = await prisma.work.create({
       data: {
         authorId: author.id,
-        publicId: randomUUID().replace(/-/g, '').slice(0, 16),
+        publicId: publicId(),
         categoryId: category.id,
         title: 'Work',
       },
@@ -170,38 +193,20 @@ describe('MVP media with real PostgreSQL and local object storage', () => {
   }
 
   it('resumes exact uploads, guards owner/session, atomically replaces story references, and validates reorder', async () => {
-    const { work, actor, author } = await seed();
+    const { work, actor, author, user } = await seed();
     const red = await file('red');
-    const input = {
-      scope: { kind: 'work', workId: work.id } as const,
-      kind: 'WORK_PHOTO' as const,
-      expectedVersion: 0,
-      idempotencyKey: 'one',
-    };
+    const input = uploadInput(work.id, 0, 'one');
     const first = await images.upload(actor, input, red);
     expect(first.contentVersion).toBe(1);
     const id = uploaded(first).id;
     const writes = vi.spyOn(store, 'put');
     expect(await images.upload(actor, input, red)).toEqual(first);
-    expect(writes).not.toHaveBeenCalled();
-    await expect(
-      images.upload(actor, input, await file('green')),
-    ).rejects.toMatchObject({ status: 409 });
-    const stranger = await prisma.user.create({
-      data: {
-        email: randomUUID() + '@example.test',
-        emailVerifiedAt: new Date(),
-      },
-    });
-    await expect(
-      images.upload({ sub: stranger.id, sessionVersion: 0 }, input, red),
-    ).rejects.toMatchObject({ status: 404 });
-    await expect(images.get(id, undefined, {})).rejects.toMatchObject({
-      status: 404,
-    });
-    await expect(
-      images.get(id, { sub: stranger.id, sessionVersion: 0 }, {}),
-    ).rejects.toMatchObject({ status: 404 });
+    await rejectsStatus(images.upload(actor, input, await file('green')), 409);
+
+    const stranger = actorFor(await testUser());
+    await rejectsStatus(images.upload(stranger, input, red), 404);
+    for (const viewer of [undefined, stranger])
+      await rejectsStatus(images.get(id, viewer, {}), 404);
     expect(await images.get(id, actor, { source: true })).toMatchObject({
       mimeType: 'image/webp',
     });
@@ -211,46 +216,48 @@ describe('MVP media with real PostgreSQL and local object storage', () => {
       }),
     ).toBe(2);
 
+    // A real session version change invalidates both upload replay and private media access.
+    const freshActor = actorFor(
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { sessionVersion: { increment: 1 } },
+      }),
+    );
+    await rejectsStatus(images.upload(actor, input, red), 403);
+    await rejectsStatus(images.get(id, actor, { source: true }), 404);
+    expect(await images.upload(freshActor, input, red)).toEqual(first);
+    expect(writes).not.toHaveBeenCalled();
+
     const other = await prisma.work.create({
-      data: {
-        authorId: author.id,
-        publicId: randomUUID().replace(/-/g, '').slice(0, 16),
-      },
+      data: { authorId: author.id, publicId: publicId() },
     });
-    await expect(
-      images.upload(
-        actor,
-        { ...input, scope: { kind: 'work', workId: other.id } },
-        red,
-      ),
-    ).rejects.toMatchObject({ status: 409 });
+    await rejectsStatus(
+      images.upload(freshActor, uploadInput(other.id, 0, 'one'), red),
+      409,
+    );
     await prisma.work.update({
       where: { id: work.id },
       data: { title: 'Other tab title', contentVersion: { increment: 1 } },
     });
-    await expect(images.upload(actor, input, red)).rejects.toMatchObject({
-      status: 409,
-    });
+    await rejectsStatus(images.upload(freshActor, input, red), 409);
     expect(
       await prisma.work.findUnique({ where: { id: work.id } }),
     ).toMatchObject({ title: 'Other tab title', contentVersion: 2 });
-    await expect(
+    await rejectsStatus(
       runTradeMutation(prisma, (tx) => assertStoryMedia(tx, other.id, [id])),
-    ).rejects.toMatchObject({ status: 400 });
+      400,
+    );
     await prisma.workStoryBlock.create({
       data: { workId: work.id, type: 'IMAGE', position: 0, mediaAssetId: id },
     });
-    await expect(
-      images.removeWorkImage(actor, work.id, id, 2),
-    ).rejects.toMatchObject({ status: 409 });
+    await rejectsStatus(
+      images.removeWorkImage(freshActor, work.id, id, 2),
+      409,
+    );
+
     const replaced = await images.upload(
-      actor,
-      {
-        ...input,
-        expectedVersion: 2,
-        idempotencyKey: 'replace',
-        replaceAssetId: id,
-      },
+      freshActor,
+      { ...uploadInput(work.id, 2, 'replace'), replaceAssetId: id },
       await file('green'),
     );
     const newId = uploaded(replaced).id;
@@ -261,17 +268,19 @@ describe('MVP media with real PostgreSQL and local object storage', () => {
     expect(
       await prisma.workStoryBlock.findFirst({ where: { workId: work.id } }),
     ).toMatchObject({ mediaAssetId: newId });
-    const extra = await images.upload(
-      actor,
-      { ...input, expectedVersion: 3, idempotencyKey: 'extra' },
-      await file('yellow'),
+    const extraId = uploaded(
+      await images.upload(
+        freshActor,
+        uploadInput(work.id, 3, 'extra'),
+        await file('yellow'),
+      ),
+    ).id;
+    await rejectsStatus(
+      images.reorderWorkImages(freshActor, work.id, [extraId, extraId], 4),
+      400,
     );
-    const extraId = uploaded(extra).id;
     await expect(
-      images.reorderWorkImages(actor, work.id, [extraId, extraId], 4),
-    ).rejects.toMatchObject({ status: 400 });
-    await expect(
-      images.reorderWorkImages(actor, work.id, [extraId, newId], 4),
+      images.reorderWorkImages(freshActor, work.id, [extraId, newId], 4),
     ).resolves.toEqual({ contentVersion: 5 });
     expect(
       await prisma.mediaAsset.findMany({
@@ -289,23 +298,16 @@ describe('MVP media with real PostgreSQL and local object storage', () => {
       .spyOn(store, 'put')
       .mockRejectedValueOnce(new Error('synthetic unavailable'));
     const green = await file('green');
-    const input = {
-      scope: { kind: 'work', workId: work.id } as const,
-      kind: 'WORK_PHOTO' as const,
-      expectedVersion: 0,
-      idempotencyKey: 'retry',
-    };
-    await expect(images.upload(actor, input, green)).rejects.toMatchObject({
-      status: 503,
-    });
+    const input = uploadInput(work.id, 0, 'retry');
+    await rejectsStatus(images.upload(actor, input, green), 503);
     write.mockImplementation(original);
-    const uploadedResult = await images.upload(actor, input, green);
-    const id = uploaded(uploadedResult).id;
+    const id = uploaded(await images.upload(actor, input, green)).id;
     expect(
       await prisma.mediaAsset.count({
         where: { workId: work.id, state: 'READY' },
       }),
     ).toBe(1);
+
     const local = LocalMediaObjectStore.forDatabase(db.databaseUrl);
     const source = await prisma.mediaObject.findFirstOrThrow({
       where: { assetId: id, variant: 'SOURCE' },
@@ -322,32 +324,24 @@ describe('MVP media with real PostgreSQL and local object storage', () => {
     });
     const derive = vi.spyOn(processor, 'derivative');
     write.mockClear();
-    expect(
-      (
-        await images.get(id, undefined, {
-          variant: 'FULL',
-          generation: current.generation,
-        })
-      ).mimeType,
-    ).toBe('image/webp');
-    expect(
-      (
-        await images.get(id, undefined, {
-          variant: 'PREVIEW',
-          generation: current.generation,
-        })
-      ).mimeType,
-    ).toBe('image/webp');
+    for (const variant of ['FULL', 'PREVIEW'] as const) {
+      const image = await images.get(id, undefined, {
+        variant,
+        generation: current.generation,
+      });
+      expect(image.mimeType).toBe('image/webp');
+    }
     await drain();
     expect(derive).not.toHaveBeenCalled();
     expect(write).not.toHaveBeenCalled();
     await hideWork(work.id);
-    await expect(
+    await rejectsStatus(
       images.get(id, undefined, {
         variant: 'FULL',
         generation: current.generation,
       }),
-    ).rejects.toMatchObject({ status: 404 });
+      404,
+    );
     expect(await publicImage(id)).toBeNull();
     await drain();
     await publishWork(work.id);
@@ -358,17 +352,13 @@ describe('MVP media with real PostgreSQL and local object storage', () => {
 
   it('compensates a stale PUBLIC write after hide and retries purge before declaring deletion', async () => {
     const { work, actor } = await seed();
-    const result = await images.upload(
-      actor,
-      {
-        scope: { kind: 'work', workId: work.id },
-        kind: 'WORK_PHOTO',
-        expectedVersion: 0,
-        idempotencyKey: 'stale',
-      },
-      await file('blue'),
-    );
-    const id = uploaded(result).id;
+    const id = uploaded(
+      await images.upload(
+        actor,
+        uploadInput(work.id, 0, 'stale'),
+        await file('blue'),
+      ),
+    ).id;
     await publishWork(work.id);
     const current = await prisma.mediaAsset.findUniqueOrThrow({
       where: { id },
@@ -406,57 +396,105 @@ describe('MVP media with real PostgreSQL and local object storage', () => {
       },
     );
     const delivery = lifecycle.deliverPending(30);
-    await entered;
-    const staleKey = lateKey;
-    if (!staleKey) throw new Error('test writer did not enter');
-    await hideWork(work.id);
-    // Reclamation by a second tick after the first writer lost its lease.
-    await prisma.mediaJob.updateMany({
-      where: { action: 'PUBLISH', state: 'RUNNING', object: { assetId: id } },
-      data: { leaseUntil: new Date(0) },
-    });
-    const asset = await prisma.mediaAsset.findUniqueOrThrow({ where: { id } });
-    for (let i = 0; i < 14; i++) {
-      const retired = await prisma.mediaAsset.create({
-        data: {
-          authorId: asset.authorId,
-          workId: asset.workId,
-          kind: 'STORY_PHOTO',
-          state: 'RETIRED',
-        },
+    let staleKey: string;
+    const purges = vi.spyOn(cache, 'purge');
+    try {
+      await Promise.race([
+        entered,
+        delivery.then(() => {
+          throw new Error('test writer did not enter');
+        }),
+      ]);
+      if (!lateKey) throw new Error('test writer did not enter');
+      staleKey = lateKey;
+      await hideWork(work.id);
+      // Explicit due order: reclaim the expired publisher in the first
+      // non-revoke slot. Older private cleanup must not starve public revokes.
+      expect(
+        await prisma.mediaJob.updateMany({
+          where: {
+            action: 'PUBLISH',
+            state: 'RUNNING',
+            object: { objectKey: staleKey },
+          },
+          data: { leaseUntil: new Date(0), nextAttemptAt: new Date(0) },
+        }),
+      ).toMatchObject({ count: 1 });
+      await prisma.mediaJob.updateMany({
+        where: { action: 'REVOKE', object: { assetId: id } },
+        data: { nextAttemptAt: new Date(2) },
       });
-      await prisma.mediaObject.create({
-        data: {
-          assetId: retired.id,
-          variant: 'PREVIEW',
-          tier: 'PRIVATE',
-          pipelineVersion: 'p2',
-          objectKey: `assets/${retired.id}/p2/preview.webp`,
-          state: 'DELETE_PENDING',
-          mimeType: 'image/webp',
-          byteLength: 1,
-          width: 1,
-          height: 1,
-          sha256: 'a'.repeat(64),
-          jobs: {
-            create: {
-              action: 'CLEANUP',
-              generation: 0,
-              dedupeKey: 'backlog:' + retired.id,
+      const asset = await prisma.mediaAsset.findUniqueOrThrow({
+        where: { id },
+      });
+      for (let i = 0; i < 14; i++) {
+        const retired = await prisma.mediaAsset.create({
+          data: {
+            authorId: asset.authorId,
+            workId: asset.workId,
+            kind: 'STORY_PHOTO',
+            state: 'RETIRED',
+          },
+        });
+        await prisma.mediaObject.create({
+          data: {
+            assetId: retired.id,
+            variant: 'PREVIEW',
+            tier: 'PRIVATE',
+            pipelineVersion: 'p2',
+            objectKey: `assets/${retired.id}/p2/preview.webp`,
+            state: 'DELETE_PENDING',
+            mimeType: 'image/webp',
+            byteLength: 1,
+            width: 1,
+            height: 1,
+            sha256: 'a'.repeat(64),
+            jobs: {
+              create: {
+                action: 'CLEANUP',
+                generation: 0,
+                dedupeKey: 'backlog:' + retired.id,
+                nextAttemptAt: new Date(1),
+              },
             },
           },
-        },
-      });
+        });
+      }
+      await lifecycle.deliverPending(2);
+      expect(
+        purges.mock.calls.some(([urls]) =>
+          urls.some((url) => url.includes(id)),
+        ),
+      ).toBe(true);
+      // A cleanup backlog cannot starve this work's revoke. Reclamation
+      // deliberately re-arms a revoke even if the first tick already deleted it.
+      expect(
+        await prisma.mediaJob.findFirst({
+          where: { action: 'PUBLISH', object: { objectKey: staleKey } },
+        }),
+      ).toMatchObject({ state: 'DONE' });
+      expect(
+        await prisma.mediaObject.findFirst({ where: { objectKey: staleKey } }),
+      ).toMatchObject({ state: 'DELETE_PENDING' });
+      expect(
+        await prisma.mediaJob.updateMany({
+          where: {
+            action: 'REVOKE',
+            state: 'PENDING',
+            object: { objectKey: staleKey },
+          },
+          data: { nextAttemptAt: new Date(0) },
+        }),
+      ).toMatchObject({ count: 1 });
+      await lifecycle.deliverPending(30);
+      expect(
+        await prisma.mediaObject.findFirst({ where: { objectKey: staleKey } }),
+      ).toMatchObject({ state: 'DELETED' });
+      expect(await store.head('PUBLIC', staleKey)).toBeNull();
+    } finally {
+      release();
+      await delivery;
     }
-    const purges = vi.spyOn(cache, 'purge');
-    await lifecycle.deliverPending(2);
-    expect(purges).toHaveBeenCalled(); // a cleanup backlog cannot starve the revoke
-    await lifecycle.deliverPending(30);
-    expect(
-      await prisma.mediaObject.findFirst({ where: { objectKey: staleKey } }),
-    ).toMatchObject({ state: 'DELETED' });
-    release();
-    await delivery;
     expect(
       await prisma.mediaObject.findFirst({ where: { objectKey: staleKey } }),
     ).toMatchObject({ state: 'DELETE_PENDING' });
@@ -552,53 +590,39 @@ describe('MVP media with real PostgreSQL and local object storage', () => {
       ).status,
     ).toBe(201);
     const path = '/author/works/' + work.id + '/images';
-    const makeForm = (blob: Blob, version: number) => {
-      const data = new FormData();
-      data.append('image', blob, 'photo.png');
-      data.append('expectedVersion', String(version));
-      data.append('kind', 'WORK_PHOTO');
-      return data;
+    const postImage = (client: HttpTestClient, blob: Blob, key: string) => {
+      const body = new FormData();
+      body.append('image', blob, 'photo.png');
+      body.append('expectedVersion', '0');
+      body.append('kind', 'WORK_PHOTO');
+      return client.request(path, {
+        method: 'POST',
+        headers: { 'Idempotency-Key': key },
+        body,
+      });
     };
     const red = await file('red');
-    const blob = new Blob([new Uint8Array(red.buffer)], { type: 'image/png' });
+    const png = new Blob([new Uint8Array(red.buffer)], { type: 'image/png' });
+    expect((await postImage(guest, png, 'unknown')).status).toBe(401);
     expect(
       (
-        await guest.request(path, {
-          method: 'POST',
-          headers: { 'Idempotency-Key': 'unknown' },
-          body: makeForm(blob, 0),
-        })
-      ).status,
-    ).toBe(401);
-    expect(
-      (
-        await owner.request(path, {
-          method: 'POST',
-          headers: { 'Idempotency-Key': 'bad-mime' },
-          body: makeForm(
-            new Blob([new Uint8Array(red.buffer)], { type: 'image/jpeg' }),
-            0,
-          ),
-        })
+        await postImage(
+          owner,
+          new Blob([new Uint8Array(red.buffer)], { type: 'image/jpeg' }),
+          'bad-mime',
+        )
       ).status,
     ).toBe(400);
     expect(
       (
-        await owner.request(path, {
-          method: 'POST',
-          headers: { 'Idempotency-Key': 'bad-payload' },
-          body: makeForm(
-            new Blob([Buffer.from('bad')], { type: 'image/png' }),
-            0,
-          ),
-        })
+        await postImage(
+          owner,
+          new Blob([Buffer.from('bad')], { type: 'image/png' }),
+          'bad-payload',
+        )
       ).status,
     ).toBe(400);
-    const response = await owner.request(path, {
-      method: 'POST',
-      headers: { 'Idempotency-Key': 'cover' },
-      body: makeForm(blob, 0),
-    });
+    const response = await postImage(owner, png, 'cover');
     expect(response.status).toBe(201);
     const cover = uploaded(mediaMutationSchema.parse(await response.json())).id;
     const preview = await owner.get('/images/' + cover);
@@ -609,34 +633,13 @@ describe('MVP media with real PostgreSQL and local object storage', () => {
     const other = uploaded(
       await images.upload(
         actor,
-        {
-          scope: { kind: 'work', workId: work.id },
-          kind: 'WORK_PHOTO',
-          expectedVersion: 1,
-          idempotencyKey: 'other',
-        },
+        uploadInput(work.id, 1, 'other'),
         await file('green'),
       ),
     ).id;
-    const buyer = await prisma.user.create({
-      data: {
-        email: randomUUID() + '@example.test',
-        emailVerifiedAt: new Date(),
-      },
-    });
-    const stranger = await prisma.user.create({
-      data: {
-        email: randomUUID() + '@example.test',
-        emailVerifiedAt: new Date(),
-      },
-    });
-    const admin = await prisma.user.create({
-      data: {
-        email: randomUUID() + '@example.test',
-        emailVerifiedAt: new Date(),
-        role: 'ADMIN',
-      },
-    });
+    const buyer = await testUser();
+    const stranger = await testUser();
+    const admin = await testUser('ADMIN');
     const now = new Date();
     const listing = await prisma.listing.create({
       data: {
@@ -651,7 +654,7 @@ describe('MVP media with real PostgreSQL and local object storage', () => {
     });
     await prisma.order.create({
       data: {
-        publicId: randomUUID().replace(/-/g, '').slice(0, 16),
+        publicId: publicId(),
         dealCode: '123456',
         listingId: listing.id,
         workId: work.id,
@@ -673,50 +676,29 @@ describe('MVP media with real PostgreSQL and local object storage', () => {
     });
     await images.removeWorkImage(actor, work.id, cover, 2);
     await drain();
-    const buyerActor = { sub: buyer.id, sessionVersion: 0 };
-    expect((await images.get(cover, buyerActor, {})).mimeType).toBe(
-      'image/webp',
-    );
-    expect(
-      (await images.get(cover, { sub: admin.id, sessionVersion: 0 }, {}))
-        .mimeType,
-    ).toBe('image/webp');
-    await expect(images.get(other, buyerActor, {})).rejects.toMatchObject({
-      status: 404,
-    });
-    await expect(
-      images.get(cover, buyerActor, { source: true }),
-    ).rejects.toMatchObject({ status: 404 });
-    await expect(
-      images.get(cover, { sub: stranger.id, sessionVersion: 0 }, {}),
-    ).rejects.toMatchObject({ status: 404 });
+    const buyerActor = actorFor(buyer);
+    for (const viewer of [buyerActor, actorFor(admin)])
+      expect((await images.get(cover, viewer, {})).mimeType).toBe('image/webp');
+    await rejectsStatus(images.get(other, buyerActor, {}), 404);
+    await rejectsStatus(images.get(cover, buyerActor, { source: true }), 404);
+    await rejectsStatus(images.get(cover, actorFor(stranger), {}), 404);
     expect(
       await prisma.mediaObject.findFirst({
         where: { assetId: cover, variant: 'PREVIEW', tier: 'PRIVATE' },
       }),
     ).toMatchObject({ state: 'READY' });
 
-    const input = {
-      scope: { kind: 'work', workId: work.id } as const,
-      kind: 'WORK_PHOTO' as const,
-      expectedVersion: 3,
-      idempotencyKey: 'quota',
-    };
-    await expect(
-      runTradeMutation(prisma, (tx) =>
-        assertUploadCapacity(tx, input, author.id, 10, {
-          authorBytes: 1,
-          totalBytes: 2 ** 30,
-        }),
-      ),
-    ).rejects.toMatchObject({ status: 413 });
-    await expect(
-      runTradeMutation(prisma, (tx) =>
-        assertUploadCapacity(tx, input, author.id, 10, {
-          authorBytes: 2 ** 30,
-          totalBytes: 1,
-        }),
-      ),
-    ).rejects.toMatchObject({ status: 413 });
+    const input = uploadInput(work.id, 3, 'quota');
+    for (const quota of [
+      { authorBytes: 1, totalBytes: 2 ** 30 },
+      { authorBytes: 2 ** 30, totalBytes: 1 },
+    ]) {
+      await rejectsStatus(
+        runTradeMutation(prisma, (tx) =>
+          assertUploadCapacity(tx, input, author.id, 10, quota),
+        ),
+        413,
+      );
+    }
   });
 });

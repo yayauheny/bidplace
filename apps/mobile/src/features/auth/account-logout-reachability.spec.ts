@@ -18,7 +18,6 @@ const harness = vi.hoisted(() => ({
   emailVerificationState: vi.fn(),
   getMyProfile: vi.fn(),
   listCabinetWorks: vi.fn(),
-  listSellerProfiles: vi.fn(),
 }));
 
 vi.mock('../../components/layout/PageScrollView', () => ({ PageScrollView: ({ children }: { children?: ReactNode }) => createElement('div', null, children) }));
@@ -64,7 +63,6 @@ vi.mock('../../providers/api-provider', () => ({
   useApiClient: () => ({
     sellers: { getMyProfile: harness.getMyProfile },
     portfolio: { listCabinetWorks: harness.listCabinetWorks },
-    admin: { listSellerProfiles: harness.listSellerProfiles },
     auth: {
       requestEmailVerification: harness.requestEmailVerification,
       verifyEmailVerification: vi.fn(),
@@ -126,7 +124,6 @@ vi.mock('../../components/ui', () => {
 
 import { authKeys } from '../../lib/query-cache';
 import { VerifyEmailForm } from './verify-email-form';
-import { AccountLogoutButton } from './AccountLogoutButton';
 import { AuthorCabinetScreen } from '../sellers/author-cabinet-screen';
 
 function seller(status: 'APPROVED' | 'SUSPENDED') {
@@ -178,7 +175,6 @@ afterEach(() => {
   harness.push.mockReset();
   harness.getMyProfile.mockReset();
   harness.listCabinetWorks.mockReset();
-  harness.listSellerProfiles.mockReset();
   harness.requestEmailVerification.mockReset();
   harness.emailVerificationState.mockReset();
 });
@@ -204,14 +200,6 @@ describe('account logout reachability', () => {
     });
     const view = mount(createElement(AuthorCabinetScreen));
     await until(view.container, 'Профиль ограничен');
-    expect([...view.container.querySelectorAll('button')].some((button) => button.textContent === 'Выйти')).toBe(true);
-    view.unmount();
-  });
-
-  it('shows logout on the account destination used by the admin profile', async () => {
-    harness.listSellerProfiles.mockResolvedValue({ sellerProfiles: [] });
-    const view = mount(createElement(AccountLogoutButton));
-    await until(view.container, 'Выйти');
     expect([...view.container.querySelectorAll('button')].some((button) => button.textContent === 'Выйти')).toBe(true);
     view.unmount();
   });

@@ -7,7 +7,6 @@ import {
   authNavigationDismissal,
   authNavigationTarget,
   authRouteFromLocation,
-  registerSubmission,
 } from './auth-dismissal';
 import { verificationReasonCopy, verificationSendLabel, verificationStatusCopy } from './verify-email-copy';
 import { maskEmail } from './mask-email';
@@ -196,37 +195,5 @@ describe('verification status copy', () => {
       .toBe('Новый код можно запросить через 12 с.');
     expect(verificationReasonCopy({ kind: 'code-invalidated' }, { resend: 0, pause: 0, quota: 0 }))
       .toBe('Прежний код больше не действует. Письмо не отправлено.');
-  });
-});
-
-describe('registration request', () => {
-  it('drops the repeated password before the API call', () => {
-    expect(registerSubmission({
-      email: 'author@example.com',
-      password: 'password123',
-      confirmPassword: 'password123',
-      slug: 'author',
-      agreementAccepted: true,
-      privacyAcknowledged: true,
-      dataConsentGiven: true,
-      age18Confirmed: true,
-    }, {
-      version: 'v1',
-      documents: [
-        { id: 'agreement', version: 'v1', title: 'Agreement', markdown: 'Text' },
-        { id: 'privacy', version: 'v1', title: 'Privacy', markdown: 'Text' },
-        { id: 'data-consent', version: 'v1', title: 'Consent', markdown: 'Text' },
-      ],
-    })).toEqual({
-      email: 'author@example.com',
-      password: 'password123',
-      slug: 'author',
-      legal: {
-        agreement: { confirmed: true, version: 'v1' },
-        privacy: { confirmed: true, version: 'v1' },
-        dataConsent: { confirmed: true, version: 'v1' },
-        age18Confirmed: true,
-      },
-    });
   });
 });

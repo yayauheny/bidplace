@@ -119,6 +119,8 @@ describe('real admin account controls', () => {
 
   it('applies and releases a manual hold only once, without revoking sessions', async () => {
     const user = await createUser();
+    const ordinary = await login(user);
+    const proof = await challenge(user);
     const path = `/admin/users/${user.id}/trade-block`;
     const first = await adminClient.patch(path, {
       blocked: true,
@@ -148,6 +150,21 @@ describe('real admin account controls', () => {
       (await database.prisma.user.findUniqueOrThrow({ where: { id: user.id } }))
         .sessionVersion,
     ).toBe(user.sessionVersion);
+    expect(
+      await database.prisma.user.findUniqueOrThrow({ where: { id: user.id } }),
+    ).toMatchObject({
+      status: 'ACTIVE',
+      tradeBlockedAt: expect.any(Date),
+      tradeBlockReason: 'Manual review',
+    });
+    expect(
+      (
+        await database.prisma.authChallenge.findUniqueOrThrow({
+          where: { id: proof.id },
+        })
+      ).consumedAt,
+    ).toBeNull();
+    expect((await ordinary.get('/auth/me')).status).toBe(200);
     const release = await adminClient.patch(path, {
       blocked: false,
       reason: 'Reviewed',
@@ -205,6 +222,48 @@ describe('real admin account controls', () => {
     ).toBe(403);
   });
 
+  it('refuses emergency mutations on another admin without changing their role, status, proofs or session', async () => {
+    const target = await createUser('ADMIN');
+    const proof = await challenge(target);
+    const path = `/admin/users/${target.id}`;
+    for (const response of [
+      await adminClient.patch(`${path}/status`, {
+        status: 'banned',
+        reason: 'Wrong target',
+      }),
+      await adminClient.patch(`${path}/trade-block`, {
+        blocked: true,
+        reason: 'Wrong target',
+      }),
+      await adminClient.post(`${path}/revoke-sessions`, {
+        reason: 'Wrong target',
+        idempotencyKey: randomUUID(),
+      }),
+    ])
+      expect(response.status).toBe(403);
+    expect(
+      await database.prisma.user.findUniqueOrThrow({
+        where: { id: target.id },
+      }),
+    ).toMatchObject({
+      role: 'ADMIN',
+      status: 'ACTIVE',
+      sessionVersion: target.sessionVersion,
+      tradeBlockedAt: null,
+    });
+    expect(
+      (
+        await database.prisma.authChallenge.findUniqueOrThrow({
+          where: { id: proof.id },
+        })
+      ).consumedAt,
+    ).toBeNull();
+    expect(
+      await database.prisma.auditEvent.count({
+        where: { targetId: target.id },
+      }),
+    ).toBe(0);
+  });
   it('bans even with open trade facts, suspends the author, schedules exact revokes, and never auto restores on unban', async () => {
     const user = await createUser();
     const ordinary = await login(user);
@@ -417,60 +476,92 @@ describe('real admin account controls', () => {
     expect((await ordinary.get('/auth/me')).status).toBe(401);
   });
 
-  it('rechecks a queued admin session after the shared gate before mutating the user', async () => {
-    const admin = await createUser('ADMIN');
-    const c = await login(admin);
-    const target = await createUser();
-    let release!: () => void;
-    let acquired!: () => void;
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const ready = new Promise<void>((resolve) => {
-      acquired = resolve;
-    });
-    const holder = database.prisma.$transaction(async (tx) => {
-      await lockTradeMutationGate(tx);
-      acquired();
-      await held;
-      await tx.user.update({
-        where: { id: admin.id },
-        data: { sessionVersion: { increment: 1 } },
+  it.each(['hold', 'ban', 'revoke'] as const)(
+    'rechecks a queued admin before %s after the shared gate',
+    async (action) => {
+      const admin = await createUser('ADMIN');
+      const c = await login(admin);
+      const target = await createUser();
+      const proof = await challenge(target);
+      let release!: () => void;
+      let acquired!: (pid: number) => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
       });
-    });
-    await Promise.race([ready, holder]);
-    const pending = c.patch(`/admin/users/${target.id}/trade-block`, {
-      blocked: true,
-      reason: 'Stale actor',
-    });
-    try {
-      await expect
-        .poll(
-          async () =>
-            (
-              await database.prisma.$queryRaw<
-                { waiting: boolean }[]
-              >`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted) AS waiting`
-            )[0]?.waiting,
-          { timeout: 2000 },
-        )
-        .toBe(true);
-    } finally {
-      release();
-      await holder;
-    }
-    expect((await pending).status).toBe(403);
-    expect(
-      (
+      const ready = new Promise<number>((resolve) => {
+        acquired = resolve;
+      });
+      const holder = database.prisma.$transaction(async (tx) => {
+        await lockTradeMutationGate(tx);
+        const [row] = await tx.$queryRaw<
+          { pid: number }[]
+        >`SELECT pg_backend_pid() AS pid`;
+        acquired(row!.pid);
+        await held;
+        await tx.user.update({
+          where: { id: admin.id },
+          data: { sessionVersion: { increment: 1 } },
+        });
+      });
+      const pid = await Promise.race([
+        ready,
+        holder.then(() => {
+          throw new Error('Gate released unexpectedly');
+        }),
+      ]);
+      const path = `/admin/users/${target.id}`;
+      const reason = 'Stale actor';
+      const pending =
+        action === 'hold'
+          ? c.patch(`${path}/trade-block`, { blocked: true, reason })
+          : action === 'ban'
+            ? c.patch(`${path}/status`, { status: 'banned', reason })
+            : c.post(`${path}/revoke-sessions`, {
+                reason,
+                idempotencyKey: randomUUID(),
+              });
+      try {
+        await expect
+          .poll(
+            async () =>
+              (
+                await database.prisma.$queryRaw<
+                  { waiting: boolean }[]
+                >`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted AND ${pid} = ANY(pg_blocking_pids(pg_locks.pid))) AS waiting`
+              )[0]?.waiting,
+            { timeout: 2000 },
+          )
+          .toBe(true);
+      } finally {
+        release();
+        try {
+          await holder;
+        } finally {
+          await pending;
+        }
+      }
+      expect((await pending).status).toBe(403);
+      expect(
         await database.prisma.user.findUniqueOrThrow({
           where: { id: target.id },
-        })
-      ).tradeBlockedAt,
-    ).toBeNull();
-    expect(
-      await database.prisma.auditEvent.count({
-        where: { targetId: target.id },
-      }),
-    ).toBe(0);
-  });
+        }),
+      ).toMatchObject({
+        status: 'ACTIVE',
+        sessionVersion: target.sessionVersion,
+        tradeBlockedAt: null,
+      });
+      expect(
+        (
+          await database.prisma.authChallenge.findUniqueOrThrow({
+            where: { id: proof.id },
+          })
+        ).consumedAt,
+      ).toBeNull();
+      expect(
+        await database.prisma.auditEvent.count({
+          where: { targetId: target.id },
+        }),
+      ).toBe(0);
+    },
+  );
 });

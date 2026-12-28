@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { createCommerceClient } from './commerce';
-import { createRequestContext } from './request';
+import { createCommerceClient } from '../src/commerce';
+import { createRequestContext } from '../src/request';
 
 const contacts = {
   phone: '+375291112233',

@@ -2,10 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { ApiClientError } from '@bidplace/api-client';
 
-import {
-  isPublicWorkMissing,
-  resolvePublicWorkPageState,
-} from './public-work-page-state';
+import { resolvePublicWorkPageState } from './public-work-page-state';
 
 const missingWork = new ApiClientError('Work not found', {
   kind: 'not_found',
@@ -15,13 +12,6 @@ const missingWork = new ApiClientError('Work not found', {
 const networkError = new ApiClientError('Network request failed', {
   kind: 'network',
   status: 0,
-});
-
-describe('isPublicWorkMissing', () => {
-  it('treats a 404 portfolio miss as gone, not as a retryable load failure', () => {
-    expect(isPublicWorkMissing(missingWork)).toBe(true);
-    expect(isPublicWorkMissing(networkError)).toBe(false);
-  });
 });
 
 describe('resolvePublicWorkPageState', () => {
@@ -107,5 +97,16 @@ describe('resolvePublicWorkPageState', () => {
         data: { work: { publicId: 'daliEstate1' } },
       }),
     ).toBe('ready');
+  });
+  it('hides a previously cached work after an authoritative 404, rather than displaying withdrawn content', () => {
+    expect(
+      resolvePublicWorkPageState({
+        isPending: false,
+        isFetching: false,
+        isError: true,
+        error: missingWork,
+        data: { work: { publicId: 'daliEstate1' } },
+      }),
+    ).toBe('not_found');
   });
 });

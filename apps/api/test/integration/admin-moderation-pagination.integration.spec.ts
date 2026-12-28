@@ -80,6 +80,9 @@ describe('admin current-row moderation queue', () => {
     const second = await author('Queue % artist two');
     await author('Queue regular artist');
     const route = '/admin/seller-profiles/summary';
+    expect((await new HttpTestClient(http.baseUrl).get(route)).status).toBe(
+      401,
+    );
     expect((await regular.get(route)).status).toBe(403);
     expect((await admin.get(`${route}?cursor=bad`)).status).toBe(400);
     expect((await admin.get(`${route}?limit=101`)).status).toBe(400);
@@ -91,6 +94,13 @@ describe('admin current-row moderation queue', () => {
     expect(r.headers.get('cache-control')).toContain('no-store');
     const page = adminModerationSummariesSchema.parse(await r.json());
     expect(page.items).toHaveLength(1);
+    expect(page.items[0]).toMatchObject({
+      label: expect.stringContaining('Queue %'),
+      status: 'PENDING_REVIEW',
+      contentVersion: 0,
+      author: null,
+      thumbnail: null,
+    });
     expect(page.nextCursor).not.toBeNull();
     const r2 = await admin.get(
       `${route}?limit=1&search=${encodeURIComponent('Queue %')}&cursor=${encodeURIComponent(page.nextCursor!)}`,
@@ -100,6 +110,13 @@ describe('admin current-row moderation queue', () => {
       new Set([first.id, second.id]),
     );
     expect(page2.nextCursor).toBeNull();
+    const reviewer = await account('ADMIN');
+    const priorAdmin = await signIn(reviewer);
+    await database.prisma.user.update({
+      where: { id: reviewer.id },
+      data: { role: 'USER' },
+    });
+    expect((await priorAdmin.get(route)).status).toBe(403);
   });
   it('rejects stale contentVersion and stores one current moderation reason and audit event', async () => {
     const a = await author('Stale review');

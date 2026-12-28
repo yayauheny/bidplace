@@ -4,32 +4,39 @@
 import { act, createElement, useRef, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import { createApiClient } from '@bidplace/api-client';
 
-import { ApiProvider } from '../providers/api-provider';
-import { authKeys, categoryKeys } from './query-cache';
-import { ExploreFilters } from '../features/explore/ExploreFilters';
-import { parseExploreRoute } from '../features/explore/explore-route';
-import { ProductDraftScreen } from '../features/sellers/product-draft-screen';
-import { PublicSellerScreen } from '../features/sellers/public-seller-screen';
-import { CategoriesPane } from '../features/explore/CategoriesPane';
+import { ApiProvider } from '../../../src/providers/api-provider';
+import { authKeys } from '../../../src/lib/query-cache';
+import { ExploreFilters } from '../../../src/features/explore/ExploreFilters';
+import { parseExploreRoute } from '../../../src/features/explore/explore-route';
+import { ProductDraftScreen } from '../../../src/features/sellers/product-draft-screen';
+import { PublicSellerScreen } from '../../../src/features/sellers/public-seller-screen';
+import { CategoriesPane } from '../../../src/features/explore/CategoriesPane';
 
 // Query ownership is independent of page chrome and dialogs.
-vi.mock('../components/ui/AppDialog', () => ({ AppDialog: () => null }));
-vi.mock('../features/sellers/CreatorHeader', () => ({
-  CreatorHeader: ({ profile }: { profile: { fullName: string } }) =>
-    createElement('div', null, profile.fullName),
+vi.mock('../../../src/components/ui/AppDialog', () => ({
+  AppDialog: () => null,
 }));
-vi.mock('../components/layout/PageScrollView', () => ({
+vi.mock('../../../src/features/sellers/CreatorHeader', () => ({
+  CreatorHeader: ({
+    profile,
+    toolbar,
+  }: {
+    profile: { fullName: string };
+    toolbar?: ReactNode;
+  }) => createElement('div', null, profile.fullName, toolbar),
+}));
+vi.mock('../../../src/components/layout/PageScrollView', () => ({
   PageScrollView: ({ children }: { children?: ReactNode }) =>
     createElement('div', null, children),
 }));
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
-import { waitFor } from '../testing/dom';
+import { waitFor } from '../../../src/testing/dom';
 
 const categoryId = '3c03a90b-4e8e-4a3c-8f5f-7cf4f7f3d7d1';
 const productId = '11111111-1111-4111-8111-111111111111';
@@ -73,7 +80,7 @@ const harness = vi.hoisted(() => {
   return { state, sessionUser };
 });
 
-vi.mock('../lib/api', () => ({
+vi.mock('../../../src/lib/api', () => ({
   createMobileApiClient: () => {
     const fetchImpl = harness.state.fetchImpl;
     return createApiClient({
@@ -320,7 +327,7 @@ vi.mock('expo-constants', () => ({
   default: { expoConfig: { version: '1.0.0' } },
 }));
 
-vi.mock('../providers/auth-provider', () => ({
+vi.mock('../../../src/providers/auth-provider', () => ({
   useAuth: () => ({
     user: harness.sessionUser,
     isAuthenticated: true,
@@ -329,7 +336,7 @@ vi.mock('../providers/auth-provider', () => ({
   }),
 }));
 
-vi.mock('../components/layout', () => ({
+vi.mock('../../../src/components/layout', () => ({
   AppShell: ({ children }: { children?: ReactNode }) =>
     createElement('div', null, children),
   FormPageShell: ({ children }: { children?: ReactNode }) =>
@@ -344,7 +351,7 @@ vi.mock('../components/layout', () => ({
   navigateBack: () => undefined,
 }));
 
-vi.mock('../components/ui', () => ({
+vi.mock('../../../src/components/ui', () => ({
   AppText: ({ children }: { children?: ReactNode }) =>
     createElement('span', null, children),
   AppDialog: () => null,
@@ -393,11 +400,11 @@ vi.mock('../components/ui', () => ({
   ImagePlaceholder: () => null,
 }));
 
-vi.mock('../components/figma', () => ({
+vi.mock('../../../src/components/figma', () => ({
   FigmaButton: ({ label }: { label: string }) =>
     createElement('button', { type: 'button' }, label),
-  FilterSortBar: () =>
-    createElement('div', { 'data-marker': 'filter-sort' }, 'Сортировка'),
+  FilterSortBar: ({ onPressFilter }: { onPressFilter: () => void }) =>
+    createElement('button', { onClick: onPressFilter }, 'Открыть фильтры'),
   FilterSortSheet: () => null,
   WorkCoverCardGrid: ({
     items,
@@ -413,8 +420,28 @@ vi.mock('../components/figma', () => ({
     ),
 }));
 
-vi.mock('../features/discovery/CatalogFilterSheet', () => ({
-  CatalogFilterSheet: () => null,
+vi.mock('../../../src/features/discovery/CatalogFilterSheet', () => ({
+  CatalogFilterSheet: ({
+    open,
+    sections,
+  }: {
+    open: boolean;
+    sections: Array<{
+      id: string;
+      options: Array<{ label: string; value: string }>;
+    }>;
+  }) =>
+    open
+      ? createElement(
+          'div',
+          null,
+          sections
+            .find((item) => item.id === 'category')
+            ?.options.map((option) =>
+              createElement('span', { key: option.value }, option.label),
+            ),
+        )
+      : null,
 }));
 
 const avatar =
@@ -516,9 +543,17 @@ function fixture(pathname: string) {
   return null;
 }
 const cleanups: Array<() => void> = [];
-function mountConsumer(node: ReactNode) {
+function mountConsumers(node: ReactNode) {
+  const requests: string[] = [];
+  let releaseCategories!: () => void;
+  const categoryResponse = new Promise<void>((resolve) => {
+    releaseCategories = resolve;
+  });
   harness.state.fetchImpl = async (input) => {
-    const body = fixture(new URL(String(input)).pathname);
+    const path = new URL(String(input)).pathname;
+    requests.push(path);
+    if (path === '/api/categories') await categoryResponse;
+    const body = fixture(path);
     return new Response(
       JSON.stringify(
         body ?? { code: 'not_found', message: 'Missing catalog fixture' },
@@ -552,55 +587,64 @@ function mountConsumer(node: ReactNode) {
     queryClient.clear();
     container.remove();
   });
-  return { queryClient, root: container };
+  return { requests, releaseCategories, root: container };
 }
 afterEach(() => {
   cleanups.splice(0).forEach((fn) => fn());
 });
-describe('category query identity', () => {
-  it.each([
-    {
-      consumer: 'ExploreFilters',
-      node: createElement(ExploreFilters, {
+
+it('serves Explore, Work editor and Author category controls from one concurrent directory request', async () => {
+  const consumers = [
+    [
+      'filters',
+      createElement(ExploreFilters, {
         state: parseExploreRoute({}),
         onChange: () => undefined,
         onSheetOpenChange: () => undefined,
       }),
-      readyText: 'Сортировка',
-    },
-    {
-      consumer: 'ProductDraftScreen',
-      node: createElement(ProductDraftScreen, { productId }),
-      readyText: 'Основная информация',
-    },
-    {
-      consumer: 'PublicSellerScreen',
-      node: createElement(PublicSellerScreen, { slug: 'maker-1' }),
-      readyText: 'Maker 1',
-    },
-    {
-      consumer: 'CategoriesPane',
-      node: createElement(CategoriesPane, { query: '' }),
-      readyText: 'Glass',
-    },
-  ])(
-    '$consumer keeps an active observer on categoryKeys.all',
-    async ({ node, readyText }) => {
-      const view = mountConsumer(node);
-      await waitFor(() => expect(view.root.textContent).toContain(readyText));
-      await waitFor(() =>
-        expect(view.queryClient.getQueryData(categoryKeys.all)).toEqual(
-          categoriesBody,
-        ),
-      );
-
-      const query = view.queryClient.getQueryCache().find({
-        queryKey: categoryKeys.all,
-        exact: true,
-      });
-      expect(categoryKeys.all).toEqual(['categories']);
-      expect(query?.getObserversCount()).toBeGreaterThan(0);
-      expect(query?.state.data).toEqual(categoriesBody);
-    },
+    ],
+    ['editor', createElement(ProductDraftScreen, { productId })],
+    [
+      'author',
+      createElement(PublicSellerScreen, {
+        slug: 'maker-1',
+        category: categoryId,
+      }),
+    ],
+    ['directory', createElement(CategoriesPane, { query: '' })],
+  ] as const;
+  const view = mountConsumers(
+    createElement(
+      'div',
+      null,
+      consumers.map(([name, node]) =>
+        createElement('section', { key: name, 'data-consumer': name }, node),
+      ),
+    ),
   );
+  await waitFor(() =>
+    expect(view.requests).toEqual(
+      expect.arrayContaining([
+        '/api/categories',
+        '/api/portfolio/facets',
+        '/api/seller/profile',
+        `/api/seller/products/${productId}`,
+        '/api/authors/maker-1',
+      ]),
+    ),
+  );
+  expect(
+    view.requests.filter((path) => path === '/api/categories'),
+  ).toHaveLength(1);
+  const panel = (name: string) =>
+    view.root.querySelector<HTMLElement>(`[data-consumer="${name}"]`)!;
+  act(() => panel('filters').querySelector('button')!.click());
+  await act(async () => view.releaseCategories());
+  await waitFor(() => {
+    for (const [name] of consumers)
+      expect(panel(name).textContent, name).toContain('Glass');
+  });
+  expect(
+    view.requests.filter((path) => path === '/api/categories'),
+  ).toHaveLength(1);
 });

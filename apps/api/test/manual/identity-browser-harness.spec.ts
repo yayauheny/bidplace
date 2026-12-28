@@ -14,8 +14,12 @@ import { PasswordHasherService } from '../../src/auth/password-hasher.service';
 import { ServerEnvModule } from '../../src/core/config';
 import { syntheticServerEnv } from '../../src/core/config/synthetic-server-env';
 import { ApiExceptionFilter } from '../../src/core/errors';
+import { TickService } from '../../src/core/tick/tick.service';
 import { createIntegrationDatabaseContext } from '../integration/test-database';
-import { createHttpTestApp, type HttpTestApp } from '../integration/http-test-app';
+import {
+  createHttpTestApp,
+  type HttpTestApp,
+} from '../integration/http-test-app';
 
 // Redirect ONLY the legal loader's packaged directory to scratch files. The real loader
 // still checks complete editions, unresolved placeholders and content digest; no public
@@ -57,7 +61,8 @@ describe('manual isolated browser harness', () => {
     async () => {
       const directory = process.env.BIDPLACE_BROWSER_HARNESS_DIR;
       const scope = process.env.BIDPLACE_BROWSER_HARNESS_SCOPE ?? 'identity';
-      if (scope !== 'identity' && scope !== 'portfolio') throw new Error('Choose identity or portfolio browser harness');
+      if (scope !== 'identity' && scope !== 'portfolio')
+        throw new Error('Choose identity or portfolio browser harness');
       if (
         !directory ||
         !process.env.INTEGRATION_DATABASE_URL ||
@@ -68,8 +73,14 @@ describe('manual isolated browser harness', () => {
         );
       }
       const url = new URL(process.env.INTEGRATION_DATABASE_URL);
-      if (!['localhost', '127.0.0.1'].includes(url.hostname) || !url.port || url.port === '5432')
-        throw new Error('Explicit loopback task DB on a non-default port required');
+      if (
+        !['localhost', '127.0.0.1'].includes(url.hostname) ||
+        !url.port ||
+        url.port === '5432'
+      )
+        throw new Error(
+          'Explicit loopback task DB on a non-default port required',
+        );
       const mailbox = resolve(directory, 'mail.jsonl');
       const ready = resolve(directory, 'ready.json');
       const stop = resolve(directory, 'stop');
@@ -99,6 +110,7 @@ describe('manual isolated browser harness', () => {
           DATABASE_URL: database.databaseUrl,
           CORS_ORIGIN: 'http://127.0.0.1:48181',
           TRUST_PROXY: 'true',
+          INTERNAL_TICK_SECRET: 'synthetic-internal-tick-test-key-32',
           TURNSTILE_VERIFIER: 'test',
           TURNSTILE_HOSTNAME: 'localhost',
           AUTH_MAIL_RESEND_DELAYS_SECONDS: '2,4,6',
@@ -114,16 +126,29 @@ describe('manual isolated browser harness', () => {
               displayName: 'Synthetic moderator',
               slug: 'portfolio-moderator',
               emailVerifiedAt: new Date(),
-              passwordHash: await new PasswordHasherService().hash('synthetic-portfolio-moderator-2030'),
+              passwordHash: await new PasswordHasherService().hash(
+                'synthetic-portfolio-moderator-2030',
+              ),
             },
           });
-          http = await createHttpTestApp(database.databaseUrl, envOverrides.CORS_ORIGIN, {
-            env: envOverrides,
-            port: 48184,
-            logErrors: true,
-          });
-          expect((await fetch(`${http.baseUrl}/api/health/ready`)).status).toBe(200);
-          expect((await fetch(`${http.baseUrl}/api/categories`)).status).toBe(200);
+          http = await createHttpTestApp(
+            database.databaseUrl,
+            envOverrides.CORS_ORIGIN,
+            {
+              env: envOverrides,
+              port: 48184,
+              logErrors: true,
+            },
+          );
+          // Keep this manual test independent of the production 30-second timer.
+          // Browser scenarios explicitly invoke the real, authenticated tick route.
+          http.app.get(TickService).onModuleDestroy();
+          expect((await fetch(`${http.baseUrl}/api/health/ready`)).status).toBe(
+            200,
+          );
+          expect((await fetch(`${http.baseUrl}/api/categories`)).status).toBe(
+            200,
+          );
         } else {
           const env = syntheticServerEnv(envOverrides);
           class IdentityBrowserHarness {}

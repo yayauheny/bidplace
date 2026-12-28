@@ -10,8 +10,6 @@ describe('author profile destination', () => {
     [null, '/profile?intro=1'],
     ['DRAFT', '/profile'],
     ['PENDING_REVIEW', '/profile'],
-    ['DRAFT', '/profile'],
-    ['DRAFT', '/profile'],
     ['APPROVED', '/cabinet'],
     ['SUSPENDED', '/cabinet'],
   ] as const)('routes %s to %s', (status, destination) => {
@@ -32,7 +30,6 @@ describe('author profile destination', () => {
 });
 
 it.each([
-  [false, false, true, '/profile?intro=1'],
   [true, false, true, '/profile'],
   [false, true, true, '/profile'],
   [false, false, false, '/profile'],

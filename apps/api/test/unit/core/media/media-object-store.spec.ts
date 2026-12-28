@@ -1,7 +1,10 @@
 import { S3Client } from '@aws-sdk/client-s3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { syntheticServerEnv } from '../../../../src/core/config/synthetic-server-env';
-import { S3MediaObjectStore } from '../../../../src/core/media/media-object-store';
+import {
+  LocalMediaObjectStore,
+  S3MediaObjectStore,
+} from '../../../../src/core/media/media-object-store';
 const key = 'assets/11111111-1111-4111-a111-111111111111/g1/p2/preview.webp';
 const env = () =>
   syntheticServerEnv({
@@ -45,17 +48,24 @@ describe('tiered S3 media transport', () => {
       CacheControl: 'public, max-age=0, must-revalidate, s-maxage=300',
     });
   });
-  it('rejects SOURCE and arbitrary keys in the public tier before issuing an SDK command', async () => {
+  it('rejects SOURCE in public storage and directory escape in both adapters before any SDK command', async () => {
     const send = vi
       .spyOn(S3Client.prototype, 'send')
       .mockResolvedValue(undefined);
-    const store = new S3MediaObjectStore(env());
-    await expect(
-      store.get('PUBLIC', key.replace('g1/p2/preview.webp', 'source.png')),
-    ).rejects.toThrow('SOURCE');
-    await expect(
-      store.delete('PUBLIC', '../private/source.png'),
-    ).rejects.toThrow('Invalid');
+    for (const store of [
+      new S3MediaObjectStore(env()),
+      new LocalMediaObjectStore('/tmp/unreachable-media-test-directory'),
+    ]) {
+      await expect(
+        store.get('PUBLIC', key.replace('g1/p2/preview.webp', 'source.png')),
+      ).rejects.toThrow('SOURCE');
+      await expect(
+        store.delete('PUBLIC', '../private/source.png'),
+      ).rejects.toThrow('Invalid');
+      await expect(
+        store.get('PRIVATE', '../other/source.jpeg'),
+      ).rejects.toThrow('Invalid');
+    }
     expect(send).not.toHaveBeenCalled();
   });
   it('rejects an aborted publication deadline before public writes or reads', async () => {

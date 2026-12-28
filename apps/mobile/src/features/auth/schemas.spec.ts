@@ -6,7 +6,6 @@ import { registerSubmission } from './auth-dismissal';
 import { loginFormSchema, registerFormSchema, resetPasswordFormSchema } from './schemas';
 import {
   nicknameSuggestionGenerator,
-  nicknameSuggestionSpaceSize,
 } from './unique-names-generator-adapter';
 
 describe('login form validation', () => {
@@ -51,7 +50,6 @@ describe('registration form validation', () => {
     expect(refreshed.every((suggestion) => !initial.includes(suggestion))).toBe(
       true,
     );
-    expect(nicknameSuggestionSpaceSize).toBe(49_500);
   });
 
   it.each([2, 3, 20, 21])('uses the shared new-nickname limit for %i characters', (length) => {
@@ -91,6 +89,17 @@ describe('registration form validation', () => {
         { id: 'privacy', version: 'v1', title: 'Privacy', markdown: 'Text' },
         { id: 'data-consent', version: 'v1', title: 'Consent', markdown: 'Text' },
       ],
+    });
+    expect(submission).toEqual({
+      email: 'author@example.com',
+      password: 'password123',
+      slug: 'author',
+      legal: {
+        agreement: { confirmed: true, version: 'v1' },
+        privacy: { confirmed: true, version: 'v1' },
+        dataConsent: { confirmed: true, version: 'v1' },
+        age18Confirmed: true,
+      },
     });
     expect(submission).not.toHaveProperty('confirmPassword');
     expect(submission).not.toHaveProperty('turnstileToken');

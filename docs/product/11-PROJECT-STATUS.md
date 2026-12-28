@@ -5,6 +5,42 @@
 [план запуска](../launch/README.md). Прежние записи о реализации и проверках ниже
 сохранены как история до DB-first, не подтверждение новой схемы или green сборки.
 
+## 2026-12-28 — Current MVP test quality audit
+
+**Verified locally for current W1/W2 scope; full release still Partial.**
+Consolidated redundant mocks, literal/implementation checks and repeated mobile
+cases without removing commerce/visual/security regressions that need Wave 3
+migration. Current catalog negatives assert actual status/API code and unchanged
+database state; real admin and registration HTTP tests replace weaker mocked
+duplicates. Registration fixtures now use valid input for consent/expired-proof
+failures. Replaced an actual stale VERIFY_EMAIL issuance race: reservation
+rechecks the server-captured session version under the existing auth lock
+before mail budget or challenge creation, after external Turnstile finishes.
+No production mail, schema or lock expansion.
+
+Current smoke rejects HTML/invalid JSON API responses, web authorization
+failures, invalid redirects and unsafe base URLs; synthetic negative tests
+replace a list-only assertion. Shared package tests are typechecked separately
+and do not enter build output. Current draft selectors include session,
+catalog, UUID, search and cabinet regressions; full release gate unchanged.
+
+Mobile 147 suites / 1011 tests passed (previously 150 / 1062), full lint green.
+Current API unit 256/256 (broader scope than the previous 199 checks),
+13 real current PG suites / 89 tests passed under the default configuration.
+Integration files run serially against the shared test database because
+PostgreSQL advisory locks are database-scoped, not schema-scoped; deliberate
+concurrent requests within individual cases remain concurrent. Media race
+fixtures explicitly specify due-job order and verify each durable state.
+Shared config/contracts/client/database 162 tests, Cloudflare 76 and ops 27
+passed.
+The explicit isolated `test:e2e:current` command now runs both identity and
+portfolio live flows on Chromium and WebKit (4/4 passed). Manual test harness
+disables the wall-clock timer only for that test process and explicitly invokes
+the real guarded tick route to prove pending media is invisible before actual
+publication; production scheduler unchanged. See [browser setup](../../apps/mobile/e2e/README.md).
+Whole API/legacy E2E build and typecheck remain Wave 3 blockers; no tests
+hidden to claim a full green release.
+
 ## 2026-12-28 — Wave 2: author, work, media, catalog and moderation
 
 **Verified locally for Wave 2; whole application Partial until Wave 3.**

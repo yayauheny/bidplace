@@ -16,7 +16,6 @@ import {
   isEditableProductStatus,
   listCountries,
   listingStatusSchema,
-  productWriteRequestSchema,
   portfolioWorksQuerySchema,
   portfolioWorkListItemSchema,
   portfolioDiscoveryFacetsResponseSchema,
@@ -175,21 +174,6 @@ describe('shared contracts', () => {
         publicEmail: ' AUTHOR@EXAMPLE.COM ',
       }).publicEmail,
     ).toBe('author@example.com');
-  });
-
-  it('accepts free text or partial work without requiring catalog terms', () => {
-    expect(
-      productWriteRequestSchema.safeParse({ title: 'Personal item' }).success,
-    ).toBe(true);
-    expect(
-      productWriteRequestSchema.safeParse({
-        materials: 'Clay',
-        technique: 'Oil',
-      }).success,
-    ).toBe(true);
-    expect(
-      productWriteRequestSchema.safeParse({ materialTermIds: ['old'] }).success,
-    ).toBe(false);
   });
 
   it('rejects an unknown listing leftover status', () => {

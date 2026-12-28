@@ -2,16 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   portfolioCabinetWorksQuerySchema,
   portfolioWorksQuerySchema,
-} from './portfolio';
-import {
   sellerProfileCreateRequestSchema,
   sellerProfileUpdateRequestSchema,
-} from './seller-profile';
-import {
   productWriteRequestSchema,
   productUpdateRequestSchema,
-} from './product';
-import { storyWriteRequestSchema } from './story';
+  storyWriteRequestSchema,
+} from '../src';
 
 const id = '10000000-0000-4000-8000-000000000099';
 
@@ -36,6 +32,7 @@ describe('direct catalog and drafts', () => {
     ).toBe(false);
   });
   it('accepts free-text materials and uniqueness and requires version for updates', () => {
+    expect(productWriteRequestSchema.parse({ title: 'Personal item' })).toEqual({ title: 'Personal item' });
     expect(
       productWriteRequestSchema.parse({
         materials: 'Clay',

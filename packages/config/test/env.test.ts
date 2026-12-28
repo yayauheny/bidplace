@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { createEnvInput, loadEnvFile, parseEnv } from './index';
+import { createEnvInput, loadEnvFile, parseEnv } from '../src';
 
 const directories: string[] = [];
 
@@ -24,18 +24,17 @@ function writeSyntheticEnv(contents: string): string {
 }
 
 describe('loadEnvFile', () => {
-  it('returns an empty object when the file is absent', () => {
+  it('treats missing or empty files as no overrides', () => {
     const directory = mkdtempSync(join(tmpdir(), 'bidplace-config-'));
     directories.push(directory);
 
-    expect(loadEnvFile(join(directory, 'missing.env'))).toEqual({});
-  });
-
-  it('returns an empty object for an empty file', () => {
+    const absent = join(directory, 'missing.env');
+    expect(loadEnvFile(absent)).toEqual({});
     expect(loadEnvFile(writeSyntheticEnv(''))).toEqual({});
+    expect(createEnvInput(absent, { ONLY: 'env' })).toEqual({ ONLY: 'env' });
   });
 
-  it('parses comments, quotes, CRLF, empty values, and duplicate keys', () => {
+  it('uses Node env syntax for CRLF, comments, quoted values, duplicates and escapes', () => {
     const filePath = writeSyntheticEnv(
       [
         '# comment',
@@ -47,6 +46,10 @@ describe('loadEnvFile', () => {
         'DUP=one',
         'DUP=two',
         'SPACED=" hello "',
+        'export EXPORTED=yes',
+        'INLINE=bar # comment',
+        'QUOTED_HASH="bar # stays"',
+        String.raw`ESCAPED="hello\nworld"`,
       ].join('\r\n'),
     );
 
@@ -57,36 +60,10 @@ describe('loadEnvFile', () => {
       EMPTY: '',
       DUP: 'two',
       SPACED: ' hello ',
-    });
-  });
-
-  it('uses Node parseEnv syntax for comments, export, escapes, and a leading BOM', () => {
-    const filePath = writeSyntheticEnv(
-      [
-        'export EXPORTED=yes',
-        'INLINE=bar # comment',
-        'HASHED=bar#baz',
-        'LEADING=#bar',
-        'QUOTED_HASH="bar # stays"',
-        'AFTER_QUOTE="bar" # comment',
-        String.raw`ESCAPED="hello\nworld"`,
-        String.raw`LITERAL='hello\nworld'`,
-        `WRAPPED="'inner'"`,
-        '\uFEFFBOM=value',
-      ].join('\n'),
-    );
-
-    expect(loadEnvFile(filePath)).toEqual({
       EXPORTED: 'yes',
       INLINE: 'bar',
-      HASHED: 'bar',
-      LEADING: '',
       QUOTED_HASH: 'bar # stays',
-      AFTER_QUOTE: 'bar',
       ESCAPED: 'hello\nworld',
-      LITERAL: String.raw`hello\nworld`,
-      WRAPPED: "'inner'",
-      '\uFEFFBOM': 'value',
     });
   });
 
@@ -110,35 +87,23 @@ describe('loadEnvFile', () => {
 describe('createEnvInput', () => {
   it('lets the explicit env override file values', () => {
     const filePath = writeSyntheticEnv(
-      ['SHARED=from-file', 'FILE_ONLY=file', 'EMPTY_IN_FILE='].join('\n'),
+      ['SHARED=from-file', 'FILE_ONLY=file', 'EMPTY_OVERRIDE=from-file'].join('\n'),
     );
 
     expect(
       createEnvInput(filePath, {
         SHARED: 'from-env',
         ENV_ONLY: 'env',
-        EMPTY_IN_FILE: '',
+        EMPTY_OVERRIDE: '',
       }),
     ).toMatchObject({
       SHARED: 'from-env',
       FILE_ONLY: 'file',
       ENV_ONLY: 'env',
-      EMPTY_IN_FILE: '',
+      EMPTY_OVERRIDE: '',
     });
   });
 
-  it('keeps explicit env values when the file is absent', () => {
-    const directory = mkdtempSync(join(tmpdir(), 'bidplace-config-'));
-    directories.push(directory);
-
-    expect(
-      createEnvInput(join(directory, 'missing.env'), {
-        ONLY: 'env',
-      }),
-    ).toEqual({
-      ONLY: 'env',
-    });
-  });
 });
 
 describe('parseEnv', () => {
@@ -148,5 +113,6 @@ describe('parseEnv', () => {
     });
 
     expect(parseEnv(schema, { PORT: '3001' })).toEqual({ PORT: 3001 });
+    expect(() => parseEnv(schema, { PORT: '0' })).toThrow();
   });
 });

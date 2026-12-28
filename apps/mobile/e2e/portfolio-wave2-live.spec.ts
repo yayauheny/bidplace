@@ -32,6 +32,35 @@ test('current author and work: save, resume, return, publish and safely withdraw
     target.getByRole('button', { name, exact: true });
   const request = (target: BrowserContext, path: string) =>
     target.request.get(`${e2eApiBaseURL}${path}`);
+  // The isolated portfolio harness disables its periodic timer. Exercise the real
+  // private tick route, not a mock or wall-clock race, before checking publication.
+  const publishPendingMedia = async (target: BrowserContext) => {
+    const response = await target.request.post(
+      `${e2eApiBaseURL}/api/internal/tick`,
+      {
+        headers: { 'X-Internal-Tick': 'synthetic-internal-tick-test-key-32' },
+      },
+    );
+    expect(response.status()).toBe(200);
+    const result = await response.json();
+    expect(result.skipped).toBe(false);
+    expect(result.jobs).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: 'media',
+          processed: expect.any(Number),
+          failed: false,
+        }),
+      ]),
+    );
+    expect(
+      result.jobs.every((job: { failed: boolean }) => job.failed === false),
+    ).toBe(true);
+    expect(
+      result.jobs.find((job: { name: string }) => job.name === 'media')
+        .processed,
+    ).toBeGreaterThan(0);
+  };
   const success = async (
     target: Page,
     path: string,
@@ -173,6 +202,13 @@ test('current author and work: save, resume, return, publish and safely withdraw
           return (await result.json()).sellerProfile.status;
         })
         .toBe('APPROVED');
+      expect((await request(visitor, `/api/authors/${slug}`)).status()).toBe(
+        404,
+      );
+      await publishPendingMedia(visitor);
+      expect((await request(visitor, `/api/authors/${slug}`)).status()).toBe(
+        200,
+      );
     });
     let workId = '',
       publicId = '',
@@ -330,15 +366,13 @@ test('current author and work: save, resume, return, publish and safely withdraw
             .click(),
         'PATCH',
       );
-      await expect
-        .poll(
-          async () => {
-            const response = await request(visitor, `/api/works/${publicId}`);
-            return response.status();
-          },
-          { timeout: 20000 },
-        )
-        .toBe(200);
+      expect((await request(visitor, `/api/works/${publicId}`)).status()).toBe(
+        404,
+      );
+      await publishPendingMedia(visitor);
+      expect((await request(visitor, `/api/works/${publicId}`)).status()).toBe(
+        200,
+      );
     });
     await test.step('Guest sees approved work, history and author; withdrawal immediately denies direct reads', async () => {
       await guest.goto(`/works/${publicId}`);

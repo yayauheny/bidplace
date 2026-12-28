@@ -10,7 +10,6 @@ import {
   productWizardStep,
   productWizardStepOneIncompleteMessage,
   resolveProductWizardStep,
-  shouldRewriteProductWizardStepParam,
 } from './product-draft-wizard';
 
 const noProduct = createProductWizardDraft(null);
@@ -62,34 +61,37 @@ describe('product draft wizard accessibility', () => {
     ).toBe(productWizardStep.images);
   });
 
-  it('opens all steps when a draft has at least one image', () => {
+  it('opens every step after a saved image, while an unfinished upload blocks later steps', () => {
     expect(
-      canOpenProductWizardStep(productWizardStep.story, productWithImages),
-    ).toBe(true);
-    expect(
-      canOpenProductWizardStep(productWizardStep.review, productWithImages),
-    ).toBe(true);
+      resolveProductWizardStep(productWizardStep.about, productWithImages),
+    ).toBe(productWizardStep.about);
     expect(highestOpenableProductWizardStep(productWithImages)).toBe(
       productWizardStep.review,
     );
     expect(
       resolveProductWizardStep(productWizardStep.review, productWithImages),
     ).toBe(productWizardStep.review);
-  });
-
-  it('keeps later steps openable after requesting an earlier step', () => {
+    for (const step of [
+      productWizardStep.images,
+      productWizardStep.story,
+      productWizardStep.review,
+    ]) {
+      expect(canOpenProductWizardStep(step, productWithImages)).toBe(true);
+    }
     expect(
-      resolveProductWizardStep(productWizardStep.about, productWithImages),
-    ).toBe(productWizardStep.about);
+      canOpenProductWizardStep(
+        productWizardStep.story,
+        productWithImages,
+        true,
+      ),
+    ).toBe(false);
     expect(
-      canOpenProductWizardStep(productWizardStep.images, productWithImages),
-    ).toBe(true);
-    expect(
-      canOpenProductWizardStep(productWizardStep.story, productWithImages),
-    ).toBe(true);
-    expect(
-      canOpenProductWizardStep(productWizardStep.review, productWithImages),
-    ).toBe(true);
+      canOpenProductWizardStep(
+        productWizardStep.review,
+        productWithImages,
+        true,
+      ),
+    ).toBe(false);
   });
 
   it('parses URL step params without treating them as already resolved', () => {
@@ -116,24 +118,6 @@ describe('product draft wizard accessibility', () => {
     expect(resolveProductWizardStep(99, productWithoutImages)).toBe(
       productWizardStep.images,
     );
-  });
-
-  it('rewrites URL params that do not match the resolved current step', () => {
-    expect(
-      shouldRewriteProductWizardStepParam('99', productWizardStep.review),
-    ).toBe(true);
-    expect(
-      shouldRewriteProductWizardStepParam('04', productWizardStep.review),
-    ).toBe(true);
-    expect(
-      shouldRewriteProductWizardStepParam('abc', productWizardStep.about),
-    ).toBe(true);
-    expect(
-      shouldRewriteProductWizardStepParam('4', productWizardStep.review),
-    ).toBe(false);
-    expect(
-      shouldRewriteProductWizardStepParam(undefined, productWizardStep.about),
-    ).toBe(true);
   });
 
   it('builds the creation-flow product href without inventing extra params', () => {
