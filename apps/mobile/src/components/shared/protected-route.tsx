@@ -5,9 +5,19 @@ import {
   useSegments,
   type Href,
 } from 'expo-router';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
 
 import { logInfrastructureError } from '../../errors';
+import {
+  getBrowserLocation,
+  subscribeBrowserLocation,
+} from '../../lib/browser-history-guard';
 import { AppShell } from '../layout';
 import { InfrastructurePageStatus } from './InfrastructurePageStatus';
 import { useAuth } from '../../providers/auth-provider';
@@ -49,7 +59,7 @@ type BrowserTarget = { href: string; index: number | null };
 
 function currentBrowserTarget(
   owner: ProtectedRouteProps['ownerSegment'],
-  location: Location | null,
+  location: URL | Location | null,
 ): BrowserTarget | null {
   if (!location || !ownsPath(owner, location.pathname)) return null;
   const state = window.history.state as { index?: unknown } | null;
@@ -75,17 +85,19 @@ export function ProtectedRoute({
   // A protected nested Stack cannot mount until auth is resolved. Expo may
   // replace the requested deep link with its default child while /auth/me is
   // pending. Keep the requested URL for this layout and history entry only.
-  const browserLocation =
-    typeof window !== 'undefined' &&
-    typeof window.history?.replaceState === 'function' &&
-    typeof window.location?.pathname === 'string'
-      ? window.location
-      : null;
-  const browserTarget = currentBrowserTarget(ownerSegment, browserLocation);
+  const browserHref = useSyncExternalStore(
+    subscribeBrowserLocation,
+    getBrowserLocation,
+    () => null,
+  );
+  const browserTarget = currentBrowserTarget(
+    ownerSegment,
+    browserHref ? new URL(browserHref) : null,
+  );
   const requested = useRef(browserTarget);
-  if (!browserTarget) {
-    requested.current = null;
-  } else if (requested.current) {
+  if (!browserTarget || !requested.current) {
+    requested.current = browserTarget;
+  } else {
     // Expo's bootstrap replace preserves the history guard's entry index.
     // A user navigation to another entry must not inherit the old target.
     if (requested.current.index === null) {
@@ -98,14 +110,14 @@ export function ProtectedRoute({
     }
   }
   useEffect(() => {
-    if (!browserLocation || !requested.current) return;
+    if (!getBrowserLocation()) return;
     const onTraversal = () => {
       if (requested.current)
-        requested.current = currentBrowserTarget(ownerSegment, browserLocation);
+        requested.current = currentBrowserTarget(ownerSegment, window.location);
     };
     window.addEventListener('popstate', onTraversal);
     return () => window.removeEventListener('popstate', onTraversal);
-  }, [browserLocation, ownerSegment]);
+  }, [ownerSegment]);
   const pageStatus =
     !auth.ready || refreshing
       ? 'loading'
@@ -147,7 +159,7 @@ export function ProtectedRoute({
   const adminDenied = requireAdmin && !auth.canModerate;
   // A stale outgoing layout must not redirect a different browser page.
   // Native continues to use Expo's focus-aware Redirect.
-  if ((access !== 'allow' || adminDenied) && browserLocation && !browserTarget)
+  if ((access !== 'allow' || adminDenied) && browserHref && !browserTarget)
     return null;
 
   if (access === 'login') {

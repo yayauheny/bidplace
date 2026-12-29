@@ -83,6 +83,7 @@ function Capture({ ownerSegment }: { ownerSegment: Owner }) {
   logout = auth.logout;
   return createElement(ProtectedRoute, {
     ownerSegment,
+    requireVerifiedEmail: ownerSegment === '(seller)',
     children: createElement('div', null, 'private-cabinet'),
   });
 }
@@ -135,10 +136,41 @@ afterEach(() => {
 });
 
 describe('AuthProvider initial protected destination', () => {
+  it('resumes the verification redirect when web history commits the protected destination after render', async () => {
+    const queryClient = createAppQueryClient();
+    const unverified = { ...user, emailVerifiedAt: null };
+    harness.me.mockResolvedValue({ user: unverified });
+    harness.pathname = '/profile';
+    harness.segments = ['(seller)', 'profile'];
+    const view = mount(queryClient, '(seller)', '/login');
+    try {
+      await flush();
+      expect(queryClient.getQueryData(authKeys.session)).toEqual(unverified);
+      expect(view.container.querySelector('[data-redirect]')).toBeNull();
+      expect(view.container.textContent).not.toContain('private-cabinet');
+      // Expo commits its soft navigation to history after mounting the layout.
+      act(() => window.history.replaceState(null, '', '/profile?step=photo'));
+      const redirect = view.container.querySelector('[data-redirect]');
+      expect(redirect?.getAttribute('data-redirect')).toBe(
+        '/verify-email?redirectTo=%2Fprofile%3Fstep%3Dphoto',
+      );
+      expect(view.container.textContent).not.toContain('private-cabinet');
+    } finally {
+      view.unmount();
+      queryClient.clear();
+    }
+  });
+
   it.each([
     {
       owner: '(seller)',
       wanted: '/profile?step=photo',
+      normalized: '/cabinet',
+    },
+    {
+      owner: '(seller)',
+      initial: '/login',
+      wanted: '/profile?from=login',
       normalized: '/cabinet',
     },
     { owner: '(seller)', wanted: '/products/new', normalized: '/cabinet' },
@@ -155,12 +187,13 @@ describe('AuthProvider initial protected destination', () => {
     },
   ] satisfies Array<{
     owner: Owner;
+    initial?: string;
     wanted: string;
     normalized: string;
     traversed?: string;
   }>)(
     'preserves the protected destination through Expo bootstrap rewrites: $wanted',
-    async ({ owner, wanted, normalized, traversed }) => {
+    async ({ owner, initial, wanted, normalized, traversed }) => {
       const queryClient = createAppQueryClient();
       harness.pathname = wanted.split('?')[0]!;
       harness.segments = [owner];
@@ -171,8 +204,11 @@ describe('AuthProvider initial protected destination', () => {
             deny = reject;
           }),
       );
-      const view = mount(queryClient, owner, wanted);
+      const view = mount(queryClient, owner, initial ?? wanted);
       try {
+        if (initial) {
+          act(() => window.history.replaceState(null, '', wanted));
+        }
         expect(view.container.textContent).not.toContain('private-cabinet');
         // While auth is still pending, Expo replaced the requested path with
         // the first nested child, without creating a new browser entry.

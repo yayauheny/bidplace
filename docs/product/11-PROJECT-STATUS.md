@@ -5,6 +5,10 @@
 [план запуска](../launch/README.md). Прежние записи о реализации и проверках ниже
 сохранены как история до DB-first, не подтверждение новой схемы или green сборки.
 
+## 2026-12-29 — Unverified login to a protected destination
+
+**Implemented:** a signed-in user without a verified email who follows a login return link to `/profile` reaches the verification form without a page reload, with the original protected destination retained. `ProtectedRoute` subscribes to committed browser locations through the existing history owner; stale outgoing layouts still cannot redirect an unrelated page. No server permissions, stored data or native route policy changed. The soft-navigation failure recorded in the test-consolidation entry below is resolved.
+
 ## 2026-12-29 — Focused test consolidation
 
 **Implemented:** merged duplicate mobile header, dialog, icon and presentation checks into owner suites (84 → 55 targeted cases). Disabled providers are checked through the rendered login and must not start a provider request. Auth protocol/form/nickname coverage (90 → 83 targeted cases) retains stale-response and clock boundaries, replay versus new code, failed delivery/read retry, historical non-writable nicknames and invalidated old codes; shared synthetic fixtures stay in `test/support`. No runtime rules, timeouts, dependencies or API changed. **Needs verification:** the existing legacy unverified-login redirect can stay at `/profile` until reload in both browser engines; retain its route assertion and repair the navigation separately. Direct verification-page probes are not a pass of that route.

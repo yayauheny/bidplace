@@ -71,6 +71,27 @@ function locationHref() {
   return `${window.location.pathname}${window.location.search}${window.location.hash}`;
 }
 
+const locationListeners = new Set<() => void>();
+
+// pushState and replaceState change the URL without firing popstate.
+export function subscribeBrowserLocation(listener: () => void) {
+  if (!hasBrowserHistory()) return () => {};
+  locationListeners.add(listener);
+  window.addEventListener('popstate', listener);
+  return () => {
+    locationListeners.delete(listener);
+    window.removeEventListener('popstate', listener);
+  };
+}
+
+export function getBrowserLocation() {
+  return hasBrowserHistory() ? window.location.href : null;
+}
+
+function notifyLocation() {
+  for (const listener of locationListeners) listener();
+}
+
 function stampCurrent(index: number) {
   if (!nativeReplace) return;
   const current = window.history.state;
@@ -166,6 +187,7 @@ export function ensureBrowserHistoryGuard() {
       url,
     );
     remember(historyId(), next);
+    notifyLocation();
   };
   window.history.replaceState = (data, unused, url) => {
     const current = window.history.state;
@@ -182,6 +204,7 @@ export function ensureBrowserHistoryGuard() {
       url,
     );
     remember(id, index);
+    notifyLocation();
   };
   window.addEventListener('popstate', onPopState, true);
 }

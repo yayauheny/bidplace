@@ -26,6 +26,7 @@ export async function openUnverifiedAccount(
   await page.getByLabel('Пароль', { exact: true }).fill(buyer.password);
   await page.getByRole('button', { name: 'Войти', exact: true }).click();
   await expect(page).toHaveURL(/\/verify-email\?/);
+  expect(new URL(page.url()).searchParams.get('redirectTo')).toBe('/profile');
   await expect(page.getByText('Код ещё не отправлен.', { exact: true })).toBeVisible();
 }
 

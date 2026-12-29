@@ -5,6 +5,10 @@
 Полный прежний журнал, включая ограничения ранних экранов:
 история.
 
+## 2026-12-29 — Email verification after login
+
+An unverified user returning to a protected profile sees the existing verification form immediately instead of a blank page until reload. The return link is preserved; no change to layout, copy or verification rules.
+
 ## 2026-12-29 — Private list recovery
 
 In “Сделки” an unavailable history no longer hides open orders. In “Сделки и жалобы” a failed next page keeps confirmed rows visible with a retry action; decisions on stale complaints stay unavailable. Initial loading, empty and denied states are distinct. An authoritative shared permission denial removes both queues and selected details, offers one access recheck and does not sign the actor out. A fresh admin role restores ordinary moderation independently of email verification; order details wait for their own fresh read. No change to desktop geometry, the design system or the moderation flow.
