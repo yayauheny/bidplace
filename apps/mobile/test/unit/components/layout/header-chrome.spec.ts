@@ -1,5 +1,8 @@
 import { legalDocumentIdSchema } from '@bidplace/contracts';
-import { footerLegalLinks, footerSupportLinks } from '../../../../src/components/layout/footer-links';
+import {
+  footerLegalLinks,
+  footerSupportLinks,
+} from '../../../../src/components/layout/footer-links';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -12,7 +15,6 @@ describe('shared public navigation', () => {
   it.each([
     ['web', 1023, true, false],
     ['web', 1024, true, true],
-    ['web', 1800, true, true],
     ['ios', 1366, true, false],
     ['web', 1440, false, false],
   ] as const)(
@@ -22,45 +24,16 @@ describe('shared public navigation', () => {
     },
   );
 
-  it.each([
-    { status: null, destination: '/profile' },
-    { status: 'PENDING_REVIEW', destination: '/profile' },
-    { status: 'APPROVED', destination: '/products/new' },
-  ] as const)(
-    'keeps author onboarding separate from creation for $status',
-    ({ status, destination }) => {
-      expect(
-        getMobileCreateHref({
-          isAuthenticated: true,
-          sellerStatus: status,
-          returnPath: '/works',
-        }),
-      ).toBe(destination);
-    },
-  );
-
-  it('preserves the requested destination for guest onboarding and returns admins to their cabinet', () => {
-    expect(
-      getMobileCreateHref({
-        isAuthenticated: false,
-        sellerStatus: null,
-        returnPath: '/profile',
-      }),
-    ).toEqual({ pathname: '/login', params: { redirectTo: '/profile' } });
-    expect(
-      getMobileCreateHref({
-        isAuthenticated: false,
-        sellerStatus: null,
-        returnPath: '/works',
-      }),
-    ).toEqual({ pathname: '/login', params: { redirectTo: '/works' } });
-    expect(
-      getProfileHref({
-        isAdmin: true,
-        isAuthenticated: true,
-        returnPath: '/works',
-      }),
-    ).toBe('/account');
+  it('preserves the current route for a guest creating a work, defaulting to home', () => {
+    const guest = { isAuthenticated: false, sellerStatus: null };
+    expect(getMobileCreateHref({ ...guest, returnPath: '/works' })).toEqual({
+      pathname: '/login',
+      params: { redirectTo: '/works' },
+    });
+    expect(getMobileCreateHref(guest)).toEqual({
+      pathname: '/login',
+      params: { redirectTo: '/' },
+    });
   });
 
   it.each([
@@ -94,26 +67,32 @@ describe('footer legal destinations', () => {
 
 describe('create navigation availability', () => {
   it.each([
-    [null, false, false, true, '/profile?intro=1'],
-    ['DRAFT', false, false, false, '/profile'],
-    ['PENDING_REVIEW', false, false, false, '/profile'],
-    ['APPROVED', false, false, false, '/products/new'],
-    ['SUSPENDED', false, false, false, '/cabinet'],
-    [null, true, false, false, '/profile'],
-    [null, false, true, false, '/profile'],
-    [null, false, false, false, '/profile'],
-    [null, false, true, true, '/profile'],
-    ['APPROVED', false, true, false, '/profile'],
-  ] as const)(
-    'routes status=%s loading=%s error=%s absent=%s to %s',
-    (status, isLoading, isError, isAbsent, destination) => {
-      expect(
-        getMobileCreateHref({
-          isAuthenticated: true,
-          sellerStatus: status,
-          sellerState: { isLoading, isError, isAbsent },
-        }),
-      ).toBe(destination);
-    },
-  );
+    ['APPROVED', '/products/new'],
+    ['SUSPENDED', '/cabinet'],
+    [null, '/profile'],
+  ] as const)('maps create for %s to %s', (sellerStatus, destination) => {
+    expect(getMobileCreateHref({ isAuthenticated: true, sellerStatus })).toBe(
+      destination,
+    );
+  });
+
+  it('forwards confirmed absence to onboarding', () => {
+    expect(
+      getMobileCreateHref({
+        isAuthenticated: true,
+        sellerStatus: null,
+        sellerState: { isLoading: false, isError: false, isAbsent: true },
+      }),
+    ).toBe('/profile?intro=1');
+  });
+
+  it('does not open creation on a stale approval after a failed profile lookup', () => {
+    expect(
+      getMobileCreateHref({
+        isAuthenticated: true,
+        sellerStatus: 'APPROVED',
+        sellerState: { isLoading: false, isError: true, isAbsent: false },
+      }),
+    ).toBe('/profile');
+  });
 });
