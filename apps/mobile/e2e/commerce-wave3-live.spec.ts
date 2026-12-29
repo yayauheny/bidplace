@@ -284,6 +284,15 @@ test('seller lists a work, participants settle a purchase and an auction without
         }
         await route.continue();
       });
+      const quoteUrl = `${e2eApiBaseURL}/api/works/${fixture.auction.publicId}/lot`;
+      let releaseQuote!: () => void;
+      const heldQuote = new Promise<void>((resolve) => {
+        releaseQuote = resolve;
+      });
+      await buyer.page.route(quoteUrl, async (route) => {
+        await heldQuote;
+        await route.continue();
+      });
       const refused = buyer.page.waitForResponse(
         (r) => r.url() === bidsUrl && r.request().method() === 'POST',
       );
@@ -292,13 +301,19 @@ test('seller lists a work, participants settle a purchase and an auction without
         code: 'BID_TOO_LOW',
       });
       await buyer.page.unroute(bidsUrl);
-      await expect(sheet.getByRole('alert')).toHaveText(
-        'Ставка ниже минимальной.',
-      );
+      try {
+        await expect(sheet.getByRole('alert')).toHaveText(
+          'Ставка ниже минимальной.',
+        );
+        await expect(
+          sheet.getByRole('button', { name: /^Сделать ставку/ }),
+        ).toBeDisabled();
+      } finally {
+        releaseQuote();
+      }
       await expect(field).toHaveValue(displayed);
-      await expect(field).toHaveAccessibleDescription(
-        'Минимальная ставка: 10,50 BYN.',
-      );
+      await expect(field).toHaveAccessibleDescription('Минимум: 10,50 BYN.');
+      await expect(sheet.getByRole('alert')).toHaveCount(0);
       await buyer.page.screenshot({
         path: info.outputPath('bid-quote-error.png'),
       });

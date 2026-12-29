@@ -1,6 +1,11 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useState, type ReactNode } from 'react';
+import { getApiErrorCode } from '@bidplace/api-client';
 import { View } from 'react-native';
-import { COMMERCE_LIMITS, type PublicLot } from '@bidplace/contracts';
+import {
+  ApiErrorCode,
+  COMMERCE_LIMITS,
+  type PublicLot,
+} from '@bidplace/contracts';
 
 import { designTokens } from '@bidplace/design-tokens';
 
@@ -73,7 +78,19 @@ function BidForm({
   const [confirming, setConfirming] = useState(false);
   // A higher live quote never changes the amount the buyer actually typed.
   const parsed = parseMoneyInput(draft, lot.currency);
-  const fieldError = amountError(parsed, minimum, lot.currency);
+  const rejectedQuote = getApiErrorCode(error) === ApiErrorCode.BID_TOO_LOW;
+  const clearRefusedQuote = useEffectEvent(() => {
+    if (rejectedQuote) onClearError();
+  });
+  // Only a new server quote (or an explicit edit) releases its rejection.
+  useEffect(() => {
+    clearRefusedQuote();
+  }, [lot.serverNow]);
+  const fieldError =
+    amountError(parsed, minimum, lot.currency) ??
+    (rejectedQuote
+      ? 'Дождитесь нового минимума или измените сумму.'
+      : undefined);
   const stepFrom = parsed ?? minimum;
   const message = commerceActionError(error, 'Не удалось отправить ставку.');
   const stepText = majorText(step);
@@ -174,8 +191,7 @@ function amountError(
 ) {
   if (amount === null)
     return 'Введите сумму числом: не более двух знаков после запятой.';
-  if (amount < minimum)
-    return `Минимальная ставка: ${formatMoney(minimum, currency)}.`;
+  if (amount < minimum) return `Минимум: ${formatMoney(minimum, currency)}.`;
   if (amount > COMMERCE_LIMITS.maxAmountMinor)
     return `Максимальная ставка: ${formatMoney(COMMERCE_LIMITS.maxAmountMinor, currency)}.`;
 }
