@@ -318,7 +318,14 @@ test('changing the verification address invalidates the old code and does not se
   await expect(page.getByText('Прежний код больше не действует. Письмо не отправлено.', { exact: true })).toBeVisible();
   expect(await localTestMailHas(replacement, 'code')).toBe(false);
   await page.getByLabel('Код из письма').fill(code);
+  const verification = page.waitForResponse(
+    (response) => response.url() === `${e2eApiBaseURL}/api/auth/email/verify`
+      && response.request().method() === 'POST',
+  );
   await page.getByRole('button', { name: 'Завершить', exact: true }).click();
+  const rejected = await verification;
+  expect(rejected.status()).toBe(403);
+  expect(await rejected.json()).toMatchObject({ code: 'OTP_INVALID' });
   await expect(page.getByLabel('Код из письма')).toHaveValue(code);
-  await expect(page.getByText('Срок этого кода истёк.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Код не подошёл. Измените его, затем повторите проверку.', { exact: true })).toBeVisible();
 });
