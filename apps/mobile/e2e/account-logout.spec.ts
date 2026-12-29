@@ -13,6 +13,20 @@ test('guest does not see logout', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Выйти' })).toHaveCount(0);
 });
 
+test('fresh guest deep links preserve the actual protected destination', async ({
+  page,
+}) => {
+  for (const target of [
+    '/profile?step=photo',
+    '/products/new',
+    '/account/settings',
+  ]) {
+    await page.goto(target);
+    await expect(page).toHaveURL(/\/login/);
+    expect(new URL(page.url()).searchParams.get('redirectTo')).toBe(target);
+  }
+});
+
 test('approved author logout leaves the cabinet and a later visit requires auth', async ({
   browser,
 }) => {

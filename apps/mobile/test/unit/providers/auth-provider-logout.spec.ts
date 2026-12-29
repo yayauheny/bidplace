@@ -4,11 +4,13 @@
 import { act, createElement, type ComponentProps, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ApiClientError } from '@bidplace/api-client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { flush } from '../../support/dom';
 
 import { authKeys } from '../../../src/lib/query-cache';
+import { createAppQueryClient } from '../../../src/lib/query-client';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -85,8 +87,12 @@ function Capture({ ownerSegment }: { ownerSegment: Owner }) {
   });
 }
 
-function mount(queryClient: QueryClient, ownerSegment: Owner = '(seller)') {
-  window.history.replaceState(null, '', harness.pathname);
+function mount(
+  queryClient: QueryClient,
+  ownerSegment: Owner = '(seller)',
+  initialHref = harness.pathname,
+) {
+  window.history.replaceState({ index: 3 }, '', initialHref);
   const container = document.createElement('div');
   document.body.append(container);
   const root: Root = createRoot(container);
@@ -126,6 +132,87 @@ afterEach(() => {
   harness.pathname = '/cabinet';
   harness.segments = ['(seller)', 'cabinet'];
   window.history.replaceState(null, '', '/');
+});
+
+describe('AuthProvider initial protected destination', () => {
+  it.each([
+    {
+      owner: '(seller)',
+      wanted: '/profile?step=photo',
+      normalized: '/cabinet',
+    },
+    { owner: '(seller)', wanted: '/products/new', normalized: '/cabinet' },
+    {
+      owner: '(account)',
+      wanted: '/account/settings',
+      normalized: '/account/contacts',
+    },
+    {
+      owner: '(seller)',
+      wanted: '/profile?step=photo',
+      normalized: '/cabinet',
+      traversed: '/products/new',
+    },
+  ] satisfies Array<{
+    owner: Owner;
+    wanted: string;
+    normalized: string;
+    traversed?: string;
+  }>)(
+    'preserves the protected destination through Expo bootstrap rewrites: $wanted',
+    async ({ owner, wanted, normalized, traversed }) => {
+      const queryClient = createAppQueryClient();
+      harness.pathname = wanted.split('?')[0]!;
+      harness.segments = [owner];
+      let deny!: (error: unknown) => void;
+      harness.me.mockImplementation(
+        () =>
+          new Promise((_resolve, reject) => {
+            deny = reject;
+          }),
+      );
+      const view = mount(queryClient, owner, wanted);
+      try {
+        expect(view.container.textContent).not.toContain('private-cabinet');
+        // While auth is still pending, Expo replaced the requested path with
+        // the first nested child, without creating a new browser entry.
+        window.history.replaceState({ index: 3 }, '', normalized);
+        harness.pathname = '/';
+        view.render();
+        if (traversed) {
+          window.history.replaceState({ index: 2 }, '', traversed);
+          window.dispatchEvent(
+            new PopStateEvent('popstate', { state: { index: 2 } }),
+          );
+          view.render();
+          window.history.replaceState({ index: 2 }, '', normalized);
+          view.render();
+        }
+
+        await act(async () => {
+          deny(
+            new ApiClientError('Unauthorized', {
+              kind: 'unauthorized',
+              status: 401,
+            }),
+          );
+        });
+        for (let attempt = 0; attempt < 8; attempt += 1) {
+          if (view.container.querySelector('[data-redirect]')) break;
+          await flush();
+        }
+        const redirect = view.container.querySelector('[data-redirect]');
+        expect(redirect?.getAttribute('data-redirect')).toBe('/login');
+        expect(redirect?.getAttribute('data-redirect-to')).toBe(
+          traversed ?? wanted,
+        );
+        expect(view.container.textContent).not.toContain('private-cabinet');
+      } finally {
+        view.unmount();
+        queryClient.clear();
+      }
+    },
+  );
 });
 
 describe('AuthProvider.logout', () => {
