@@ -8,6 +8,7 @@ import {
 import type { Prisma } from '@bidplace/database';
 import { lockTradeMutationGate, PrismaService } from '../../src/core/database';
 import { TickService } from '../../src/core/tick/tick.service';
+import { dbNow } from '../../src/core/time';
 import {
   createIntegrationDatabaseContext,
   type IntegrationDatabaseContext,
@@ -53,7 +54,10 @@ async function login(user: { email: string }) {
   ).toBe(201);
   return c;
 }
-async function challenge(user: { id: string; email: string }) {
+async function challenge(
+  user: { id: string; email: string },
+  timestamps?: { createdAt: Date; verifiedAt: Date; expiresAt: Date },
+) {
   return database.prisma.authChallenge.create({
     data: {
       purpose: 'LOGIN_EMAIL',
@@ -62,6 +66,7 @@ async function challenge(user: { id: string; email: string }) {
       flowBindingHash: createHash('sha256').update(randomUUID()).digest('hex'),
       proofHash: createHash('sha256').update(randomUUID()).digest('hex'),
       expiresAt: new Date(Date.now() + 60_000),
+      ...timestamps,
     },
   });
 }
@@ -198,10 +203,38 @@ describe('real admin account controls', () => {
     const user = await createUser();
     const ordinary = await login(user);
     const proof = await challenge(user);
+    // Simulate a database clock correction: an existing verified proof can have
+    // valid evidence timestamps slightly ahead of the current database clock.
+    const now = await dbNow(database.prisma);
+    const verifiedAt = new Date(+now + 30_000);
+    const futureProof = await challenge(user, {
+      createdAt: new Date(+verifiedAt - 1000),
+      verifiedAt,
+      expiresAt: new Date(+verifiedAt + 60_000),
+    });
     const path = `/admin/users/${user.id}/revoke-sessions`;
     const body = { reason: 'Incident', idempotencyKey: randomUUID() };
+    const first = await adminClient.post(path, body);
+    expect(first.status, await first.clone().text()).toBe(200);
+    const consumed = async (id: string) =>
+      (
+        await database.prisma.authChallenge.findUniqueOrThrow({
+          where: { id },
+        })
+      ).consumedAt;
+    const consumedProof = await consumed(proof.id);
+    const consumedFuture = await consumed(futureProof.id);
+    expect(consumedProof).toBeInstanceOf(Date);
+    expect(consumedProof!.getTime()).toBeGreaterThanOrEqual(
+      proof.createdAt.getTime(),
+    );
+    expect(consumedFuture).toBeInstanceOf(Date);
+    expect(consumedFuture!.getTime()).toBeGreaterThanOrEqual(
+      verifiedAt.getTime(),
+    );
     expect((await adminClient.post(path, body)).status).toBe(200);
-    expect((await adminClient.post(path, body)).status).toBe(200);
+    expect(await consumed(proof.id)).toEqual(consumedProof);
+    expect(await consumed(futureProof.id)).toEqual(consumedFuture);
     expect(
       (await adminClient.post(path, { ...body, reason: 'Changed reason' }))
         .status,
@@ -210,13 +243,6 @@ describe('real admin account controls', () => {
       (await database.prisma.user.findUniqueOrThrow({ where: { id: user.id } }))
         .sessionVersion,
     ).toBe(user.sessionVersion + 1);
-    expect(
-      (
-        await database.prisma.authChallenge.findUniqueOrThrow({
-          where: { id: proof.id },
-        })
-      ).consumedAt,
-    ).not.toBeNull();
     expect(
       await database.prisma.auditEvent.count({
         where: { targetId: user.id, action: 'SESSIONS_REVOKED' },

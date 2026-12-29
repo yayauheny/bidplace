@@ -310,10 +310,13 @@ export class AuthAbuseStore implements OnModuleInit {
 
   async revokeAccountChallenges(tx: Tx, userId: string): Promise<void> {
     await lockAuthAbuse(tx);
-    await tx.authChallenge.updateMany({
-      where: { userId, consumedAt: null },
-      data: { consumedAt: await dbNow(tx) },
-    });
+    // Clock corrections must not block emergency revocation. Keep evidence
+    // monotonic per proof; PostgreSQL GREATEST ignores NULL verified_at.
+    await tx.$executeRaw`
+      UPDATE auth_challenges
+      SET consumed_at = greatest(clock_timestamp(), created_at, verified_at)
+      WHERE user_id = ${userId}::uuid AND consumed_at IS NULL
+    `;
   }
 
   async evaluateLogin(input: { email: string; ip: string; passwordAccepted: boolean | undefined; turnstile: LoginTurnstile }): Promise<LoginDecision> {
