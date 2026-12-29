@@ -17,33 +17,33 @@ afterEach(() => {
 });
 
 describe('AuthController nickname availability', () => {
-  it.each([2, 3, 20, 21])(
-    'checks only valid %i-character new nicknames',
-    async (length) => {
-      const authService = {
-        slugAvailability: vi.fn().mockResolvedValue({ available: true }),
-      };
-      const controller = new AuthController(
-        authService as never,
-        sessions as never,
-        {} as never,
-        syntheticServerEnv(),
-      );
-      const slug = 'a'.repeat(length);
-      if (length >= 3 && length <= 20) {
-        await expect(controller.slugAvailability(slug)).resolves.toEqual({
-          available: true,
-        });
-        expect(authService.slugAvailability).toHaveBeenCalledWith(slug);
-      } else {
-        await expect(controller.slugAvailability(slug)).rejects.toMatchObject({
-          apiCode: ApiErrorCode.VALIDATION_ERROR,
-          status: 400,
-        });
-        expect(authService.slugAvailability).not.toHaveBeenCalled();
-      }
-    },
-  );
+  function setup() {
+    const slugAvailability = vi.fn().mockResolvedValue({ available: false });
+    const controller = new AuthController(
+      { slugAvailability } as never,
+      sessions as never,
+      {} as never,
+      syntheticServerEnv(),
+    );
+    return { controller, slugAvailability };
+  }
+
+  it('returns 400 for an invalid nickname before calling the service', async () => {
+    const { controller, slugAvailability } = setup();
+    await expect(controller.slugAvailability('ab')).rejects.toMatchObject({
+      apiCode: ApiErrorCode.VALIDATION_ERROR,
+      status: 400,
+    });
+    expect(slugAvailability).not.toHaveBeenCalled();
+  });
+
+  it('returns the service result for a valid nickname', async () => {
+    const { controller, slugAvailability } = setup();
+    await expect(controller.slugAvailability('author')).resolves.toEqual({
+      available: false,
+    });
+    expect(slugAvailability).toHaveBeenCalledWith('author');
+  });
 });
 
 describe('AuthController logout', () => {

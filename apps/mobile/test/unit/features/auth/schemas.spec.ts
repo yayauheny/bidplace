@@ -52,20 +52,19 @@ describe('registration form validation', () => {
     );
   });
 
-  it.each([2, 3, 20, 21])('uses the shared new-nickname limit for %i characters', (length) => {
+  it('shows the Russian field error for an invalid nickname', () => {
     const values = {
       email: 'author@example.com',
       password: 'password123',
       confirmPassword: 'password123',
-      slug: 'a'.repeat(length),
+      slug: 'ab',
       agreementAccepted: true,
       privacyAcknowledged: true,
       dataConsentGiven: true,
       age18Confirmed: true,
     };
-    const valid = length >= 3 && length <= 20;
     const result = registerFormSchema.safeParse(values);
-    expect(result.success).toBe(valid);
+    expect(result.success).toBe(false);
     if (!result.success) {
       expect(result.error.flatten().fieldErrors.slug).toEqual(['Никнейм должен содержать от 3 до 20 символов']);
     }

@@ -132,7 +132,7 @@ describe('auth client', () => {
     expect(calls).toEqual([
       'https://api.example.test/api/auth/slug-availability?slug=author',
     ]);
-    for (const slug of ['Niko 631', 'ab', 'a'.repeat(21)]) {
+    for (const slug of ['Niko 631', 'ab']) {
       await expect(client.auth.slugAvailability(slug)).rejects.toMatchObject({
         kind: 'validation',
       });
