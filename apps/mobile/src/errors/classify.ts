@@ -29,3 +29,12 @@ export function shouldClearSessionForError(error: unknown): boolean {
 export function isInfrastructureError(error: unknown): boolean {
   return error instanceof ApiClientError && infrastructureKinds.has(error.kind);
 }
+
+export function isAbortError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'name' in error &&
+    error.name === 'AbortError'
+  );
+}

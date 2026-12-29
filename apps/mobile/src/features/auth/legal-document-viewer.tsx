@@ -1,7 +1,15 @@
+import type { ViewStyle } from 'react-native';
 import type { LegalDocumentId, LegalDocumentsResponse } from '@bidplace/contracts';
 
 import { AppDialog, AppText } from '../../components/ui';
 import { LegalDocumentContent } from './legal-document-content';
+
+/** Closed dialog roots are empty views. Keep them out of parent gap measurement. */
+export const legalDialogHostStyle: ViewStyle = {
+  position: 'absolute',
+  width: 0,
+  height: 0,
+};
 
 export function LegalDocumentViewer({
   selected,

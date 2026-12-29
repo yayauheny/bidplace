@@ -1,5 +1,5 @@
 import { useLocalSearchParams } from 'expo-router';
-import { RegisterForm } from '../../features/auth/auth-form';
+import { RegisterForm } from '../../features/auth/register-form';
 import { getSafeRedirect } from '../../features/auth/auth-redirect';
 import { AuthViewport } from '../../components/layout';
 export default function RegisterScreen() {

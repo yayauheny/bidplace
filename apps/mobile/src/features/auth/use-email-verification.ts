@@ -8,6 +8,7 @@ import {
   type User,
 } from '@bidplace/contracts';
 
+import { isAbortError } from '../../errors';
 import { authKeys, currentAuthEpoch, readAuthEpoch, subscribeAuthEpoch } from '../../lib/query-cache';
 import { useApiClient } from '../../providers/api-provider';
 import { useAuth } from '../../providers/auth-provider';
@@ -81,16 +82,6 @@ function localInstant(instant: string | null, offsetMs: number) {
   const parsed = Date.parse(instant);
   if (Number.isNaN(parsed)) return null;
   return parsed + offsetMs;
-}
-
-
-function isAbort(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'name' in error &&
-    error.name === 'AbortError'
-  );
 }
 
 function reasonFor(error: unknown): VerificationReason {
@@ -511,7 +502,7 @@ export function useEmailVerification(input: {
         if (logicalEmail(state.email) !== scope.email) return;
         applyState(state, Date.now());
       } catch (error) {
-        if (!isCurrent(token, scope, controller.signal) || isAbort(error)) return;
+        if (!isCurrent(token, scope, controller.signal) || isAbortError(error)) return;
         setReadStatus('error');
         setReading(false);
         setReason({ kind: 'read-error' });
@@ -652,7 +643,7 @@ export function useEmailVerification(input: {
       if (logicalEmail(state.email) !== scope.email) return;
       applyState(state, Date.now());
     } catch (error) {
-      if (!isCurrent(token, scope, controller.signal) || isAbort(error)) return;
+      if (!isCurrent(token, scope, controller.signal) || isAbortError(error)) return;
       const keep = keepsKey(error);
       const retainUncertain = replayRetained && replayAdmissionRefusal(error);
       sendTicket.current = {
@@ -714,7 +705,7 @@ export function useEmailVerification(input: {
       verifyTicket.current = { ...ticket, rotate: true };
       await finishVerified(token, scope, controller.signal);
     } catch (error) {
-      if (!isCurrent(token, scope, controller.signal) || isAbort(error)) return;
+      if (!isCurrent(token, scope, controller.signal) || isAbortError(error)) return;
       verifyTicket.current = { ...ticket, rotate: !keepsKey(error) };
       if (error instanceof ApiClientError && error.code === ApiErrorCode.OTP_INVALID) {
         rejectedRef.current = entered;
@@ -799,13 +790,13 @@ export function useEmailVerification(input: {
         if (logicalEmail(state.email) !== nextEmail) return;
         applyState(state, Date.now());
       } catch (readError) {
-        if (!stillOwner(token, scope, controller.signal, allowedEmails) || isAbort(readError)) return;
+        if (!stillOwner(token, scope, controller.signal, allowedEmails) || isAbortError(readError)) return;
         setReading(false);
         setReadStatus('error');
         setReason({ kind: 'read-error' });
       }
     } catch (error) {
-      if (!stillOwner(token, scope, controller.signal, [scope.email]) || isAbort(error)) return;
+      if (!stillOwner(token, scope, controller.signal, [scope.email]) || isAbortError(error)) return;
       if (error instanceof ApiClientError && error.code === ApiErrorCode.CONFLICT) {
         try {
           const state = await apiRef.current.auth.emailVerificationState({ signal: controller.signal });
@@ -817,7 +808,7 @@ export function useEmailVerification(input: {
           setReason({ kind: 'taken' });
           return;
         } catch (refreshError) {
-          if (!stillOwner(token, scope, controller.signal, [scope.email]) || isAbort(refreshError)) return;
+          if (!stillOwner(token, scope, controller.signal, [scope.email]) || isAbortError(refreshError)) return;
           setReadStatus('error');
           setReason({ kind: 'read-error' });
           return;

@@ -5,6 +5,12 @@
 [план запуска](../launch/README.md). Прежние записи о реализации и проверках ниже
 сохранены как история до DB-first, не подтверждение новой схемы или green сборки.
 
+## 2026-12-29 — Login and registration form owners
+
+**Implemented:** the login and registration routes import their own forms. Nickname feedback has a presentation owner, and both forms reuse the published-document read without sharing session state. Registration retries an interrupted initial read after a React effect restart; a failed read still needs an explicit retry. The history regression starts with an installed session so it tests the history event rather than query notification timing.
+
+**Needs verification:** the DB-first `requireRegistrationVersion` and form require published versions before registration; the historical DEC-125 design text permits submission after a failed document read. This refactor keeps current enforcement. Confirm the intended rule before changing the contract or publishing the service.
+
 ## 2026-12-29 — Inactive links and catalog test harness
 
 **Implemented:** the previously recorded inactive-link defect is resolved: disabled/loading `FigmaButton` keeps an accessible link name/role but no active destination, and loading exposes `aria-busy`. Actual pointer/Enter checks and the enabled path passed in Chromium/WebKit (12/12 button matrix including unchanged geometry/motion scenarios); physical native-device behavior is not verified. Category sharing now exercises four real screen consumers over one unresolved request, and public-author gallery tests retain transient retry, ordered deduplication and denied/missing-content boundaries. The four targeted scenarios remain four with fewer mocks and 361 fewer test lines; 26 targeted unit cases and six synthetic local guest-browser scenarios passed on the test-only branch. No catalog runtime, API or database changes.
