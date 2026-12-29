@@ -5,6 +5,10 @@
 [план запуска](../launch/README.md). Прежние записи о реализации и проверках ниже
 сохранены как история до DB-first, не подтверждение новой схемы или green сборки.
 
+## 2026-12-29 — Bid amount feedback
+
+**Implemented:** `BidSheet` keeps the buyer’s input when an auction quote rises and explains invalid amounts at the field. The action never shows an earlier amount. The commerce browser journey covers two competing buyers: one stale bid is refused, then one corrected, confirmed bid is accepted. API, monetary rules and idempotent retry ownership are unchanged.
+
 ## 2026-12-29 — Inactive links and catalog test harness
 
 **Implemented:** the previously recorded inactive-link defect is resolved: disabled/loading `FigmaButton` keeps an accessible link name/role but no active destination, and loading exposes `aria-busy`. Actual pointer/Enter checks and the enabled path passed in Chromium/WebKit (12/12 button matrix including unchanged geometry/motion scenarios); physical native-device behavior is not verified. Category sharing now exercises four real screen consumers over one unresolved request, and public-author gallery tests retain transient retry, ordered deduplication and denied/missing-content boundaries. The four targeted scenarios remain four with fewer mocks and 361 fewer test lines; 26 targeted unit cases and six synthetic local guest-browser scenarios passed on the test-only branch. No catalog runtime, API or database changes.

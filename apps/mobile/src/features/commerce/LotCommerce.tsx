@@ -106,6 +106,7 @@ export function LotCommerce({
         lot={lot?.type === 'AUCTION' ? lot : null}
         pending={bid.pending}
         error={bid.error}
+        onClearError={bid.reset}
         onClose={onClose}
         recovery={unanswered?.kind === 'bid' ? recovery : null}
         onSubmit={sendBid}
