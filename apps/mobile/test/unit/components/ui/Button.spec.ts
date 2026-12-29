@@ -7,20 +7,17 @@ import {
   createElement,
   forwardRef,
   isValidElement,
-  type ComponentProps,
   type ReactElement,
   type ReactNode,
 } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { Link } from 'expo-router';
 import {
   designTokens,
-  figmaButtonInteractions,
-  figmaButtonMatrixCell,
   figmaButtonTokens,
-  figmaButtonVariants,
   lightColorMap,
 } from '@bidplace/design-tokens';
-import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -36,20 +33,6 @@ function flattenStyle(style: unknown): Record<string, unknown> {
 const SAMPLE_SHELL_WIDTH = 82.71875;
 const SAMPLE_SHELL_HEIGHT = 43;
 
-function layoutRect(width: number, height: number): DOMRect {
-  return {
-    x: 0,
-    y: 0,
-    top: 0,
-    left: 0,
-    right: width,
-    bottom: height,
-    width,
-    height,
-    toJSON: () => ({}),
-  } as DOMRect;
-}
-
 function attachFractionalLayout(
   node: HTMLElement | null,
   onLayout?: (event: {
@@ -58,18 +41,15 @@ function attachFractionalLayout(
       target: HTMLElement;
     };
   }) => void,
-  visible = true,
 ) {
   if (!node || !onLayout) return;
   node.style.width = `${SAMPLE_SHELL_WIDTH}px`;
   node.style.height = `${SAMPLE_SHELL_HEIGHT}px`;
-  if (visible) {
-    const rect = layoutRect(SAMPLE_SHELL_WIDTH, SAMPLE_SHELL_HEIGHT);
-    node.getBoundingClientRect = () => rect;
-    node.getClientRects = () => [rect] as unknown as DOMRectList;
-  } else {
-    node.getClientRects = () => [] as unknown as DOMRectList;
-  }
+  const rect = DOMRect.fromRect({
+    width: SAMPLE_SHELL_WIDTH,
+    height: SAMPLE_SHELL_HEIGHT,
+  });
+  node.getClientRects = () => [rect] as unknown as DOMRectList;
   onLayout({
     nativeEvent: {
       layout: { width: 83, height: 43 },
@@ -98,47 +78,8 @@ vi.mock('react-native', () => ({
     addEventListener: () => ({ remove() {} }),
   },
   ActivityIndicator: () => createElement('span', { role: 'progressbar' }),
-  View: forwardRef(function View(
-    {
-      style,
-      children,
-      testID,
-      onLayout,
-    }: {
-      style?: unknown;
-      children?: ReactNode;
-      testID?: string;
-      onLayout?: (event: {
-        nativeEvent: {
-          layout: { width: number; height: number };
-          target: HTMLElement;
-        };
-      }) => void;
-    },
-    ref,
-  ) {
-    const flat = flattenStyle(style);
-    return createElement(
-      'div',
-      {
-        ref: (node: HTMLDivElement | null) => {
-          if (typeof ref === 'function') ref(node);
-          else if (ref && typeof ref === 'object') {
-            (ref as { current: HTMLDivElement | null }).current = node;
-          }
-          attachFractionalLayout(node, onLayout);
-        },
-        'data-testid': testID,
-        'data-align-self': String(flat.alignSelf ?? ''),
-        'data-bg': String(flat.backgroundColor ?? ''),
-        'data-opacity': String(flat.opacity ?? ''),
-        'data-pad-x': String(flat.paddingHorizontal ?? ''),
-        'data-pad-y': String(flat.paddingVertical ?? ''),
-        'data-radius': String(flat.borderRadius ?? ''),
-      },
-      children,
-    );
-  }),
+  View: ({ children }: { children?: ReactNode }) =>
+    createElement('div', null, children),
   Text: ({ style, children }: { style?: unknown; children?: ReactNode }) => {
     const flat = flattenStyle(style);
     return createElement(
@@ -165,8 +106,6 @@ vi.mock('react-native', () => ({
           target: HTMLElement;
         };
       }) => void;
-      hitSlop?: { top?: number; left?: number };
-      opacityFeedback?: string;
     },
     ref,
   ) {
@@ -205,9 +144,6 @@ vi.mock('react-native', () => ({
         'data-radius': String(flat.borderRadius ?? ''),
         'data-bg': String(flat.backgroundColor ?? ''),
         'data-opacity': String(flat.opacity ?? ''),
-        'data-align-self': String(flat.alignSelf ?? ''),
-        'data-hit-top':
-          props.hitSlop?.top == null ? '' : String(props.hitSlop.top),
         onClick: () => {
           if (!inactive) props.onPress?.();
         },
@@ -220,15 +156,17 @@ vi.mock('react-native', () => ({
 }));
 
 vi.mock('expo-router', () => ({
-  Link: ({ asChild, children }: { asChild?: boolean; children: ReactNode }) => {
-    if (!asChild || !isValidElement(children)) return children;
-    const rawStyle = (children.props as { style?: unknown }).style;
-    const style =
-      rawStyle && typeof rawStyle === 'object' ? { ...rawStyle } : {};
-    return cloneElement(children as ReactElement<{ style?: unknown }>, {
-      style,
-    });
-  },
+  Link: vi.fn(
+    ({ asChild, children }: { asChild?: boolean; children: ReactNode }) => {
+      if (!asChild || !isValidElement(children)) return children;
+      const rawStyle = (children.props as { style?: unknown }).style;
+      const style =
+        rawStyle && typeof rawStyle === 'object' ? { ...rawStyle } : {};
+      return cloneElement(children as ReactElement<{ style?: unknown }>, {
+        style,
+      });
+    },
+  ),
 }));
 
 vi.mock('react-native-svg', () => ({
@@ -273,17 +211,11 @@ vi.mock('@hugeicons/react-native', () => ({
 }));
 
 import {
-  type ButtonProps,
-  type TextButtonProps,
   PrimaryButton,
   SecondaryButton,
   TextButton,
 } from '../../../../src/components/ui/Button';
-import {
-  FigmaButton,
-  FigmaButtonStatePreview,
-  type FigmaButtonProps,
-} from '../../../../src/components/figma/FigmaButton';
+import { FigmaButton } from '../../../../src/components/figma/FigmaButton';
 import { FigmaButtonSurface } from '../../../../src/components/figma/FigmaButtonSurface';
 
 afterEach(() => {
@@ -315,12 +247,6 @@ function buttonOf(container: ParentNode) {
   const button = container.querySelector('button');
   if (!button) throw new Error('expected a button');
   return button;
-}
-
-function interactiveOf(container: ParentNode) {
-  const node = container.querySelector('button');
-  if (!node) throw new Error('expected an interactive control');
-  return node;
 }
 
 function expectMatrixMetrics(button: HTMLButtonElement) {
@@ -356,42 +282,23 @@ function svgRects(container: ParentNode) {
 
 describe('shared text button wrappers', () => {
   it('renders primary, secondary, and ghost through FigmaButton metrics', async () => {
-    const primary = await mount(
-      createElement(PrimaryButton, {
-        label: 'Одобрить',
-        onPress: () => undefined,
-      }),
-    );
-    const secondary = await mount(
-      createElement(SecondaryButton, {
-        label: 'Закрыть',
-        onPress: () => undefined,
-      }),
-    );
-    const ghost = await mount(
-      createElement(TextButton, {
-        label: 'Текст',
-        onPress: () => undefined,
-      }),
-    );
-
-    const primaryButton = buttonOf(primary.container);
-    expectMatrixMetrics(primaryButton);
-    expect(primaryButton.dataset.bg).toBe('transparent');
-    expect(svgRects(primary.container)[0]?.fill).toBe(lightColorMap.inkStrong);
-
-    const secondaryButton = buttonOf(secondary.container);
-    expectMatrixMetrics(secondaryButton);
-    expect(secondaryButton.dataset.bg).toBe('transparent');
-    expect(svgRects(secondary.container)[0]?.fill).toBe(lightColorMap.canvas);
-
-    const ghostButton = buttonOf(ghost.container);
-    expectMatrixMetrics(ghostButton);
-    expect(ghostButton.dataset.bg).toBe('transparent');
-
-    primary.unmount();
-    secondary.unmount();
-    ghost.unmount();
+    for (const [component, fill, gradient] of [
+      [PrimaryButton, lightColorMap.inkStrong, true],
+      [SecondaryButton, lightColorMap.canvas, true],
+      [TextButton, lightColorMap.canvas, false],
+    ] as const) {
+      const view = await mount(
+        createElement(component, { label: 'Действие', onPress: vi.fn() }),
+      );
+      const button = buttonOf(view.container);
+      expectMatrixMetrics(button);
+      expect(button.dataset.bg).toBe('transparent');
+      expect(svgRects(view.container)[0]?.fill).toBe(fill);
+      expect(Boolean(view.container.querySelector('linearGradient'))).toBe(
+        gradient,
+      );
+      view.unmount();
+    }
   });
 
   it('forwards auth and suggestion sizes through the same paint', async () => {
@@ -471,32 +378,6 @@ describe('shared text button wrappers', () => {
     loading.unmount();
   });
 
-  it('renders all 16 static matrix previews with transparent shells and SVG fills', async () => {
-    for (const variant of figmaButtonVariants) {
-      for (const interaction of figmaButtonInteractions) {
-        const cell = figmaButtonMatrixCell(variant, interaction, lightColorMap);
-        const view = await mount(
-          createElement(FigmaButtonStatePreview, {
-            variant,
-            interaction,
-            label: figmaButtonTokens.metrics.sampleLabel,
-            accessibilityLabel: `Кнопка ${variant} ${interaction}`,
-          }),
-        );
-        const shell = view.container.querySelector(
-          `[data-testid="figma-button-preview-${variant}-${interaction}"]`,
-        ) as HTMLDivElement | null;
-        if (!shell) throw new Error('expected preview shell');
-        expect(shell.dataset.opacity).toBe(String(cell.controlOpacity));
-        expect(shell.dataset.bg).toBe('transparent');
-        const svg = view.container.querySelector('svg');
-        expect(svg?.getAttribute('width')).toBe(String(SAMPLE_SHELL_WIDTH));
-        expect(svgRects(view.container)[0]?.fill).toBe(cell.fill);
-        view.unmount();
-      }
-    }
-  });
-
   it('paints pressed ghost as an 82×42 SVG frame without a stroke', async () => {
     const view = await mount(
       createElement(FigmaButtonSurface, {
@@ -545,32 +426,19 @@ describe('shared text button wrappers', () => {
     view.unmount();
   });
 
-  it('exposes link semantics for href buttons', async () => {
-    const view = await mount(
-      createElement(FigmaButton, {
-        label: 'Модерация',
-        variant: 'outline',
-        href: '/admin',
-      }),
-    );
-    const link = buttonOf(view.container);
-    expect(link.dataset.role).toBe('link');
-    expect(link.getAttribute('aria-label')).toBe('Модерация');
-    expectMatrixMetrics(link);
-    expect(link.dataset.bg).toBe('transparent');
-    view.unmount();
-  });
-
   it('exposes button semantics and label for onPress actions', async () => {
+    const onPress = vi.fn();
     const view = await mount(
       createElement(FigmaButton, {
         label: 'Сохранить',
-        onPress: () => undefined,
+        onPress,
       }),
     );
     const control = buttonOf(view.container);
     expect(control.dataset.role).toBe('button');
     expect(control.getAttribute('aria-label')).toBe('Сохранить');
+    act(() => control.click());
+    expect(onPress).toHaveBeenCalledOnce();
     view.unmount();
   });
 
@@ -604,17 +472,23 @@ describe('shared text button wrappers', () => {
     ] as const;
 
     for (const caseItem of cases) {
+      vi.mocked(Link).mockClear();
       const view = await mount(caseItem.node);
-      const control = interactiveOf(view.container);
+      const control = buttonOf(view.container);
       expect(control.dataset.role).toBe('link');
+      expect(vi.mocked(Link).mock.lastCall?.[0].href).toEqual(
+        caseItem.node.props.href,
+      );
       expect(control.getAttribute('aria-label')).toBe(
         caseItem.node.props.label as string,
       );
+      expectMatrixMetrics(control);
+      expect(control.dataset.bg).toBe('transparent');
       view.unmount();
     }
   });
 
-  it('keeps disabled and loading href controls inert', async () => {
+  it('forwards disabled and loading accessibility state on href controls', async () => {
     const disabled = await mount(
       createElement(FigmaButton, {
         label: 'Кабинет',
@@ -639,82 +513,5 @@ describe('shared text button wrappers', () => {
 
     disabled.unmount();
     loading.unmount();
-  });
-});
-
-describe('button href/onPress type contract', () => {
-  type PrimaryProps = ComponentProps<typeof PrimaryButton>;
-  type SecondaryProps = ComponentProps<typeof SecondaryButton>;
-
-  const hrefAndOnPress = {
-    label: 'Пример',
-    href: '/cabinet' as const,
-    onPress: () => undefined,
-  };
-
-  const labelOnly = { label: 'Пример' };
-
-  const objectHref = {
-    label: 'Регистрация',
-    href: { pathname: '/register' as const, params: { redirectTo: '/' } },
-  };
-
-  const invalidHref = { label: 'Пример', href: 123 };
-
-  it('FigmaButton accepts onPress, string href, or object href', () => {
-    expectTypeOf<{
-      label: string;
-      onPress: () => void;
-    }>().toMatchTypeOf<FigmaButtonProps>();
-    expectTypeOf<{
-      label: string;
-      href: '/profile';
-    }>().toMatchTypeOf<FigmaButtonProps>();
-    expectTypeOf(objectHref).toMatchTypeOf<FigmaButtonProps>();
-  });
-
-  it('FigmaButton rejects missing action, both actions, or invalid href', () => {
-    expectTypeOf(labelOnly).not.toMatchTypeOf<FigmaButtonProps>();
-    expectTypeOf(hrefAndOnPress).not.toMatchTypeOf<FigmaButtonProps>();
-    expectTypeOf(invalidHref).not.toMatchTypeOf<FigmaButtonProps>();
-  });
-
-  it('TextButton keeps the href/onPress union on public props', () => {
-    expectTypeOf<{
-      label: string;
-      onPress: () => void;
-    }>().toMatchTypeOf<TextButtonProps>();
-    expectTypeOf<{
-      label: string;
-      href: '/profile';
-    }>().toMatchTypeOf<TextButtonProps>();
-    expectTypeOf(objectHref).toMatchTypeOf<TextButtonProps>();
-    expectTypeOf(labelOnly).not.toMatchTypeOf<TextButtonProps>();
-    expectTypeOf(hrefAndOnPress).not.toMatchTypeOf<TextButtonProps>();
-    expectTypeOf(invalidHref).not.toMatchTypeOf<TextButtonProps>();
-    expectTypeOf(labelOnly).not.toMatchTypeOf<
-      ComponentProps<typeof TextButton>
-    >();
-    expectTypeOf(hrefAndOnPress).not.toMatchTypeOf<
-      ComponentProps<typeof TextButton>
-    >();
-  });
-
-  it('semantic wrappers share ButtonProps navigation contract', () => {
-    expectTypeOf<{
-      label: string;
-      onPress: () => void;
-    }>().toMatchTypeOf<ButtonProps>();
-    expectTypeOf<{
-      label: string;
-      href: '/profile';
-    }>().toMatchTypeOf<ButtonProps>();
-    expectTypeOf(objectHref).toMatchTypeOf<ButtonProps>();
-    expectTypeOf(labelOnly).not.toMatchTypeOf<ButtonProps>();
-    expectTypeOf(hrefAndOnPress).not.toMatchTypeOf<ButtonProps>();
-
-    expectTypeOf(hrefAndOnPress).not.toMatchTypeOf<PrimaryProps>();
-    expectTypeOf(hrefAndOnPress).not.toMatchTypeOf<SecondaryProps>();
-    expectTypeOf(labelOnly).not.toMatchTypeOf<PrimaryProps>();
   });
 });

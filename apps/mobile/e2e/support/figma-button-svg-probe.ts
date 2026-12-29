@@ -40,14 +40,6 @@ export type SvgButtonProbe = {
   labelColor: string | null;
 };
 
-export function cssRgb(hex: string) {
-  const value = hex.replace('#', '');
-  const red = Number.parseInt(value.slice(0, 2), 16);
-  const green = Number.parseInt(value.slice(2, 4), 16);
-  const blue = Number.parseInt(value.slice(4, 6), 16);
-  return `rgb(${red}, ${green}, ${blue})`;
-}
-
 export async function probeSvgButtonCell(
   locator: Locator,
 ): Promise<SvgButtonProbe> {
@@ -327,9 +319,8 @@ export function expectSvgMatrixPaints(
     expect(probe.opacity).toBe(String(figmaButtonTokens.disabledOpacity));
   }
 
-  if (variant === 'solid') {
-    expect(probe.labelColor).toBe(cssRgb(lightColorMap.onAction));
-  } else {
-    expect(probe.labelColor).toBe(cssRgb(lightColorMap.textSubdued));
-  }
+  // The live 292:5058 master supersedes the older gray-label capture (§6.2).
+  expect(probe.labelColor).toBe(
+    variant === 'solid' ? 'rgb(255, 255, 255)' : 'rgb(18, 18, 18)',
+  );
 }
