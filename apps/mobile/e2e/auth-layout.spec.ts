@@ -36,6 +36,11 @@ test('filled login closes without confirmation and providers stay unavailable', 
   page,
 }) => {
   const errors: string[] = [];
+  const providerStarts: string[] = [];
+  await page.route('**/api/auth/providers/*/start', (route) => {
+    providerStarts.push(new URL(route.request().url()).pathname);
+    return route.abort();
+  });
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('console', (message) => {
     if (message.type() === 'error' && /does not recognize/.test(message.text()))
@@ -96,18 +101,15 @@ test('filled login closes without confirmation and providers stay unavailable', 
   await expect(page.getByRole('textbox', { name: 'Электронная почта', exact: true })).toBeFocused();
   await email.fill('a');
   await password.fill('visual-password-123');
-  await page
-    .getByRole('button', { name: 'Войти с Google', exact: true })
-    .click();
   await expect(
-    page.getByText('Вход через Google пока недоступен'),
+    page.getByText('Недоступные способы входа ещё не настроены.', { exact: true }),
   ).toBeVisible();
-  await page
-    .getByRole('button', { name: 'Войти с Telegram', exact: true })
-    .click();
-  await expect(
-    page.getByText('Вход через Telegram пока недоступен'),
-  ).toBeVisible();
+  for (const name of ['Войти с Google', 'Войти с Telegram']) {
+    const provider = page.getByRole('button', { name, exact: true });
+    await expect(provider).toBeDisabled();
+    // A real pointer press must still do nothing; normal click waits for enablement.
+    await provider.click({ force: true });
+  }
   await expect(page.locator('#auth-exit-confirm')).toHaveCount(0);
   await expect(loginTitle).toBeVisible();
 
@@ -264,6 +266,7 @@ test('filled login closes without confirmation and providers stay unavailable', 
   ).toBeInViewport();
   await page.setViewportSize({ width: 390, height: 874 });
   await page.unroute('**/api/auth/login');
+  expect(providerStarts).toEqual([]);
   expect(errors).toEqual([]);
 });
 

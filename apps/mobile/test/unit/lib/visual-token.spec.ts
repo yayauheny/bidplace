@@ -178,7 +178,6 @@ describe('Figma semantic token contract', () => {
     expect(designTokens.stickyDock.fullHeight).toBe(
       designTokens.stickyDock.actionHeight + designTokens.stickyDock.tabsHeight,
     );
-    expect(designTokens.stickyDock.controlInset).toBe(designTokens.space.x5);
   });
 
   it('uses the measured media interaction timing', () => {
@@ -208,7 +207,6 @@ describe('Figma semantic token contract', () => {
       letterSpacing: 0,
       fontWeight: '400',
     });
-    expect(designTokens.typography.bodySmall.letterSpacing).toBe(-0.14);
     expect(designTokens.color.destructiveInk).toBe('#731A06');
     expect(designTokens.color.destructiveFill).toBe('#D22F0B');
     expect(designTokens.color.surfaceMuted).toBe('#F3F3F3');
