@@ -7,7 +7,7 @@
 
 ## 2026-12-29 — Private commerce lists during an outage
 
-**Implemented:** a temporary read failure no longer removes an already loaded complaint, review order, or deal. Open and closed deals load independently. A failed next page retries its own cursor; stale complaints cannot be resolved. A rejected private list drops its rows before another retry, and session replacement still clears private queries. Covered by the admin action specs and both existing local commerce browser journeys; no API, database or role changes.
+**Implemented:** a temporary read failure no longer removes an already loaded complaint, review order, or deal. Open and closed deals load independently. A failed next page retries its own cursor; stale complaints cannot be resolved. A non-transient read drops its rows; a shared commerce 403 retires order and admin caches and old commands together. A verified fresh session check permits new reads, not old rows; loss of admin role does not prevent verified participant access. Selected order details revalidate before first display and admin correction is unavailable while refetching. Covered by admin/participant session regressions and both local commerce browser journeys; no API, database or role changes.
 
 ## 2026-12-29 — Wave 4: test organization and acceptance stabilization
 

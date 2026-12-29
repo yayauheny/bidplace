@@ -14,6 +14,15 @@ import {
   commerceKeys,
 } from '../../../../src/lib/query-cache';
 import { useOrderCommands } from '../../../../src/features/commerce/use-order-actions';
+import { useDeals } from '../../../../src/features/commerce/use-deals';
+import { useOrder } from '../../../../src/features/commerce/use-order';
+import { createAppQueryClient } from '../../../../src/lib/query-client';
+import {
+  privateCommerceAccessBlocked,
+  recheckPrivateCommerceAccess,
+} from '../../../../src/lib/private-commerce-access';
+import { waitFor } from '../../../support/dom';
+import type { User } from '@bidplace/contracts';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -29,6 +38,8 @@ const harness = vi.hoisted(() => ({
   publicId: 'orderPanel1',
   workPublicId: 'workpublic01',
   completeOrder: vi.fn(),
+  listOrders: vi.fn(),
+  getOrder: vi.fn(),
   complete: null as
     | null
     | ((
@@ -40,6 +51,7 @@ const harness = vi.hoisted(() => ({
 vi.mock('../../../../src/providers/auth-provider', () => ({
   useAuth: () => ({
     user: harness.userId ? { id: harness.userId } : null,
+    isAuthenticated: !!harness.userId,
   }),
 }));
 
@@ -47,6 +59,8 @@ vi.mock('../../../../src/providers/api-provider', () => ({
   useApiClient: () => ({
     commerce: {
       completeOrder: harness.completeOrder,
+      listOrders: harness.listOrders,
+      getOrder: harness.getOrder,
       declineOrder: vi.fn(),
       failOrder: vi.fn(),
       updateOrderNote: vi.fn(),
@@ -84,6 +98,8 @@ describe('useOrderCommands', () => {
     harness.publicId = ORDER_A;
     harness.workPublicId = WORK_A;
     harness.completeOrder.mockReset();
+    harness.listOrders.mockReset();
+    harness.getOrder.mockReset();
     harness.complete = null;
   });
 
@@ -108,6 +124,108 @@ describe('useOrderCommands', () => {
       );
     });
   }
+
+  it('clears the sibling order lists and detail, fences old commands, and fetches fresh after verified recheck', async () => {
+    const verified = {
+      id: USER_A,
+      role: 'user',
+      emailVerifiedAt: '2026-12-29T00:00:00Z',
+    } as User;
+    const cache = createAppQueryClient();
+    cache.setQueryData(authKeys.session, verified);
+    client = cache;
+    const host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    const open = { ...order(ORDER_A), workTitle: 'Previously loaded' };
+    const closed = { ...order(ORDER_B), workTitle: 'Previously closed' };
+    harness.listOrders.mockImplementation(({ state }) =>
+      Promise.resolve({
+        orders: [state === 'open' ? open : closed],
+        nextCursor: null,
+      }),
+    );
+    harness.getOrder.mockResolvedValue(open);
+    const OrderProbe = () => {
+      const lists = useDeals('buyer', true);
+      const detail = useOrder(ORDER_A);
+      const actions = useOrderCommands(ORDER_A, WORK_A);
+      harness.complete = actions.complete.submit;
+      return createElement(
+        'div',
+        null,
+        JSON.stringify({
+          open: lists.open.pages,
+          closed: lists.closed.pages,
+          detail: privateCommerceAccessBlocked(cache) ? null : detail.data,
+        }),
+      );
+    };
+    await act(async () =>
+      root?.render(
+        createElement(QueryClientProvider, {
+          client: cache,
+          children: createElement(OrderProbe),
+        }),
+      ),
+    );
+    await waitFor(() => {
+      expect(host.textContent).toContain(open.workTitle);
+      expect(host.textContent).toContain(closed.workTitle);
+    });
+    const staleSubmit = harness.complete!;
+    let releaseOpen: (page: unknown) => void = () => {};
+    harness.listOrders.mockImplementation(({ state }) =>
+      state === 'closed'
+        ? Promise.reject(
+            new ApiClientError('Forbidden', { status: 403, kind: 'forbidden' }),
+          )
+        : new Promise((resolve) => {
+            releaseOpen = resolve;
+          }),
+    );
+    let pendingOpen: Promise<void>;
+    act(() => {
+      pendingOpen = cache.invalidateQueries({
+        queryKey: commerceKeys.orders('buyer', 'open'),
+      });
+    });
+    await waitFor(() =>
+      expect(harness.listOrders.mock.lastCall?.[0].state).toBe('open'),
+    );
+    await act(async () =>
+      cache.invalidateQueries({
+        queryKey: commerceKeys.orders('buyer', 'closed'),
+      }),
+    );
+    await waitFor(() => expect(host.textContent).not.toContain(open.workTitle));
+    expect(host.textContent).not.toContain(closed.workTitle);
+    expect(cache.getQueryData(commerceKeys.order(ORDER_A))).toBeUndefined();
+    await act(async () => {
+      releaseOpen({ orders: [open], nextCursor: null });
+      await pendingOpen!;
+    });
+    expect(host.textContent).not.toContain(open.workTitle);
+    await act(async () => {
+      await staleSubmit(undefined);
+    });
+    expect(harness.completeOrder).not.toHaveBeenCalled();
+    const stillUnverified = { ...verified, emailVerifiedAt: null };
+    await act(async () => {
+      await recheckPrivateCommerceAccess(cache, async () => stillUnverified);
+    });
+    expect(privateCommerceAccessBlocked(cache)).toBe(true);
+    harness.listOrders.mockResolvedValue({ orders: [], nextCursor: null });
+    harness.getOrder.mockResolvedValue({ ...open, workTitle: 'Fresh order' });
+    await act(async () => {
+      await recheckPrivateCommerceAccess(cache, async () => verified);
+    });
+    await waitFor(() => expect(host.textContent).toContain('Fresh order'));
+    expect(host.textContent).not.toContain(open.workTitle);
+    expect(host.textContent).not.toContain(closed.workTitle);
+    expect(harness.listOrders.mock.lastCall?.[0].cursor).toBeUndefined();
+    host.remove();
+  });
 
   it('completes once while the first request is still open', async () => {
     let resolveComplete: (value: ReturnType<typeof order>) => void = () => {};

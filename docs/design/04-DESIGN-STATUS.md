@@ -7,7 +7,7 @@
 
 ## 2026-12-29 — Private list recovery
 
-In “Сделки” an unavailable history no longer hides open orders. In “Сделки и жалобы” a failed next page keeps confirmed rows visible with a retry action; decisions on stale complaints stay unavailable. Initial loading, empty and denied states are distinct. No change to desktop geometry, the design system or the moderation flow.
+In “Сделки” an unavailable history no longer hides open orders. In “Сделки и жалобы” a failed next page keeps confirmed rows visible with a retry action; decisions on stale complaints stay unavailable. Initial loading, empty and denied states are distinct. An authoritative shared permission denial removes both queues and selected details, offers one access recheck and does not sign the actor out; order details wait for their own fresh read. No change to desktop geometry, the design system or the moderation flow.
 
 ## 2026-12-29 — Existing work draft during a profile outage
 

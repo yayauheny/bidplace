@@ -4,7 +4,11 @@ import { createRoot } from 'react-dom/client';
 import { ApiClientError } from '@bidplace/api-client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createAppQueryClient } from '../../../../src/lib/query-client';
+import { canUsePrivateCommerce } from '../../../../src/lib/private-commerce-access';
 import {
+  adminKeys,
+  authKeys,
   commerceKeys,
   replaceAuthenticatedSession,
 } from '../../../../src/lib/query-cache';
@@ -20,6 +24,7 @@ const calls = vi.hoisted(() => ({
   resolve: vi.fn(),
   outcome: vi.fn(),
   remove: vi.fn(),
+  refresh: vi.fn(),
 }));
 vi.mock('react-native', () => ({
   View: ({ children }: { children: ReactNode }) => children,
@@ -36,6 +41,9 @@ vi.mock('../../../../src/components/layout/use-dock-inset', () => ({
 }));
 vi.mock('../../../../src/features/auth/AccountLogoutButton', () => ({
   AccountLogoutButton: () => null,
+}));
+vi.mock('../../../../src/providers/auth-provider', () => ({
+  useAuth: () => ({ refreshSession: calls.refresh }),
 }));
 vi.mock('../../../../src/providers/api-provider', () => ({
   useApiClient: () => ({
@@ -107,7 +115,12 @@ const report = {
 };
 const listingId = 'ff529ffd-b0a2-4cfd-a0aa-07435824635c';
 const workId = 'work1234567';
-const admin = { id: 'admin-test', role: 'admin', status: 'active' };
+const admin = {
+  id: 'admin-test',
+  role: 'admin',
+  status: 'active',
+  emailVerifiedAt: '2026-12-29T00:00:00Z',
+};
 let client: QueryClient,
   host: HTMLDivElement,
   root: ReturnType<typeof createRoot>;
@@ -123,8 +136,9 @@ function click(label: string) {
 }
 beforeEach(async () => {
   vi.resetAllMocks();
-  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client = createAppQueryClient();
   await replaceAuthenticatedSession(client, admin);
+  calls.refresh.mockResolvedValue(admin);
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -225,7 +239,7 @@ it('cannot remove a later relist from a confirmation opened on the old lot', asy
   );
 });
 
-it('includes the previous failure when correcting a failed order and hides a report after an authoritative denial', async () => {
+it('includes the previous failure when correcting a failed order', async () => {
   calls.order.mockResolvedValue({
     publicId: orderId,
     role: 'admin',
@@ -251,20 +265,10 @@ it('includes the previous failure when correcting a failed order and hides a rep
       reason: 'Доставка подтверждена',
     }),
   );
-  calls.reports.mockRejectedValue(
-    new ApiClientError('Forbidden', { kind: 'forbidden', status: 403 }),
-  );
-  await act(async () => {
-    await client.invalidateQueries({
-      queryKey: ['admin', 'commerce', 'reports:OPEN'],
-    });
-  });
-  await waitFor(() => expect(host.textContent).not.toContain(report.text));
-  expect(host.textContent).toContain('Жалобы недоступны');
 });
 
 it('opens a flagged order without a report or knowing its ID', async () => {
-  calls.reports.mockResolvedValue({ reports: [], nextCursor: null });
+  calls.reports.mockResolvedValue({ reports: [report], nextCursor: null });
   calls.reviews
     .mockResolvedValueOnce({
       orders: [{ publicId: orderId, workTitle: 'Часы' }],
@@ -281,6 +285,8 @@ it('opens a flagged order without a report or knowing its ID', async () => {
     expect(host.textContent).toContain('Повторить загрузку сделок'),
   );
   expect(host.textContent).toContain('Часы');
+  expect(host.textContent).toContain(report.text);
+  expect(host.textContent).toContain('Подтвердить жалобу');
   click('Повторить загрузку сделок');
   await waitFor(() =>
     expect(host.textContent).not.toContain('Повторить загрузку сделок'),
@@ -321,36 +327,128 @@ it('retains a failed next page read-only and retries that cursor, not the first 
     'page-2',
   ]);
 });
-it.each([401, 403])(
-  'does not resurrect previously denied rows on a later outage (%i)',
-  async (status) => {
-    calls.reports
-      .mockReset()
-      .mockResolvedValueOnce({ reports: [report], nextCursor: 'old' })
-      .mockRejectedValueOnce(
-        new ApiClientError('Denied', {
-          kind: status === 401 ? 'unauthorized' : 'forbidden',
-          status,
-        }),
-      )
-      .mockRejectedValueOnce(
-        new ApiClientError('Unavailable', { kind: 'server', status: 503 }),
-      )
-      .mockResolvedValueOnce({ reports: [], nextCursor: null });
-    await render(<AdminCommerceScreen />);
-    await waitFor(() => expect(host.textContent).toContain(report.text));
-    click('Ещё жалобы');
-    await waitFor(() =>
-      expect(host.textContent).toContain('Жалобы недоступны'),
+it('retires all cached rows and actions on an unauthorized response', async () => {
+  calls.reports
+    .mockResolvedValueOnce({ reports: [report], nextCursor: 'old' })
+    .mockRejectedValueOnce(
+      new ApiClientError('Denied', { kind: 'unauthorized', status: 401 }),
     );
-    expect(host.textContent).not.toContain(report.text);
-    click('Повторить загрузку');
-    await waitFor(() => expect(calls.reports).toHaveBeenCalledTimes(3));
-    expect(host.textContent).not.toContain(report.text);
-    expect(calls.reports.mock.calls[2]![0].cursor).toBeUndefined();
-    click('Повторить загрузку');
-    await waitFor(() =>
-      expect(host.textContent).toContain('Нет открытых жалоб'),
-    );
-  },
-);
+  await render(<AdminCommerceScreen />);
+  await waitFor(() => expect(host.textContent).toContain(report.text));
+  click('Ещё жалобы');
+  await waitFor(() => expect(client.getQueryData(authKeys.session)).toBeNull());
+  expect(host.textContent).not.toContain(report.text);
+  expect(
+    client.getQueryData(adminKeys.commerce('reports:OPEN')),
+  ).toBeUndefined();
+});
+
+it('withdraws both admin queues and a selected decision on shared 403; retries only with fresh verified authority', async () => {
+  const review = { publicId: orderId, workTitle: 'Часы на проверке' };
+  const changed = { ...report, text: 'Новая жалоба' };
+  calls.reviews.mockResolvedValue({
+    orders: [review],
+    nextCursor: 'old-review',
+  });
+  calls.reports.mockResolvedValue({ reports: [report], nextCursor: null });
+  await render(<AdminCommerceScreen />);
+  await waitFor(() => expect(host.textContent).toContain(review.workTitle));
+  click('Открыть сделку');
+  await waitFor(() =>
+    expect(host.textContent).toContain('Отметить состоявшейся'),
+  );
+  click('Отметить состоявшейся');
+  setInput(host, 'Основание решения', 'Получено');
+  const staleConfirm = button('Подтвердить');
+  calls.reviews.mockRejectedValueOnce(
+    new ApiClientError('Forbidden', { kind: 'forbidden', status: 403 }),
+  );
+  await act(async () => {
+    await client.invalidateQueries({
+      queryKey: adminKeys.commerce('review-orders'),
+    });
+  });
+  await waitFor(() => expect(host.textContent).not.toContain(review.workTitle));
+  expect(host.textContent).not.toContain(report.text);
+  expect(host.textContent).not.toContain('Отметить состоявшейся');
+  expect(host.querySelector('[role=dialog]')).toBeNull();
+  act(() => staleConfirm.click());
+  expect(calls.outcome).not.toHaveBeenCalled();
+  expect(client.getQueryData(authKeys.session)).toMatchObject({ id: admin.id });
+  calls.refresh.mockRejectedValueOnce(
+    new ApiClientError('Offline', { kind: 'network', status: 0 }),
+  );
+  click('Проверить доступ');
+  await waitFor(() => expect(calls.refresh).toHaveBeenCalledTimes(1));
+  expect(host.textContent).not.toContain(report.text);
+  expect(host.textContent).not.toContain(review.workTitle);
+  calls.reviews.mockResolvedValue({ orders: [], nextCursor: null });
+  calls.reports.mockResolvedValue({ reports: [changed], nextCursor: null });
+  click('Проверить доступ');
+  await waitFor(() => expect(host.textContent).toContain(changed.text));
+  expect(host.textContent).not.toContain(report.text);
+  expect(host.textContent).not.toContain(review.workTitle);
+  expect(host.textContent).not.toContain('Отметить состоявшейся');
+  expect(calls.reviews.mock.lastCall?.[0].cursor).toBeUndefined();
+});
+
+it('reopens verified participant access after the admin role was revoked', async () => {
+  await render(<AdminCommerceScreen />);
+  await waitFor(() => expect(host.textContent).toContain(report.text));
+  calls.reports.mockRejectedValueOnce(
+    new ApiClientError('Forbidden', { kind: 'forbidden', status: 403 }),
+  );
+  await act(async () => {
+    await client.invalidateQueries({
+      queryKey: adminKeys.commerce('reports:OPEN'),
+    });
+  });
+  await waitFor(() => expect(host.textContent).toContain('Проверить доступ'));
+  const demoted = { ...admin, role: 'user' };
+  calls.refresh.mockImplementation(async () => {
+    client.setQueryData(authKeys.session, demoted);
+    return demoted;
+  });
+  click('Проверить доступ');
+  await waitFor(() =>
+    expect(host.textContent).toContain('Требуется доступ администратора.'),
+  );
+  expect(canUsePrivateCommerce(client)).toBe(true);
+  expect(host.textContent).not.toContain(report.text);
+  expect(calls.reports).toHaveBeenCalledTimes(2);
+});
+
+it('does not expose previously selected order actions while the detail is being revalidated', async () => {
+  client.setQueryData(adminKeys.commerce('order:' + orderId), {
+    publicId: orderId,
+    role: 'admin',
+    status: 'ACTIVE',
+    workTitle: 'Старые часы',
+    amountMinor: 100,
+    currency: 'BYN',
+  });
+  let release: (value: unknown) => void = () => {};
+  calls.order.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+  );
+  await render(<AdminCommerceScreen />);
+  await waitFor(() => expect(host.textContent).toContain(report.text));
+  click('Открыть сделку');
+  expect(host.textContent).not.toContain('Старые часы');
+  expect(host.textContent).not.toContain('Отметить состоявшейся');
+  act(() =>
+    release({
+      publicId: orderId,
+      role: 'admin',
+      status: 'COMPLETED',
+      workTitle: 'Новые часы',
+      amountMinor: 100,
+      currency: 'BYN',
+    }),
+  );
+  await waitFor(() => expect(host.textContent).toContain('Новые часы'));
+  expect(host.textContent).not.toContain('Отметить состоявшейся');
+});

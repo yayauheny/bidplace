@@ -3,13 +3,10 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ApiClientError } from '@bidplace/api-client';
 import type { FailOrderRequest, OrderDetail } from '@bidplace/contracts';
 
-import {
-  canWritePrivateCache,
-  commerceKeys,
-  currentAuthEpoch,
-  invalidateWorkSurfaces,
-} from '../../lib/query-cache';
+import { commerceKeys, invalidateWorkSurfaces } from '../../lib/query-cache';
 import { useApiClient } from '../../providers/api-provider';
+import { canUsePrivateCommerce } from '../../lib/private-commerce-access';
+import { usePrivateCacheEpoch } from '../../lib/use-private-cache-epoch';
 import { useAuth } from '../../providers/auth-provider';
 import type { AttemptResult } from './use-lot-actions';
 
@@ -57,6 +54,7 @@ function useOrderWrite<TInput, TValue extends OrderDetail | { id: string }>(
 ) {
   const auth = useAuth();
   const queryClient = useQueryClient();
+  const epoch = usePrivateCacheEpoch(queryClient);
   const gate = useRef(false);
   const mounted = useRef(true);
   const generation = useRef(0);
@@ -91,7 +89,7 @@ function useOrderWrite<TInput, TValue extends OrderDetail | { id: string }>(
       mounted.current &&
       captured.generation === generation.current &&
       owns(captured, viewerId.current, orderId.current, workId.current) &&
-      canWritePrivateCache(queryClient, captured.epoch)
+      canUsePrivateCommerce(queryClient, captured.epoch)
     );
   }
   const mutation = useMutation({
@@ -141,7 +139,7 @@ function useOrderWrite<TInput, TValue extends OrderDetail | { id: string }>(
         const data = await mutation.mutateAsync({
           input,
           captured: {
-            epoch: currentAuthEpoch(queryClient),
+            epoch,
             generation: generation.current,
             viewerId: viewerId.current,
             publicId: orderId.current,

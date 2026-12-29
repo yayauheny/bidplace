@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
 import { View } from 'react-native';
 import { useRouter } from 'expo-router';
+import { useQueryClient } from '@tanstack/react-query';
 import { designTokens } from '@bidplace/design-tokens';
 
 import { BackButton } from '../../components/figma/BackButton';
@@ -8,6 +9,9 @@ import { FigmaTabs } from '../../components/figma/FigmaTabs';
 import { FormPageShell } from '../../components/layout';
 import { navigateBack } from '../../components/layout/navigate-back';
 import { InfrastructurePageStatus } from '../../components/shared/InfrastructurePageStatus';
+import { PrivateCommerceAccessStatus } from '../../components/shared/PrivateCommerceAccessStatus';
+import { privateCommerceAccessBlocked } from '../../lib/private-commerce-access';
+import { usePrivateCacheEpoch } from '../../lib/use-private-cache-epoch';
 import { AppText, PageState, SecondaryButton } from '../../components/ui';
 import { useSellerCapability } from '../../hooks/use-seller-capability';
 import { sellerCommerceAccess } from './create-lot-form';
@@ -15,6 +19,18 @@ import { OrderRow } from './OrderRow';
 import { useDeals } from './use-deals';
 
 export function DealsScreen() {
+  const client = useQueryClient();
+  const epoch = usePrivateCacheEpoch(client);
+  if (privateCommerceAccessBlocked(client))
+    return (
+      <FormPageShell variant="account">
+        <PrivateCommerceAccessStatus />
+      </FormPageShell>
+    );
+  return <DealsContent key={epoch} />;
+}
+
+function DealsContent() {
   const router = useRouter();
   const panelId = useId();
   const capability = useSellerCapability();

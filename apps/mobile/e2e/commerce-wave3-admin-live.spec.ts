@@ -99,6 +99,22 @@ test('moderator resolves a private complaint without changing the order, then ex
           json: { message: 'Temporary outage' },
         });
       }
+      if (cursor && pageRequests === 2) {
+        const response = await route.fetch();
+        const body = await response.json();
+        return route.fulfill({
+          response,
+          json: { ...body, nextCursor: report.id },
+        });
+      }
+      if (cursor && pageRequests === 3) {
+        const response = await route.fetch();
+        return route.fulfill({
+          response,
+          status: 403,
+          json: { message: 'Access denied' },
+        });
+      }
       if (!cursor && pageRequests === 0) {
         const response = await route.fetch();
         const body = await response.json();
@@ -133,7 +149,29 @@ test('moderator resolves a private complaint without changing the order, then ex
       reportRow.getByRole('button', { name: 'Подтвердить жалобу' }),
     ).toBeVisible();
     expect(pageRequests).toBe(2);
+    await reportRow.getByRole('button', { name: 'Открыть сделку' }).click();
+    await expect(
+      page.getByRole('button', { name: 'Отметить состоявшейся' }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Ещё жалобы', exact: true }).click();
+    await expect(
+      page.getByRole('button', { name: 'Проверить доступ' }),
+    ).toBeVisible();
+    await expect(reportRow).toHaveCount(0);
+    await expect(
+      page.getByRole('button', { name: 'Отметить состоявшейся' }),
+    ).toHaveCount(0);
+    expect(pageRequests).toBe(3);
     await page.unroute(reportsPath);
+    const verified = page.waitForResponse(
+      (r) => r.url().endsWith('/api/auth/me') && r.ok(),
+    );
+    await page.getByRole('button', { name: 'Проверить доступ' }).click();
+    await verified;
+    await expect(reportRow).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Отметить состоявшейся' }),
+    ).toHaveCount(0);
     await page
       .getByTestId('report-' + report.id)
       .getByRole('button', { name: 'Подтвердить жалобу', exact: true })

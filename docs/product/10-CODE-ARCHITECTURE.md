@@ -76,6 +76,12 @@ implementation.
   is separate. Neither the marker nor client cache is an authorization grant.
   The existing auth and API-client owners implement this boundary; future
   commerce clients (including retained receipt image reads) must use it.
+- `private-commerce-access.ts` owns the client-side fail-closed boundary after
+  a 403 from protected commerce reads. Shared verification/access denial retires
+  cached orders and admin records and fences old requests with the existing
+  auth epoch. An explicit verified `/auth/me` recheck opens fresh reads only;
+  role loss still denies admin access. Transient network/5xx failures do not
+  revoke this scope, and the backend remains the authorization owner.
 - Draft autosave reuses the same server content version and existing owner
   write guard as explicit save. The client keeps unsaved local edits, does not
   retry a conflict blindly, and waits for an unresolved upload intent before

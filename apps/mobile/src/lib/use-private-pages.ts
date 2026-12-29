@@ -5,7 +5,10 @@ import {
   type InfiniteData,
   type QueryKey,
 } from '@tanstack/react-query';
-import { canWritePrivateCache } from './query-cache';
+import {
+  canUsePrivateCommerce,
+  retireCommerceOnDeniedRead,
+} from './private-commerce-access';
 import { usePrivateCacheEpoch } from './use-private-cache-epoch';
 
 function transientReadError(error: unknown) {
@@ -34,7 +37,7 @@ export function usePrivatePages<Page extends { nextCursor: string | null }>({
   const client = useQueryClient();
   const epoch = usePrivateCacheEpoch(client);
   const owns = () =>
-    enabled && canWritePrivateCache(client, epoch) && (allowed?.() ?? true);
+    enabled && canUsePrivateCommerce(client, epoch) && (allowed?.() ?? true);
   const query = useInfiniteQuery({
     queryKey,
     initialPageParam: null as string | null,
@@ -50,7 +53,12 @@ export function usePrivatePages<Page extends { nextCursor: string | null }>({
         return page;
       } catch (error) {
         // An authoritative rejection must not resurface old rows on the next offline retry.
-        if (!signal.aborted && owns() && !transientReadError(error)) {
+        if (
+          !signal.aborted &&
+          owns() &&
+          !transientReadError(error) &&
+          !retireCommerceOnDeniedRead(client, epoch, error)
+        ) {
           client.setQueryData<InfiniteData<Page>>(queryKey, (old) =>
             old ? { pages: [], pageParams: [] } : undefined,
           );

@@ -5,6 +5,8 @@ import { useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { type AdminReport } from '@bidplace/contracts';
 import { designTokens } from '@bidplace/design-tokens';
 import { AppShell } from '../../components/layout';
+import { PrivateCommerceAccessStatus } from '../../components/shared/PrivateCommerceAccessStatus';
+import { privateCommerceAccessBlocked } from '../../lib/private-commerce-access';
 import { useDockInset } from '../../components/layout/use-dock-inset';
 import {
   AppText,
@@ -32,7 +34,9 @@ export function AdminCommerceScreen() {
     epoch = usePrivateCacheEpoch(client);
   return (
     <AppShell>
-      {ownsAdminSession(client, epoch) ? (
+      {privateCommerceAccessBlocked(client) ? (
+        <PrivateCommerceAccessStatus />
+      ) : ownsAdminSession(client, epoch) ? (
         <CommerceQueue key={epoch} epoch={epoch} />
       ) : (
         <AppText role="body">Требуется доступ администратора.</AppText>
