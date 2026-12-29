@@ -5,6 +5,89 @@
 [план запуска](../launch/README.md). Прежние записи о реализации и проверках ниже
 сохранены как история до DB-first, не подтверждение новой схемы или green сборки.
 
+## 2026-12-29 — Wave 4: test organization and acceptance stabilization
+
+API and mobile unit tests live in mirrored `test/unit` directories; shared
+fixtures live under `test/support`. Moved 134 previously colocated test files
+without changing their assertions. The test-only setup and synthetic server
+environment no longer enter production API output. The draft commerce gate
+runs the current unit and PostgreSQL regression suites; no new dependencies,
+schema migration or service. The real browser fixture seeds one explicitly
+synthetic public portfolio and its local media, independent of test order;
+canonical Explore navigation replaces retired standalone catalog URLs.
+
+Measured tracked non-test TS/TSX/JS lines from the pre-refactor main to Wave 4:
+API 29,409 → 14,861; commerce 4,195 → 2,462; mobile 48,247 → 41,772. These are
+size measurements, not coverage or performance claims.
+
+Verified on a disposable PostgreSQL 16 database: 23 integration suites/135
+checks (including media compensation); independently repeated all six media
+checks after isolating manual ticks, explicitly ordering the paused publisher
+and revocation jobs, and measuring actual receipt authorization calls rather
+than asynchronously delivered query-log events. The real mid-read session
+revocation returns 404. Current live browser journeys passed 12/12 and a
+focused acceptance group 14/14 across Chromium and WebKit. Cloudflare 82,
+Markdown links across 108 files and production-mode Expo SPA export passed.
+The local Linux/amd64 API image passed native Argon2/Sharp/Prisma, four fresh
+migrations, HTTP/auth boundary and SIGTERM with synthetic configuration only.
+
+The partial legacy 244-case Chromium diagnostic stopped after 18 cases (10
+passed, seven failed, one interrupted), not a green visual gate. It exposed
+an actual logout routing defect. An explicit, current-flight logout requests
+home after the server attempt but before local session retirement; superseded
+or aborted writes cannot navigate the next actor. Actual browser tracing also
+showed that Expo reports `/` before the nested Stack mounts on a direct
+`/admin` visit. A denied protected layout now uses the real browser location
+for route ownership and the safe return URL, leaving native focus behavior
+unchanged. Four regression cases failed before the actual-location fix and
+38/38 focused tests passed afterward. The unmodified real logout journeys
+passed 8/8 in both browser engines, including Back, session denial and direct
+re-entry. The stale curator-only visual assertions were retired per RFC §5;
+current Home and related image/frost/glass checks passed 14/14 across both
+engines with active card dimensions and geometry tolerances intact.
+
+A second full integration pass exposed a genuine emergency session-revoke
+HTTP 500: PostgreSQL clock correction moved backwards by 3 ms after a proof
+was created, rejecting the lifetime constraint. One locked parameterized
+update now clamps each consumed proof timestamp to its own evidence dates;
+no schema or API changes. A deterministic future-created/verified proof
+reproduced 500 before the fix and 200 after, with exact unchanged results
+and audit count on replay. Four targeted PostgreSQL suites passed 49/49 and
+unit checks 8/8. Whole local `pnpm verify` exited 0 after these fixes:
+13 typecheck tasks, both lint tasks, API 43 suites/268 tests, mobile 150/1045,
+config5/contracts56/client53/database13, ops28, E2E fence, 23 PostgreSQL
+integration suites/135 tests, and Web/iOS/Android Expo exports. A subsequent
+stronger browser assertion exposed nested initial-route defaulting for specific
+protected deep links. While `/auth/me` is pending, the first owned browser
+location is retained only for the current layout/history entry; a new entry,
+Back traversal, navigation outside the owner or successful authorization
+retires/replaces it. Four red tests became green (42/42 focused). Exact
+`/profile?step=photo`, `/products/new`, `/account/settings` return targets
+passed on real guest direct visits in both engines. The 38-case active matrix
+had 34 passes and four failures (two engines × profile return URL and a
+retired filter-count locator); corrected focused rerun 12/12 passed, including
+actual selected category/material restoration after Back and reset. Actual
+runtime/source freeze thereafter. Final whole `pnpm verify` exited 0 with
+API 43/268, mobile 150/1049, all shared/ops checks, 23 PostgreSQL suites/135,
+typecheck/lint and Web/iOS/Android exports. The subsequent current live browser
+rerun surfaced a WebKit password-recovery logout test race (7/8 portfolio;
+commerce not run). A sanitized reproduction showed the test hard-reloaded
+settings while login navigation was still in flight: the failed click never
+reached the DOM or sent a logout request. Synchronizing on the actual settings
+screen and asserting the POST 201 before `/me` 401 fixed the harness without
+changing runtime logic; three repeated real WebKit flows passed. The final
+`pnpm test:browser:current` exited 0 on fresh synthetic PostgreSQL 16:
+8/8 identity, portfolio, guest/admin cases and 4/4 commerce cases across
+Chromium and WebKit. The concurrent final Linux readiness smoke first
+exceeded its budget; the repeat after the workspace build exited 0 with native
+modules, four real PG16 migrations, HTTP/auth boundary and graceful SIGTERM.
+Final production-mode SPA export and 108 Markdown files also passed; no
+external provider or production deployment was used.
+
+The previously accepted +7px settings header geometry discrepancy remains
+separate. Current catalog/navigation checks are not a claim that every legacy
+visual case passed.
+
 ## 2026-12-29 — Wave 3: commerce cutover and independent corrective review
 
 **Implemented and verified locally for the active MVP journeys; release remains
