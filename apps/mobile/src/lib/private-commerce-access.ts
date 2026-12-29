@@ -10,9 +10,15 @@ import {
 // Auth-scoped and retired with the installed account. A commerce list 403 may
 // be the shared verified-email guard, not just a missing admin role.
 const accessKey = ['user', 'commerce-access'] as const;
+type AccessState = 'role-unknown' | 'email-unverified' | 'open';
 
 export function privateCommerceAccessBlocked(client: QueryClient) {
-  return client.getQueryData<boolean>(accessKey) === true;
+  const access = client.getQueryData<AccessState>(accessKey);
+  return access === 'role-unknown' || access === 'email-unverified';
+}
+
+export function privateAdminAccessBlocked(client: QueryClient) {
+  return client.getQueryData<AccessState>(accessKey) === 'role-unknown';
 }
 
 export function canUsePrivateCommerce(client: QueryClient, epoch?: number) {
@@ -42,7 +48,7 @@ export function retireCommerceOnDeniedRead(
     return false;
 
   client.setQueryDefaults(accessKey, { gcTime: Infinity });
-  client.setQueryData(accessKey, true);
+  client.setQueryData<AccessState>(accessKey, 'role-unknown');
   const predicate = (query: { queryKey: QueryKey }) =>
     isCommercePrivateKey(query.queryKey);
   void client.cancelQueries({ predicate });
@@ -58,10 +64,13 @@ export async function recheckPrivateCommerceAccess(
   if (!privateCommerceAccessBlocked(client)) return true;
   const epoch = currentAuthEpoch(client);
   const user = await refreshSession();
-  if (!user?.emailVerifiedAt || !canWritePrivateCache(client, epoch))
-    return false;
-  // A fresh actor can enter again, but all lists/details must be read anew.
-  client.setQueryData(accessKey, false);
-  advanceAuthEpoch(client);
-  return true;
+  if (!user || !canWritePrivateCache(client, epoch)) return false;
+  // A fresh role is sufficient for ordinary moderation; commerce still
+  // requires verified email. Retired data must be read anew in either case.
+  const next = user.emailVerifiedAt ? 'open' : 'email-unverified';
+  if (client.getQueryData<AccessState>(accessKey) !== next) {
+    client.setQueryData<AccessState>(accessKey, next);
+    advanceAuthEpoch(client);
+  }
+  return next === 'open';
 }

@@ -11,7 +11,7 @@ import {
   TextField,
 } from '../../components/ui';
 import { usePrivateCacheEpoch } from '../../lib/use-private-cache-epoch';
-import { ownsAdminSession } from './admin-session';
+import { ownsAdminSession, ownsCommerceAdminSession } from './admin-session';
 
 type Props = {
   label: string;
@@ -19,6 +19,7 @@ type Props = {
   isCurrent: () => boolean;
   apply: (reason: string) => Promise<unknown>;
   refresh: () => Promise<unknown>;
+  requireVerifiedEmail?: boolean;
 };
 
 /** The target is fixed when the dialog opens. Recheck the session and selected
@@ -29,6 +30,7 @@ export function AdminReasonAction({
   isCurrent,
   apply,
   refresh,
+  requireVerifiedEmail = true,
 }: Props) {
   const client = useQueryClient(),
     epoch = usePrivateCacheEpoch(client);
@@ -47,7 +49,10 @@ export function AdminReasonAction({
       mounted.current = false;
     };
   }, []);
-  const owns = (id: number) => mounted.current && ownsAdminSession(client, id);
+  const ownsSession = requireVerifiedEmail
+    ? ownsCommerceAdminSession
+    : ownsAdminSession;
+  const owns = (id: number) => mounted.current && ownsSession(client, id);
   const parsed = adminOrderReasonRequestSchema.safeParse({ reason });
   async function confirm() {
     if (!dialog || lock.current || !parsed.success) return;
@@ -72,7 +77,7 @@ export function AdminReasonAction({
         );
     } finally {
       try {
-        if (ownsAdminSession(client, captured.epoch)) await refresh();
+        if (ownsSession(client, captured.epoch)) await refresh();
       } catch {
         if (owns(captured.epoch))
           setNotice(
@@ -84,7 +89,7 @@ export function AdminReasonAction({
       }
     }
   }
-  if (!ownsAdminSession(client, epoch)) return null;
+  if (!ownsSession(client, epoch)) return null;
   return (
     <>
       <SecondaryButton

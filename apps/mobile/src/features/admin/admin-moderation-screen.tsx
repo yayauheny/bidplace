@@ -20,7 +20,7 @@ import {
 } from '../../components/ui';
 import { InfrastructurePageStatus } from '../../components/shared/InfrastructurePageStatus';
 import { PrivateCommerceAccessStatus } from '../../components/shared/PrivateCommerceAccessStatus';
-import { privateCommerceAccessBlocked } from '../../lib/private-commerce-access';
+import { privateAdminAccessBlocked } from '../../lib/private-commerce-access';
 import { adminKeys } from '../../lib/query-cache';
 import { useApiClient } from '../../providers/api-provider';
 import { useAppTheme } from '../../providers/theme-provider';
@@ -53,7 +53,7 @@ const filters = [
 export function AdminModerationScreen() {
   const client = useQueryClient();
   const epoch = usePrivateCacheEpoch(client);
-  if (privateCommerceAccessBlocked(client))
+  if (privateAdminAccessBlocked(client))
     return (
       <AppShell>
         <PrivateCommerceAccessStatus />

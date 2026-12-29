@@ -5,7 +5,7 @@ import { AppText, SecondaryButton, TextButton } from '../../components/ui';
 import { usePrivatePages } from '../../lib/use-private-pages';
 import { adminKeys } from '../../lib/query-cache';
 import { useApiClient } from '../../providers/api-provider';
-import { ownsAdminSession } from './admin-session';
+import { ownsCommerceAdminSession } from './admin-session';
 
 export function AdminReviewOrders({
   epoch,
@@ -18,7 +18,7 @@ export function AdminReviewOrders({
     api = useApiClient();
   const review = usePrivatePages({
     queryKey: adminKeys.commerce('review-orders'),
-    allowed: () => ownsAdminSession(client, epoch),
+    allowed: () => ownsCommerceAdminSession(client, epoch),
     read: (cursor, signal) =>
       api.commerce.listReviewOrders(
         { limit: 20, ...(cursor ? { cursor } : {}) },

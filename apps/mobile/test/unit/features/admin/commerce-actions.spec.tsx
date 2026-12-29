@@ -2,14 +2,20 @@
 import React, { act, createElement, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ApiClientError } from '@bidplace/api-client';
+import type { User } from '@bidplace/contracts';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createAppQueryClient } from '../../../../src/lib/query-client';
-import { canUsePrivateCommerce } from '../../../../src/lib/private-commerce-access';
+import {
+  canUsePrivateCommerce,
+  recheckPrivateCommerceAccess,
+  retireCommerceOnDeniedRead,
+} from '../../../../src/lib/private-commerce-access';
 import {
   adminKeys,
   authKeys,
   commerceKeys,
+  currentAuthEpoch,
   replaceAuthenticatedSession,
 } from '../../../../src/lib/query-cache';
 import { setInput, waitFor } from '../../../support/dom';
@@ -231,6 +237,22 @@ it('cannot remove a later relist from a confirmation opened on the old lot', asy
     viewer: { role: 'admin' },
     effectiveStatus: 'LIVE',
   });
+  act(() => {
+    retireCommerceOnDeniedRead(
+      client,
+      currentAuthEpoch(client),
+      new ApiClientError('Forbidden', { status: 403, kind: 'forbidden' }),
+    );
+  });
+  expect(host.textContent).not.toContain('Снять лот');
+  const unverifiedAdmin = { ...admin, emailVerifiedAt: null } as User;
+  await act(async () => {
+    await recheckPrivateCommerceAccess(client, async () => {
+      client.setQueryData(authKeys.session, unverifiedAdmin);
+      return unverifiedAdmin;
+    });
+  });
+  expect(canUsePrivateCommerce(client)).toBe(false);
   click('Снять лот');
   setInput(host, 'Основание решения', 'Решение');
   click('Подтвердить');
@@ -382,6 +404,22 @@ it('withdraws both admin queues and a selected decision on shared 403; retries o
   await waitFor(() => expect(calls.refresh).toHaveBeenCalledTimes(1));
   expect(host.textContent).not.toContain(report.text);
   expect(host.textContent).not.toContain(review.workTitle);
+  const unverifiedAdmin = { ...admin, emailVerifiedAt: null };
+  calls.refresh.mockImplementationOnce(async () => {
+    client.setQueryData(authKeys.session, unverifiedAdmin);
+    return unverifiedAdmin;
+  });
+  click('Проверить доступ');
+  await waitFor(() => expect(calls.refresh).toHaveBeenCalledTimes(2));
+  expect(canUsePrivateCommerce(client)).toBe(false);
+  expect(host.textContent).not.toContain(report.text);
+  expect(host.textContent).not.toContain(review.workTitle);
+  expect(host.textContent).not.toContain('Отметить состоявшейся');
+  expect(calls.reviews.mock.calls).toHaveLength(2);
+  calls.refresh.mockImplementationOnce(async () => {
+    client.setQueryData(authKeys.session, admin);
+    return admin;
+  });
   calls.reviews.mockResolvedValue({ orders: [], nextCursor: null });
   calls.reports.mockResolvedValue({ reports: [changed], nextCursor: null });
   click('Проверить доступ');

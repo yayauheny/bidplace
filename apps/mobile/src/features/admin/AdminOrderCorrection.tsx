@@ -17,7 +17,7 @@ import { useApiClient } from '../../providers/api-provider';
 import { formatMoney } from '../../lib/money';
 import { orderStatusLabel } from '../commerce/order-view';
 import { AdminReasonAction } from './AdminReasonAction';
-import { ownsAdminSession } from './admin-session';
+import { ownsCommerceAdminSession } from './admin-session';
 import { retireCommerceOnDeniedRead } from '../../lib/private-commerce-access';
 
 const labels: Record<(typeof ORDER_FAIL_REASONS)[number], string> = {
@@ -42,13 +42,13 @@ export function AdminOrderCorrection({
   const order = useQuery({
     queryKey: key,
     retry: false,
-    enabled: ownsAdminSession(client, epoch),
+    enabled: ownsCommerceAdminSession(client, epoch),
     queryFn: async ({ signal }) => {
-      if (!ownsAdminSession(client, epoch))
+      if (!ownsCommerceAdminSession(client, epoch))
         throw Error('Admin session changed');
       try {
         const result = await api.commerce.getOrder(id, { signal });
-        if (signal.aborted || !ownsAdminSession(client, epoch))
+        if (signal.aborted || !ownsCommerceAdminSession(client, epoch))
           throw Error('Admin session changed');
         return result;
       } catch (error) {

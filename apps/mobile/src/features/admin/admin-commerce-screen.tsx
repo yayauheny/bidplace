@@ -24,7 +24,7 @@ import { REPORT_REASON_LABEL } from '../commerce/order-view';
 import { AdminReviewOrders } from './AdminReviewOrders';
 import { AdminOrderCorrection } from './AdminOrderCorrection';
 import { AdminReasonAction } from './AdminReasonAction';
-import { ownsAdminSession } from './admin-session';
+import { ownsCommerceAdminSession } from './admin-session';
 
 const queueKey = adminKeys.commerce('reports:OPEN');
 type ReportsPage = { reports: AdminReport[]; nextCursor: string | null };
@@ -36,7 +36,7 @@ export function AdminCommerceScreen() {
     <AppShell>
       {privateCommerceAccessBlocked(client) ? (
         <PrivateCommerceAccessStatus />
-      ) : ownsAdminSession(client, epoch) ? (
+      ) : ownsCommerceAdminSession(client, epoch) ? (
         <CommerceQueue key={epoch} epoch={epoch} />
       ) : (
         <AppText role="body">Требуется доступ администратора.</AppText>
@@ -54,7 +54,7 @@ function CommerceQueue({ epoch }: { epoch: number }) {
     [selected, setSelected] = useState<string | null>(null);
   const reports = usePrivatePages({
     queryKey: queueKey,
-    allowed: () => ownsAdminSession(client, epoch),
+    allowed: () => ownsCommerceAdminSession(client, epoch),
     read: (cursor, signal) =>
       api.commerce.listReports(
         { status: 'OPEN', limit: 20, ...(cursor ? { cursor } : {}) },

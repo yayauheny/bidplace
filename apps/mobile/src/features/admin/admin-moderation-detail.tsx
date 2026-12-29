@@ -24,7 +24,7 @@ import {
 } from '../../components/ui';
 import { InfrastructurePageStatus } from '../../components/shared/InfrastructurePageStatus';
 import { PrivateCommerceAccessStatus } from '../../components/shared/PrivateCommerceAccessStatus';
-import { privateCommerceAccessBlocked } from '../../lib/private-commerce-access';
+import { privateAdminAccessBlocked } from '../../lib/private-commerce-access';
 import { PrivateStoryImage } from '../../components/shared/PrivateStoryImage';
 import { useApiClient } from '../../providers/api-provider';
 import { adminKeys, invalidateWorkSurfaces } from '../../lib/query-cache';
@@ -53,7 +53,7 @@ type DetailProps = { id: string; kind: 'products' | 'authors' };
 export function AdminModerationDetail(props: DetailProps) {
   const client = useQueryClient();
   const epoch = usePrivateCacheEpoch(client);
-  if (privateCommerceAccessBlocked(client))
+  if (privateAdminAccessBlocked(client))
     return (
       <FormPageShell hideDock>
         <PrivateCommerceAccessStatus />

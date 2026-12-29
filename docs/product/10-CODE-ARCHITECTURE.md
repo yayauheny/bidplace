@@ -79,8 +79,9 @@ implementation.
 - `private-commerce-access.ts` owns the client-side fail-closed boundary after
   a 403 from protected commerce reads. Shared verification/access denial retires
   cached orders and admin records and fences old requests with the existing
-  auth epoch. An explicit verified `/auth/me` recheck opens fresh reads only;
-  role loss still denies admin access. Transient network/5xx failures do not
+  auth epoch. An explicit `/auth/me` recheck opens fresh reads only; confirmed
+  admin role suffices for role-only moderation and lot removal, while orders
+  and complaints also require verified email. Role loss still denies admin access. Transient network/5xx failures do not
   revoke this scope, and the backend remains the authorization owner.
 - Draft autosave reuses the same server content version and existing owner
   write guard as explicit save. The client keeps unsaved local edits, does not

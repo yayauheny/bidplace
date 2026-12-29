@@ -3,10 +3,16 @@ import { act, createElement, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ApiClientError } from '@bidplace/api-client';
 import {
   authKeys,
+  currentAuthEpoch,
   replaceAuthenticatedSession,
 } from '../../../../src/lib/query-cache';
+import {
+  canUsePrivateCommerce,
+  retireCommerceOnDeniedRead,
+} from '../../../../src/lib/private-commerce-access';
 import { flush, setInput, waitFor } from '../../../support/dom';
 import { AdminModerationScreen } from '../../../../src/features/admin/admin-moderation-screen';
 import { AdminModerationDetail } from '../../../../src/features/admin/admin-moderation-detail';
@@ -18,6 +24,7 @@ const api = vi.hoisted(() => ({
   detail: vi.fn(),
   history: vi.fn(),
   updateProduct: vi.fn(),
+  refresh: vi.fn(),
   buttons: new Map<string, () => void>(),
 }));
 vi.mock('react-native', () => ({
@@ -82,6 +89,9 @@ vi.mock('../../../../src/components/shared/PrivateStoryImage', () => ({
 }));
 vi.mock('../../../../src/features/auth/AccountLogoutButton', () => ({
   AccountLogoutButton: () => null,
+}));
+vi.mock('../../../../src/providers/auth-provider', () => ({
+  useAuth: () => ({ refreshSession: api.refresh }),
 }));
 vi.mock('../../../../src/providers/theme-provider', () => ({
   useAppTheme: () => ({}),
@@ -171,7 +181,12 @@ vi.mock('../../../../src/providers/api-provider', () => ({
   }),
 }));
 
-const adminA = { id: 'admin-a', role: 'admin', status: 'active' };
+const adminA = {
+  id: 'admin-a',
+  role: 'admin',
+  status: 'active',
+  emailVerifiedAt: '2026-12-29T00:00:00Z',
+};
 const adminB = { id: 'admin-b', role: 'admin', status: 'active' };
 const target = (name: string) => ({
   id: `user-${name}`,
@@ -324,6 +339,54 @@ it('binds a moderation decision to the version and session that opened it', asyn
     reason: undefined,
   });
 });
+it('after a commerce 403 reopens role-only moderation for a freshly confirmed admin without verified email', async () => {
+  api.detail
+    .mockResolvedValueOnce(detail('Old candidate', 1))
+    .mockResolvedValue(detail('Fresh candidate', 2));
+  const view = mount(
+    createElement(AdminModerationDetail, { id: 'work-1', kind: 'products' }),
+  );
+  await waitFor(() =>
+    expect(view.container.textContent).toContain('Old candidate'),
+  );
+  click(view.container, 'Одобрить');
+  const staleConfirm = api.buttons.get('Одобрить')!;
+  act(() => {
+    retireCommerceOnDeniedRead(
+      view.client,
+      currentAuthEpoch(view.client),
+      new ApiClientError('Forbidden', { status: 403, kind: 'forbidden' }),
+    );
+  });
+  expect(view.container.textContent).not.toContain('Old candidate');
+  expect(dialog(view.container)).toBeNull();
+  act(() => staleConfirm());
+  await flush();
+  expect(api.updateProduct).not.toHaveBeenCalled();
+  expect(api.detail).toHaveBeenCalledTimes(1);
+
+  const unverifiedAdmin = { ...adminA, emailVerifiedAt: null };
+  api.refresh.mockImplementation(async () => {
+    view.client.setQueryData(authKeys.session, unverifiedAdmin);
+    return unverifiedAdmin;
+  });
+  click(view.container, 'Проверить доступ');
+  await waitFor(() =>
+    expect(view.container.textContent).toContain('Fresh candidate'),
+  );
+  expect(view.container.textContent).not.toContain('Old candidate');
+  expect(canUsePrivateCommerce(view.client)).toBe(false);
+  api.updateProduct.mockResolvedValue(detail('Fresh candidate', 3));
+  click(view.container, 'Одобрить');
+  click(dialog(view.container), 'Одобрить');
+  await waitFor(() => expect(api.updateProduct).toHaveBeenCalledTimes(1));
+  expect(api.updateProduct).toHaveBeenCalledWith('work-1', {
+    status: 'APPROVED',
+    expectedVersion: 2,
+    reason: undefined,
+  });
+});
+
 it('does not restore an old detail query that resolves after replacement', async () => {
   const old = deferred<ReturnType<typeof detail>>();
   api.detail

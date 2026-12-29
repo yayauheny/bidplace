@@ -32,6 +32,7 @@ export function AdminRemoveListing({
   return (
     <AdminReasonAction
       key={listingId}
+      requireVerifiedEmail={false}
       label="Снять лот"
       description={`Снять лот ${listingId} с работы ${publicId}. Новые ставки и покупки станут недоступны.`}
       isCurrent={isCurrent}
