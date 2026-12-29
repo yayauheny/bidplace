@@ -5,6 +5,10 @@
 [план запуска](../launch/README.md). Прежние записи о реализации и проверках ниже
 сохранены как история до DB-first, не подтверждение новой схемы или green сборки.
 
+## 2026-12-29 — Private commerce lists during an outage
+
+**Implemented:** a temporary read failure no longer removes an already loaded complaint, review order, or deal. Open and closed deals load independently. A failed next page retries its own cursor; stale complaints cannot be resolved. A rejected private list drops its rows before another retry, and session replacement still clears private queries. Covered by the admin action specs and both existing local commerce browser journeys; no API, database or role changes.
+
 ## 2026-12-29 — Wave 4: test organization and acceptance stabilization
 
 API and mobile unit tests live in mirrored `test/unit` directories; shared

@@ -287,7 +287,32 @@ test('seller lists a work, participants settle a purchase and an auction without
         },
       );
       expect(tick.ok()).toBe(true);
+      const closedOrders = (url: URL) =>
+        url.pathname === '/api/me/orders' &&
+        url.searchParams.get('state') === 'closed';
+      await buyer.page.route(closedOrders, async (route) => {
+        if (route.request().method() !== 'GET') return route.continue();
+        const response = await route.fetch();
+        await route.fulfill({
+          response,
+          status: 503,
+          json: { message: 'History unavailable' },
+        });
+      });
       await buyer.page.goto('/account/deals');
+      await expect(
+        buyer.page.getByText('Не удалось загрузить сделки.', { exact: true }),
+      ).toBeVisible();
+      await expect(
+        buyer.page.getByRole('button', {
+          name: new RegExp(fixture.auction.title),
+        }),
+      ).toBeVisible();
+      await buyer.page.unroute(closedOrders);
+      await button(buyer.page, 'Повторить загрузку').click();
+      await expect(
+        buyer.page.getByText('Не удалось загрузить сделки.', { exact: true }),
+      ).toHaveCount(0);
       await buyer.page
         .getByRole('button', { name: new RegExp(fixture.auction.title) })
         .click();

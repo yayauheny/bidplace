@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import React, { act, createElement, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { ApiClientError } from '@bidplace/api-client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
@@ -250,7 +251,9 @@ it('includes the previous failure when correcting a failed order and hides a rep
       reason: 'Доставка подтверждена',
     }),
   );
-  calls.reports.mockRejectedValue(new Error('Forbidden'));
+  calls.reports.mockRejectedValue(
+    new ApiClientError('Forbidden', { kind: 'forbidden', status: 403 }),
+  );
   await act(async () => {
     await client.invalidateQueries({
       queryKey: ['admin', 'commerce', 'reports:OPEN'],
@@ -262,15 +265,92 @@ it('includes the previous failure when correcting a failed order and hides a rep
 
 it('opens a flagged order without a report or knowing its ID', async () => {
   calls.reports.mockResolvedValue({ reports: [], nextCursor: null });
-  calls.reviews.mockResolvedValue({
-    orders: [{ publicId: orderId, workTitle: 'Часы' }],
-    nextCursor: null,
-  });
+  calls.reviews
+    .mockResolvedValueOnce({
+      orders: [{ publicId: orderId, workTitle: 'Часы' }],
+      nextCursor: orderId,
+    })
+    .mockRejectedValueOnce(
+      new ApiClientError('Offline', { kind: 'network', status: 0 }),
+    )
+    .mockResolvedValueOnce({ orders: [], nextCursor: null });
   await render(<AdminCommerceScreen />);
   await waitFor(() => expect(host.textContent).toContain('Часы'));
+  click('Ещё сделки на проверке');
+  await waitFor(() =>
+    expect(host.textContent).toContain('Повторить загрузку сделок'),
+  );
+  expect(host.textContent).toContain('Часы');
+  click('Повторить загрузку сделок');
+  await waitFor(() =>
+    expect(host.textContent).not.toContain('Повторить загрузку сделок'),
+  );
+  expect(calls.reviews.mock.calls.map(([params]) => params.cursor)).toEqual([
+    undefined,
+    orderId,
+    orderId,
+  ]);
   click('Часы · ' + orderId);
   await waitFor(() =>
     expect(calls.order).toHaveBeenCalledWith(orderId, expect.anything()),
   );
   expect(host.textContent).toContain('Сделки на ручной проверке');
 });
+
+it('retains a failed next page read-only and retries that cursor, not the first page', async () => {
+  const next = { ...report, id: 'report-2', text: 'Вторая жалоба' };
+  calls.reports
+    .mockReset()
+    .mockResolvedValueOnce({ reports: [report], nextCursor: 'page-2' })
+    .mockRejectedValueOnce(
+      new ApiClientError('Unavailable', { kind: 'server', status: 503 }),
+    )
+    .mockResolvedValueOnce({ reports: [next], nextCursor: null });
+  await render(<AdminCommerceScreen />);
+  await waitFor(() => expect(host.textContent).toContain(report.text));
+  click('Ещё жалобы');
+  await waitFor(() => expect(host.textContent).toContain('Повторить загрузку'));
+  expect(host.textContent).toContain(report.text);
+  expect(host.textContent).not.toContain('Подтвердить жалобу');
+  click('Повторить загрузку');
+  await waitFor(() => expect(host.textContent).toContain(next.text));
+  expect(host.textContent).toContain(report.text);
+  expect(calls.reports.mock.calls.map(([params]) => params.cursor)).toEqual([
+    undefined,
+    'page-2',
+    'page-2',
+  ]);
+});
+it.each([401, 403])(
+  'does not resurrect previously denied rows on a later outage (%i)',
+  async (status) => {
+    calls.reports
+      .mockReset()
+      .mockResolvedValueOnce({ reports: [report], nextCursor: 'old' })
+      .mockRejectedValueOnce(
+        new ApiClientError('Denied', {
+          kind: status === 401 ? 'unauthorized' : 'forbidden',
+          status,
+        }),
+      )
+      .mockRejectedValueOnce(
+        new ApiClientError('Unavailable', { kind: 'server', status: 503 }),
+      )
+      .mockResolvedValueOnce({ reports: [], nextCursor: null });
+    await render(<AdminCommerceScreen />);
+    await waitFor(() => expect(host.textContent).toContain(report.text));
+    click('Ещё жалобы');
+    await waitFor(() =>
+      expect(host.textContent).toContain('Жалобы недоступны'),
+    );
+    expect(host.textContent).not.toContain(report.text);
+    click('Повторить загрузку');
+    await waitFor(() => expect(calls.reports).toHaveBeenCalledTimes(3));
+    expect(host.textContent).not.toContain(report.text);
+    expect(calls.reports.mock.calls[2]![0].cursor).toBeUndefined();
+    click('Повторить загрузку');
+    await waitFor(() =>
+      expect(host.textContent).toContain('Нет открытых жалоб'),
+    );
+  },
+);

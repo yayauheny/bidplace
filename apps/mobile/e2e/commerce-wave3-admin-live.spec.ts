@@ -85,12 +85,55 @@ test('moderator resolves a private complaint without changing the order, then ex
       .getByLabel('Пароль', { exact: true })
       .fill('synthetic-portfolio-moderator-2030');
     await page.getByRole('button', { name: 'Войти', exact: true }).click();
+    // Keep the real first page; fail the next page once before letting the same cursor reach the API.
+    const reportsPath = '**/api/admin/reports?*';
+    let pageRequests = 0;
+    await page.route(reportsPath, async (route) => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const cursor = new URL(route.request().url()).searchParams.get('cursor');
+      if (cursor && ++pageRequests === 1) {
+        const response = await route.fetch();
+        return route.fulfill({
+          response,
+          status: 503,
+          json: { message: 'Temporary outage' },
+        });
+      }
+      if (!cursor && pageRequests === 0) {
+        const response = await route.fetch();
+        const body = await response.json();
+        return route.fulfill({
+          response,
+          json: { ...body, nextCursor: report.id },
+        });
+      }
+      await route.continue();
+    });
     await page
       .getByRole('button', { name: 'Сделки и жалобы', exact: true })
       .click();
     await expect(
       page.getByText('Требуется проверка ' + order.publicId, { exact: true }),
     ).toBeVisible();
+    const reportRow = page.getByTestId('report-' + report.id);
+    await page.getByRole('button', { name: 'Ещё жалобы', exact: true }).click();
+    await expect(
+      page.getByText('Не удалось обновить жалобы.', { exact: true }),
+    ).toBeVisible();
+    await expect(reportRow).toContainText(
+      'Требуется проверка ' + order.publicId,
+    );
+    await expect(
+      reportRow.getByRole('button', { name: 'Подтвердить жалобу' }),
+    ).toHaveCount(0);
+    await page
+      .getByRole('button', { name: 'Повторить загрузку', exact: true })
+      .click();
+    await expect(
+      reportRow.getByRole('button', { name: 'Подтвердить жалобу' }),
+    ).toBeVisible();
+    expect(pageRequests).toBe(2);
+    await page.unroute(reportsPath);
     await page
       .getByTestId('report-' + report.id)
       .getByRole('button', { name: 'Подтвердить жалобу', exact: true })
