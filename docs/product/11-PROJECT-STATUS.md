@@ -5,6 +5,10 @@
 [план запуска](../launch/README.md). Прежние записи о реализации и проверках ниже
 сохранены как история до DB-first, не подтверждение новой схемы или green сборки.
 
+## 2026-12-29 — Button contract test consolidation
+
+**Implemented:** shared button/style runtime checks were reduced from 32 to 20 without changing application code or design, with valid/invalid action combinations checked by mobile TypeScript and real wrapper target assertions retained. The existing rendered SVG matrix and focus/reduced-motion scenarios passed 10/10 across Chromium/WebKit, using the accepted foreground color for non-solid variants; they remain required in the default sharded release browser matrix, outside `browser:current`. **Needs verification:** an inactive `FigmaButton` with `href` still navigates on pointer/Enter in both browsers, and loading lacks web `aria-busy`. Repair the real shared-control behavior and cover actual inactive and active actions; no test-only workaround.
+
 ## 2026-12-29 — Unverified login to a protected destination
 
 **Implemented:** a signed-in user without a verified email who follows a login return link to `/profile` reaches the verification form without a page reload, with the original protected destination retained. `ProtectedRoute` subscribes to committed browser locations through the existing history owner; stale outgoing layouts still cannot redirect an unrelated page. No server permissions, stored data or native route policy changed. The soft-navigation failure recorded in the test-consolidation entry below is resolved.
