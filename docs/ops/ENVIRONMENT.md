@@ -1,6 +1,6 @@
 # Переменные окружения bidplace
 
-Последнее обновление: 2026-10-29. Владелец списка — этот файл; схема сервера —
+Последнее обновление: 2026-12-29 (тик и контакты поддержки). Владелец списка — этот файл; схема сервера —
 `apps/api/src/core/config/env.ts`, контракт деплоя —
 `deploy/cloudflare/src/environment.ts`, конфиг Cloudflare —
 `deploy/cloudflare/wrangler.jsonc`, сборка веба — `scripts/cloudflare/build-web.mjs`.
@@ -22,14 +22,14 @@
 | Секрет Worker | Пароли, ключи, строки подключения | `wrangler secret put <ИМЯ> --env production` или файл секретов скрипта деплоя |
 | `vars` в `wrangler.jsonc` | Публичные настройки (адреса, лимиты, флаги) | Правка файла в репозитории, `env.production.vars` |
 | Окружение машины деплоя | Токены деплоя и тексты, которые подставляются при выкладке | Переменные терминала при `scripts/cloudflare/deploy.mjs` |
-| Сборка веба | `EXPO_PUBLIC_*` — попадают в браузер, поэтому только публичные | Выводятся `build-web.mjs` из `vars`; руками не задаются |
+| Сборка веба | `EXPO_PUBLIC_*` — попадают в браузер, поэтому только публичные | Поддержанные настройки выводятся `build-web.mjs` из `vars`; дополнительные публичные настройки должны иметь явный путь передачи в сборку |
 
 Контейнер API получает только `requiredSecrets` + `containerVariables` +
 заданные `optionalContainerSettings` (`deploy/cloudflare/src/environment.ts`).
 Новая переменная, которую читает API, должна попасть в этот контракт, иначе в
 контейнере её не будет.
 
-## Состояние ★ на 2026-10-29 (по `wrangler.jsonc`)
+## Состояние ★ по конфигурации (проверка 2026-10-29, тик и поддержка уточнены 2026-12-29)
 
 | Переменная | Состояние |
 | --- | --- |
@@ -37,7 +37,7 @@
 | `TURNSTILE_SITE_KEY` | Пусто в файле; передаётся при сборке. Клиент уже запрашивает токен при отправке. Перед продом основатель включает Invisible у текущего виджета Cloudflare или создаёт новый и подставляет те же имена `TURNSTILE_SITE_KEY` и `TURNSTILE_SECRET_KEY` |
 | `ANALYTICS_WEB_ENABLED`, `EXPO_PUBLIC_ANALYTICS_WEB_ENABLED` | Retired for the simplified MVP. Reserved legacy bindings pending removal; do not enable for launch. |
 | `INTERNAL_TICK_SECRET`, `TICK_CRON` | Worker/Container контракт и workflow поддерживают; секрет обязателен, Cron по умолчанию выключен |
-| `SUPPORT_TELEGRAM_URL`, `SUPPORT_EMAIL` | Появятся в W3/W4 |
+| `EXPO_PUBLIC_SUPPORT_TELEGRAM_URL`, `EXPO_PUBLIC_SUPPORT_EMAIL` | Читаются в карточке заказа; явная передача в production workflow и публичные контакты ещё требуют проверки/доработки |
 
 ## Секреты Worker (передаются в контейнер)
 
@@ -128,10 +128,10 @@ flag now does not restore the retired analytics runtime.
 
 | Имя | ★ | Волна | Где | Зачем | Что сломается |
 | --- | --- | --- | --- | --- | --- |
-| `TICK_CRON` | ★ | W2 | Variable Environment `prod` или окружение машины деплоя → `triggers` в конфиге Worker (`scripts/cloudflare/config.mjs`) и необязательная настройка контейнера (для «Здоровья») | Расписание тика. **Пусто (по умолчанию)** — Cron нет, тик идёт только таймером внутри контейнера каждые 30 с, пока контейнер не спит. До первой публичной публикации (даже без продаж) подтвердить recovery отзыва ≤5 минут при сне, холодном старте и retry; выбрать и измерить cadence по [release checklist](00-RELEASE-AND-BACKUP.md#media-storage-and-recovery). Неверная строка — ошибка деплоя. Пустая настройка при deploy также снимает ранее включённое расписание | Пусто + спящий контейнер → очередь публикации/отзыва и закрытие торгов могут ждать следующего визита; heartbeat не доказывает live CDN SLA |
+| `TICK_CRON` | ★ | W2 | Variable Environment `prod` или окружение машины деплоя → `triggers` в конфиге Worker (`scripts/cloudflare/config.mjs`) и необязательная настройка контейнера | Расписание тика. **Пусто (по умолчанию)** — Cron нет, тик идёт только таймером внутри контейнера каждые 30 с, пока контейнер не спит. До первой публичной публикации (даже без продаж) подтвердить recovery отзыва ≤5 минут при сне, холодном старте и retry; выбрать и измерить cadence по [release checklist](00-RELEASE-AND-BACKUP.md#media-storage-and-recovery). Неверная строка — ошибка деплоя. Пустая настройка при deploy также снимает ранее включённое расписание | Пусто + спящий контейнер → очередь публикации/отзыва и закрытие торгов могут ждать следующего визита; heartbeat не доказывает live CDN SLA |
 | `INTERNAL_TICK_SECRET` | ★ | W2 | Секрет Worker → контейнер | См. выше | Тик по Cron отклоняется |
-| `SUPPORT_TELEGRAM_URL` | ★ | W3/W4 | `vars` → контейнер (письма) и сборка (`EXPO_PUBLIC_…`) | Ссылка «Поддержка» в подвале, настройках, заказе, письмах ([MONITORING-AND-SUPPORT.md](../launch/MONITORING-AND-SUPPORT.md)) | Пользователю некуда написать |
-| `SUPPORT_EMAIL` | ★ | W3/W4 | Так же | Почта для обращений и ответов на запросы о данных | То же |
+| `EXPO_PUBLIC_SUPPORT_TELEGRAM_URL` | ★ | Пилот | Публичное значение сборки SPA; production workflow пока не передаёт явно | Контакт в карточке заказа ([MONITORING-AND-SUPPORT.md](../launch/MONITORING-AND-SUPPORT.md)); перед допуском проверить публичный маршрут без авторизации | При отсутствии настройки ссылка не отображается |
+| `EXPO_PUBLIC_SUPPORT_EMAIL` | ★ | Пилот | Так же | Почта для обращений и ответов на запросы о данных; перед допуском подтвердить публичный адрес | То же |
 
 ## Только локально и в тестах
 

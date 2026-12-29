@@ -51,12 +51,15 @@ Real Neon TLS, SMTP, R2 and CDN still require provider acceptance.
 The public runtime uses external Neon PostgreSQL and the confirmed private/public
 R2 + native CDN design. The selected application target is a thin Cloudflare
 Worker, Expo Static Assets and one private Nest Container under `bid.place`
-(`DEC-098`). The prepared scripts, runtime secret contract, isolated staging,
-separate migrations and provider smoke are owned by the
+(`DEC-098`). The prepared scripts, runtime secret contract, separate migrations
+and provider smoke are owned by the
 [Cloudflare deployment runbook](CLOUDFLARE-DEPLOYMENT.md); exact local results and
 manual blockers are in the
 [deployment verification](../audits/current/14-CLOUDFLARE-DEPLOYMENT-VERIFICATION.md).
-Prepared code is not evidence of an actual cloud deployment.
+Prepared code is not evidence of an actual cloud deployment. `DEC-102` retains
+one production contour only; the staging deployment path was retired. Arrange
+an isolated provider-test contour separately before any live provider rehearsal.
+Do not use production for synthetic accounts, auctions, or media tests.
 
 ## Historical pilot (single-replica Compose)
 
@@ -158,7 +161,7 @@ proves only API/DB readiness, and `/api/internal/tick` remains blocked at the ed
 
 `TICK_CRON` is still empty by default; a sleeping/evicted container cannot
 process a pending revoke until awakened. Choose and measure the wake cadence in
-staging before making it public; a 5-minute interval alone leaves no allowance
+a separately arranged, isolated provider-test contour before making it public; a 5-minute interval alone leaves no allowance
 for cold start, retries or CDN propagation. Frequent Cron (shorter than the
 10-minute container idle timeout) can keep the API and database awake and raise
 the operating cost. Preserve scale-to-zero while access is held or there is no
@@ -235,7 +238,9 @@ Evidence checklist:
 
 ## Staging smoke
 
-The staging smoke is read-only: it checks health/readiness, public Home/Works/
+The old staging deployment path is not available. If an isolated non-production
+contour is separately arranged and has been explicitly approved for testing,
+the retained host smoke utility is read-only: it checks health/readiness, public Home/Works/
 Authors API reads and verifies that SPA host routes for login, Works, Authors,
 profile and cabinet are not host-level 404s. It does not authenticate, create
 data or invoke object storage.
@@ -248,23 +253,25 @@ pnpm ops:staging-smoke
 
 ## Запуск продаж
 
+Постоянного staging сейчас нет ([текущий production path](CLOUDFLARE-DEPLOYMENT.md#текущий-production-path)). Для приёмки живых провайдеров отдельно согласовать изолированный тестовый контур с собственными БД, объектами, доступами, тестовыми аккаунтами и получателями почты; не проводить эти сценарии на production. До появления такого контура соответствующие блоки остаются неподтверждёнными.
+
 Перед допуском реальных пользователей зафиксировать кандидата (Git SHA, образ API и версию схемы), владельца каждого блока и ссылку на результат проверки в той же среде. Зелёная локальная сборка не публикует документы и не проверяет провайдеров. **Новая схема несовместима со старой:** не запускать новые baseline-миграции поверх существующей БД, не сбрасывать её и не подменять старый runtime новым до отдельной репетиции переноса/переключения.
 
 | Что проверяем | Что считать результатом |
 | --- | --- |
-| Код и UI | [Релизная проверка](#toolchain-and-clean-checkout-gate) зелёная на SHA, выбранном к выпуску. Отдельно пройти на стенде регистрацию, подтверждение, восстановление, публикацию/снятие работы, ставку/закрытие и разбор жалобы. Ответ 200 от хоста не доказывает отрисовку. |
+| Код и UI | [Релизная проверка](#toolchain-and-clean-checkout-gate) зелёная на SHA, выбранном к выпуску. Отдельно пройти в изолированном тестовом контуре регистрацию, подтверждение, восстановление, публикацию/снятие работы, ставку/закрытие и разбор жалобы. Ответ 200 от хоста не доказывает отрисовку. |
 | Правила и поддержка | Опубликованы согласованные базовые документы и правила прямой сделки; обе стороны принимают действующую редакцию. Проверены публичный контакт и ответственный оператор. Черновики, тестовые документы и намеренный отказ 503 не являются допуском. См. [юридический аудит](../legal/00-FINAL-LEGAL-AUDIT.md). |
-| Runtime | В [реестре настроек](ENVIRONMENT.md) сверены обязательные имена без копирования значений. Одна реплика; роли, режимы, контроль доступа к внутреннему тику и монитор проверены на стенде. Публичный GET внутреннего тика должен отбрасываться Worker: не использовать успешный heartbeat как доказательство этой границы. |
+| Runtime | В [реестре настроек](ENVIRONMENT.md) сверены обязательные имена без копирования значений. Одна реплика; роли, режимы, контроль доступа к внутреннему тику и монитор проверены в изолированном тестовом контуре. Публичный GET внутреннего тика должен отбрасываться Worker: не использовать успешный heartbeat как доказательство этой границы. |
 | Почта и авторизация | Контролируемый почтовый ящик действительно получил код и сброс; оба сценария успешно завершились. Проверить Turnstile и доступные в интерфейсе способы входа. Принятый SMTP-запрос не доказывает получение. Итог торговли доступен сторонам в «Сделках»; автоматических писем об аукционе MVP не обещает. |
 | Медиа | Источник недоступен постороннему; разрешённая производная открывается. После снятия работы проверить прежний публичный URL и варианты query напрямую: не отдают байты в согласованный срок, в том числе после сна и retry. См. [media recovery](#media-storage-and-recovery). Пустой мониторинг или успешный ответ purge недостаточны. |
-| Закрытие без посетителей | На стенде с согласованным Cron выставить тестовый аукцион, принять ставку и не открывать сайт/API с фактического конца до истечения 10 минут. Проверить события Cron и время закрытия лота и создания ровно одного заказа принятой ставки; отдельно проверить отсутствие заказа при нуле ставок. Статус проверять через read-only БД, не будить API. Записать фактическую задержку и heartbeat. Это приёмочный предел, а не обещание обработки в секунду конца; heartbeat не заменяет результат заказа. |
+| Закрытие без посетителей | В изолированном тестовом контуре с согласованным Cron выставить тестовый аукцион, принять ставку и не открывать сайт/API с фактического конца до истечения 10 минут. Проверить события Cron и время закрытия лота и создания ровно одного заказа принятой ставки; отдельно проверить отсутствие заказа при нуле ставок. Статус проверять через read-only БД, не будить API. Записать фактическую задержку и heartbeat. Это приёмочный предел, а не обещание обработки в секунду конца; heartbeat не заменяет результат заказа. |
 | Восстановление | Репетиция ниже: совпадают эталон, связи и фактические байты в изолированных копиях. Проверены совместимость восстановленной БД с образом и отдельный рабочий план возврата; откат только Worker не откатывает БД или объектное хранилище. |
 
 Для текущего DB-first кандидата живые провайдеры, юридическая публикация, расход/частота Cron, production restore и выкладка **не подтверждены** этой инструкцией. До приёмки держать реальный допуск закрытым. Остановка новых обязательств: выставить соответствующую GitHub Environment variable `COMMERCE_AUCTIONS_ENABLED` / `COMMERCE_FIXED_ENABLED` в `false` и применить конфигурацию [штатным выпуском](CLOUDFLARE-DEPLOYMENT.md#текущий-production-path). Сама правка переменной без выкладки ещё не меняет работающий контейнер. Уже принятые ставки, закрытие аукциона и существующие заказы не аннулируются. Снятие конкретного лота и пересмотр итога — отдельное мотивированное действие. `release_hold=closed` закрывает весь API, это не переключатель только новых торгов.
 
 ### Сверка контрольной точки при восстановлении
 
-1. Сначала отрепетировать **на синтетическом непустом наборе**: автор/работа, закрытый аукцион со ставкой и заказом, фото той же работы с готовым приватным исходником и публичной производной. Сохранить ожидаемые идентификаторы и метаданные (включая тип, ключ, размер и SHA-256 обоих объектов) только в закрытом журнале. Если источник реально пуст, отметить именно это и проверить восстановление на отдельном наполненном стенде; нули не покрывают этот сценарий.
+1. Сначала отрепетировать **на синтетическом непустом наборе**: автор/работа, закрытый аукцион со ставкой и заказом, фото той же работы с готовым приватным исходником и публичной производной. Сохранить ожидаемые идентификаторы и метаданные (включая тип, ключ, размер и SHA-256 обоих объектов) только в закрытом журнале. Если источник реально пуст, отметить именно это и проверить восстановление на отдельном наполненном тестовом контуре; нули не покрывают этот сценарий.
 2. Эталон на исходной согласованной схеме и проверку на восстановленной копии читать одной транзакцией `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY` каждый. Для PITR отдельно доказать соответствие эталона точке T (например, согласованным окном без записей, включая фоновые задачи и незавершённые транзакции). Время запуска SQL не является привязкой к T. Восстанавливать только в **новую** БД/ветку и отдельные приватную и публичную корзины; не читать production повторно вместо эталона.
 3. В psql задать `reference_order_id` и `reference_asset_id` из заранее сохранённого эталона. Выполнить один и тот же блок на источнике и на копии. Для копии старой схемы использовать соответствующий старый образ и инструкцию, а не эти запросы.
 
@@ -278,15 +285,20 @@ SELECT count(*) AS bids_without_listing
 FROM bids b LEFT JOIN listings l ON l.id = b.listing_id
 WHERE l.id IS NULL;
 
--- Все заказы должны относиться к работе лота; выигрыш — к ставке того же покупателя и лота.
+-- Сверка владельца работы и неизменяемых условий заказа: цена лота или принятой ставки.
 SELECT count(*) AS inconsistent_orders
 FROM orders o
 LEFT JOIN listings l ON l.id = o.listing_id
+LEFT JOIN works w ON w.id = o.work_id
+LEFT JOIN authors a ON a.id = w.author_id
 LEFT JOIN bids b ON b.id = o.source_bid_id
 WHERE l.work_id IS DISTINCT FROM o.work_id
+   OR a.user_id IS DISTINCT FROM o.seller_user_id
    OR (o.source = 'AUCTION_WIN' AND
-       (b.id IS NULL OR b.listing_id <> o.listing_id OR b.bidder_user_id <> o.buyer_user_id))
-   OR (o.source = 'FIXED_PURCHASE' AND o.source_bid_id IS NOT NULL);
+       (b.id IS NULL OR b.listing_id <> o.listing_id OR b.bidder_user_id <> o.buyer_user_id
+        OR b.amount_minor IS DISTINCT FROM o.amount_minor))
+   OR (o.source = 'FIXED_PURCHASE' AND
+       (o.source_bid_id IS NOT NULL OR l.price_minor IS DISTINCT FROM o.amount_minor));
 
 -- Сверка конкретной сделки и связанных объектов, а не только агрегатных чисел.
 SELECT o.id AS order_id, l.id AS listing_id, w.id AS work_id, o.source_bid_id,
