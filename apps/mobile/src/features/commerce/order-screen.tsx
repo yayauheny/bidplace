@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { usePrivateCacheEpoch } from '../../lib/use-private-cache-epoch';
+import { PrivateCommerceAccessStatus } from '../../components/shared/PrivateCommerceAccessStatus';
+import { privateCommerceAccessBlocked } from '../../lib/private-commerce-access';
 import { OrderCover } from './OrderCover';
 import { Linking, View } from 'react-native';
 import { useRouter, type Href } from 'expo-router';
@@ -29,7 +31,14 @@ import { useTradeAvailability } from './use-trade-availability';
 import { useOrder } from './use-order';
 
 export function OrderScreen({ publicId }: { publicId: string }) {
-  const epoch = usePrivateCacheEpoch(useQueryClient());
+  const client = useQueryClient();
+  const epoch = usePrivateCacheEpoch(client);
+  if (privateCommerceAccessBlocked(client))
+    return (
+      <FormPageShell variant="account">
+        <PrivateCommerceAccessStatus />
+      </FormPageShell>
+    );
   return <OrderCard key={publicId + ':' + epoch} publicId={publicId} />;
 }
 
@@ -45,14 +54,14 @@ function OrderCard({ publicId }: { publicId: string }) {
   );
   const detail = order.data ?? null;
   const commands = useOrderCommands(publicId, detail?.workPublicId ?? '');
-  if (order.isLoading && !detail) {
+  if (order.isFetching && !order.isFetchedAfterMount) {
     return (
       <FormPageShell variant="account">
         <InfrastructurePageStatus status="loading" onRetry={() => undefined} />
       </FormPageShell>
     );
   }
-  if (order.isError || !detail) {
+  if (order.isError || !order.isFetchedAfterMount || !detail) {
     return (
       <FormPageShell variant="account">
         <InfrastructurePageStatus

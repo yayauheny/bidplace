@@ -287,12 +287,62 @@ test('seller lists a work, participants settle a purchase and an auction without
         },
       );
       expect(tick.ok()).toBe(true);
+      const closedOrders = (url: URL) =>
+        url.pathname === '/api/me/orders' &&
+        url.searchParams.get('state') === 'closed';
+      let deny = false;
+      await buyer.page.route(closedOrders, async (route) => {
+        if (route.request().method() !== 'GET') return route.continue();
+        const response = await route.fetch();
+        await route.fulfill({
+          response,
+          status: deny ? 403 : 503,
+          json: { message: deny ? 'Access denied' : 'History unavailable' },
+        });
+      });
       await buyer.page.goto('/account/deals');
+      await expect(
+        buyer.page.getByText('Не удалось загрузить сделки.', { exact: true }),
+      ).toBeVisible();
+      await expect(
+        buyer.page.getByRole('button', {
+          name: new RegExp(fixture.auction.title),
+        }),
+      ).toBeVisible();
+      deny = true;
+      await button(buyer.page, 'Повторить загрузку').click();
+      await expect(button(buyer.page, 'Проверить доступ')).toBeVisible();
+      await expect(
+        buyer.page.getByRole('button', {
+          name: new RegExp(fixture.auction.title),
+        }),
+      ).toHaveCount(0);
+      await buyer.page.unroute(closedOrders);
+      const verified = buyer.page.waitForResponse(
+        (r) => r.url().endsWith('/api/auth/me') && r.ok(),
+      );
+      await button(buyer.page, 'Проверить доступ').click();
+      await verified;
+      await expect(
+        buyer.page.getByRole('button', {
+          name: new RegExp(fixture.auction.title),
+        }),
+      ).toBeVisible();
+      await expect(
+        buyer.page.getByText('Не удалось загрузить сделки.', { exact: true }),
+      ).toHaveCount(0);
       await buyer.page
         .getByRole('button', { name: new RegExp(fixture.auction.title) })
         .click();
+      await expect(buyer.page).toHaveURL(/\/account\/orders\//);
+      await expect(button(buyer.page, 'Отказаться от покупки')).toBeVisible();
+      const orderPanel = buyer.page.getByTestId('form-page').filter({
+        has: buyer.page.getByText('Назовите друг другу при связи', {
+          exact: true,
+        }),
+      });
       await expect(
-        buyer.page.getByText('Ждёт связи', { exact: true }),
+        orderPanel.getByText('Ждёт связи', { exact: true }),
       ).toBeVisible();
       const orderUrl = buyer.page.url();
       await button(buyer.page, 'Отказаться от покупки').click();
@@ -301,7 +351,7 @@ test('seller lists a work, participants settle a purchase and an auction without
         .getByRole('button', { name: 'Подтвердить', exact: true })
         .click();
       await expect(
-        buyer.page.getByText(/Не состоялась: покупатель отказался/i),
+        orderPanel.getByText(/Не состоялась: покупатель отказался/i),
       ).toBeVisible();
       await seller.page.goto(orderUrl);
       await button(seller.page, 'Выставить снова').click();

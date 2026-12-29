@@ -23,6 +23,8 @@ import {
   TextField,
 } from '../../components/ui';
 import { InfrastructurePageStatus } from '../../components/shared/InfrastructurePageStatus';
+import { PrivateCommerceAccessStatus } from '../../components/shared/PrivateCommerceAccessStatus';
+import { privateAdminAccessBlocked } from '../../lib/private-commerce-access';
 import { PrivateStoryImage } from '../../components/shared/PrivateStoryImage';
 import { useApiClient } from '../../providers/api-provider';
 import { adminKeys, invalidateWorkSurfaces } from '../../lib/query-cache';
@@ -51,6 +53,12 @@ type DetailProps = { id: string; kind: 'products' | 'authors' };
 export function AdminModerationDetail(props: DetailProps) {
   const client = useQueryClient();
   const epoch = usePrivateCacheEpoch(client);
+  if (privateAdminAccessBlocked(client))
+    return (
+      <FormPageShell hideDock>
+        <PrivateCommerceAccessStatus />
+      </FormPageShell>
+    );
   if (!ownsAdminSession(client, epoch))
     return (
       <FormPageShell hideDock>

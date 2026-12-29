@@ -1,4 +1,4 @@
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { usePrivatePages } from '../../lib/use-private-pages';
 import { commerceKeys } from '../../lib/query-cache';
 import { useApiClient } from '../../providers/api-provider';
 import { useAuth } from '../../providers/auth-provider';
@@ -10,17 +10,16 @@ function useOrderPages(
 ) {
   const api = useApiClient();
   const auth = useAuth();
-  return useInfiniteQuery({
+  return usePrivatePages({
     queryKey: commerceKeys.orders(role, state),
-    initialPageParam: null as string | null,
-    queryFn: ({ signal, pageParam }) =>
+    read: (cursor, signal) =>
       api.commerce.listOrders(
-        { role, state, ...(pageParam ? { cursor: pageParam } : {}) },
+        { role, state, ...(cursor ? { cursor } : {}) },
         { signal },
       ),
-    getNextPageParam: (page) => page.nextCursor ?? undefined,
     enabled: enabled && auth.isAuthenticated,
     refetchInterval: 60_000,
+    retryTransientOnce: true,
   });
 }
 export function useDeals(role: 'buyer' | 'seller', enabled: boolean) {

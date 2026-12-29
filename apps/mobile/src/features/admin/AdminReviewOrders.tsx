@@ -1,10 +1,11 @@
 import { View } from 'react-native';
-import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { designTokens } from '@bidplace/design-tokens';
 import { AppText, SecondaryButton, TextButton } from '../../components/ui';
+import { usePrivatePages } from '../../lib/use-private-pages';
 import { adminKeys } from '../../lib/query-cache';
 import { useApiClient } from '../../providers/api-provider';
-import { ownsAdminSession } from './admin-session';
+import { ownsCommerceAdminSession } from './admin-session';
 
 export function AdminReviewOrders({
   epoch,
@@ -15,26 +16,16 @@ export function AdminReviewOrders({
 }) {
   const client = useQueryClient(),
     api = useApiClient();
-  const review = useInfiniteQuery({
+  const review = usePrivatePages({
     queryKey: adminKeys.commerce('review-orders'),
-    initialPageParam: null as string | null,
-    retry: false,
-    queryFn: async ({ pageParam, signal }) => {
-      if (!ownsAdminSession(client, epoch))
-        throw Error('Admin session changed');
-      const result = await api.commerce.listReviewOrders(
-        { limit: 20, ...(pageParam ? { cursor: pageParam } : {}) },
+    allowed: () => ownsCommerceAdminSession(client, epoch),
+    read: (cursor, signal) =>
+      api.commerce.listReviewOrders(
+        { limit: 20, ...(cursor ? { cursor } : {}) },
         { signal },
-      );
-      if (!ownsAdminSession(client, epoch))
-        throw Error('Admin session changed');
-      return result;
-    },
-    getNextPageParam: (page) => page.nextCursor ?? undefined,
+      ),
   });
-  const rows = review.isError
-    ? []
-    : (review.data?.pages.flatMap((page) => page.orders) ?? []);
+  const rows = review.pages?.flatMap((page) => page.orders) ?? [];
   return (
     <View style={{ gap: designTokens.space.x2 }}>
       <AppText role="label">Сделки на ручной проверке</AppText>
@@ -45,7 +36,8 @@ export function AdminReviewOrders({
           </AppText>
           <TextButton
             label="Повторить загрузку сделок"
-            onPress={() => void review.refetch()}
+            disabled={review.isFetching}
+            onPress={() => void review.retryList()}
           />
         </>
       ) : review.isPending ? (
@@ -63,7 +55,7 @@ export function AdminReviewOrders({
       {!review.isError && review.hasNextPage ? (
         <SecondaryButton
           label="Ещё сделки на проверке"
-          disabled={review.isFetchingNextPage}
+          disabled={review.isFetching}
           onPress={() => void review.fetchNextPage()}
         />
       ) : null}

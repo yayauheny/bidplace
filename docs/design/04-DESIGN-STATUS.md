@@ -5,6 +5,10 @@
 Полный прежний журнал, включая ограничения ранних экранов:
 история.
 
+## 2026-12-29 — Private list recovery
+
+In “Сделки” an unavailable history no longer hides open orders. In “Сделки и жалобы” a failed next page keeps confirmed rows visible with a retry action; decisions on stale complaints stay unavailable. Initial loading, empty and denied states are distinct. An authoritative shared permission denial removes both queues and selected details, offers one access recheck and does not sign the actor out. A fresh admin role restores ordinary moderation independently of email verification; order details wait for their own fresh read. No change to desktop geometry, the design system or the moderation flow.
+
 ## 2026-12-29 — Existing work draft during a profile outage
 
 An author who has already opened the editor can see the text they entered during a temporary profile outage, with saving paused and a single retry action. Initial failure and explicit denial do not show the editor. Verified retention, retry and denial in local Chromium and WebKit.

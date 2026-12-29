@@ -1,14 +1,12 @@
 import { useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import {
-  useInfiniteQuery,
-  useQueryClient,
-  type InfiniteData,
-} from '@tanstack/react-query';
+import { useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { type AdminReport } from '@bidplace/contracts';
 import { designTokens } from '@bidplace/design-tokens';
 import { AppShell } from '../../components/layout';
+import { PrivateCommerceAccessStatus } from '../../components/shared/PrivateCommerceAccessStatus';
+import { privateCommerceAccessBlocked } from '../../lib/private-commerce-access';
 import { useDockInset } from '../../components/layout/use-dock-inset';
 import {
   AppText,
@@ -17,6 +15,7 @@ import {
   TextButton,
   TextField,
 } from '../../components/ui';
+import { usePrivatePages } from '../../lib/use-private-pages';
 import { adminKeys } from '../../lib/query-cache';
 import { usePrivateCacheEpoch } from '../../lib/use-private-cache-epoch';
 import { useApiClient } from '../../providers/api-provider';
@@ -25,7 +24,7 @@ import { REPORT_REASON_LABEL } from '../commerce/order-view';
 import { AdminReviewOrders } from './AdminReviewOrders';
 import { AdminOrderCorrection } from './AdminOrderCorrection';
 import { AdminReasonAction } from './AdminReasonAction';
-import { ownsAdminSession } from './admin-session';
+import { ownsCommerceAdminSession } from './admin-session';
 
 const queueKey = adminKeys.commerce('reports:OPEN');
 type ReportsPage = { reports: AdminReport[]; nextCursor: string | null };
@@ -35,7 +34,9 @@ export function AdminCommerceScreen() {
     epoch = usePrivateCacheEpoch(client);
   return (
     <AppShell>
-      {ownsAdminSession(client, epoch) ? (
+      {privateCommerceAccessBlocked(client) ? (
+        <PrivateCommerceAccessStatus />
+      ) : ownsCommerceAdminSession(client, epoch) ? (
         <CommerceQueue key={epoch} epoch={epoch} />
       ) : (
         <AppText role="body">Требуется доступ администратора.</AppText>
@@ -51,26 +52,14 @@ function CommerceQueue({ epoch }: { epoch: number }) {
     { reserve } = useDockInset();
   const [typed, setTyped] = useState(''),
     [selected, setSelected] = useState<string | null>(null);
-  const reports = useInfiniteQuery({
+  const reports = usePrivatePages({
     queryKey: queueKey,
-    initialPageParam: null as string | null,
-    retry: false,
-    queryFn: async ({ pageParam, signal }) => {
-      if (!ownsAdminSession(client, epoch))
-        throw Error('Admin session changed');
-      const page = await api.commerce.listReports(
-        {
-          status: 'OPEN',
-          limit: 20,
-          ...(pageParam ? { cursor: pageParam } : {}),
-        },
+    allowed: () => ownsCommerceAdminSession(client, epoch),
+    read: (cursor, signal) =>
+      api.commerce.listReports(
+        { status: 'OPEN', limit: 20, ...(cursor ? { cursor } : {}) },
         { signal },
-      );
-      if (!ownsAdminSession(client, epoch))
-        throw Error('Admin session changed');
-      return page;
-    },
-    getNextPageParam: (page) => page.nextCursor ?? undefined,
+      ),
   });
   function select(id: string) {
     setTyped(id);
@@ -90,9 +79,7 @@ function CommerceQueue({ epoch }: { epoch: number }) {
       ) === true
     );
   }
-  const rows = reports.isError
-    ? []
-    : (reports.data?.pages.flatMap((page) => page.reports) ?? []);
+  const rows = reports.pages?.flatMap((page) => page.reports) ?? [];
   return (
     <ScrollView
       keyboardShouldPersistTaps="handled"
@@ -129,10 +116,13 @@ function CommerceQueue({ epoch }: { epoch: number }) {
       <AppText role="label">Открытые жалобы</AppText>
       {reports.isError ? (
         <>
-          <AppText role="body">Жалобы недоступны.</AppText>
+          <AppText role="body">
+            {rows.length ? 'Не удалось обновить жалобы.' : 'Жалобы недоступны.'}
+          </AppText>
           <TextButton
             label="Повторить загрузку"
-            onPress={() => void reports.refetch()}
+            disabled={reports.isFetching}
+            onPress={() => void reports.retryList()}
           />
         </>
       ) : reports.isPending ? (
@@ -155,26 +145,29 @@ function CommerceQueue({ epoch }: { epoch: number }) {
             label="Открыть сделку"
             onPress={() => select(report.orderPublicId)}
           />
-          {(['UPHELD', 'REJECTED'] as const).map((status) => (
-            <AdminReasonAction
-              key={status}
-              label={
-                status === 'UPHELD' ? 'Подтвердить жалобу' : 'Отклонить жалобу'
-              }
-              description={`Жалоба ${report.id} по сделке ${report.orderPublicId}. Исход сделки не изменится.`}
-              isCurrent={() => isOpen(report)}
-              apply={(adminNote) =>
-                api.commerce.resolveReport(report.id, { status, adminNote })
-              }
-              refresh={() => client.invalidateQueries({ queryKey: queueKey })}
-            />
-          ))}
+          {!reports.isError &&
+            (['UPHELD', 'REJECTED'] as const).map((status) => (
+              <AdminReasonAction
+                key={status}
+                label={
+                  status === 'UPHELD'
+                    ? 'Подтвердить жалобу'
+                    : 'Отклонить жалобу'
+                }
+                description={`Жалоба ${report.id} по сделке ${report.orderPublicId}. Исход сделки не изменится.`}
+                isCurrent={() => isOpen(report)}
+                apply={(adminNote) =>
+                  api.commerce.resolveReport(report.id, { status, adminNote })
+                }
+                refresh={() => client.invalidateQueries({ queryKey: queueKey })}
+              />
+            ))}
         </View>
       ))}
       {!reports.isError && reports.hasNextPage ? (
         <SecondaryButton
           label="Ещё жалобы"
-          disabled={reports.isFetchingNextPage}
+          disabled={reports.isFetching}
           onPress={() => void reports.fetchNextPage()}
         />
       ) : null}

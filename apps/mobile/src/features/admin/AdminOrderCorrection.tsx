@@ -17,7 +17,8 @@ import { useApiClient } from '../../providers/api-provider';
 import { formatMoney } from '../../lib/money';
 import { orderStatusLabel } from '../commerce/order-view';
 import { AdminReasonAction } from './AdminReasonAction';
-import { ownsAdminSession } from './admin-session';
+import { ownsCommerceAdminSession } from './admin-session';
+import { retireCommerceOnDeniedRead } from '../../lib/private-commerce-access';
 
 const labels: Record<(typeof ORDER_FAIL_REASONS)[number], string> = {
   BUYER_REFUSED: 'Покупатель отказался',
@@ -41,13 +42,19 @@ export function AdminOrderCorrection({
   const order = useQuery({
     queryKey: key,
     retry: false,
+    enabled: ownsCommerceAdminSession(client, epoch),
     queryFn: async ({ signal }) => {
-      if (!ownsAdminSession(client, epoch))
+      if (!ownsCommerceAdminSession(client, epoch))
         throw Error('Admin session changed');
-      const result = await api.commerce.getOrder(id, { signal });
-      if (!ownsAdminSession(client, epoch))
-        throw Error('Admin session changed');
-      return result;
+      try {
+        const result = await api.commerce.getOrder(id, { signal });
+        if (signal.aborted || !ownsCommerceAdminSession(client, epoch))
+          throw Error('Admin session changed');
+        return result;
+      } catch (error) {
+        if (!signal.aborted) retireCommerceOnDeniedRead(client, epoch, error);
+        throw error;
+      }
     },
   });
   const [failure, setFailure] =
@@ -55,8 +62,14 @@ export function AdminOrderCorrection({
   const [fault, setFault] = useState<(typeof FAULT_SIDES)[number] | null>(null);
   const [showFailed, setShowFailed] = useState(false);
   const row = order.data;
-  if (order.isPending) return <AppText role="body">Загрузка сделки…</AppText>;
-  if (order.isError || row?.role !== 'admin' || row.publicId !== id)
+  if (order.isPending || order.isFetching)
+    return <AppText role="body">Загрузка сделки…</AppText>;
+  if (
+    order.isError ||
+    !order.isFetchedAfterMount ||
+    row?.role !== 'admin' ||
+    row.publicId !== id
+  )
     return (
       <>
         <AppText role="body">Сделка недоступна.</AppText>
@@ -86,6 +99,7 @@ export function AdminOrderCorrection({
       latest = state?.data;
     return (
       state?.status === 'success' &&
+      state.fetchStatus === 'idle' &&
       latest?.publicId === id &&
       latest.role === 'admin' &&
       latest.status === row?.status &&
