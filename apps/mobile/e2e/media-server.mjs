@@ -1,4 +1,5 @@
 // Test transport only. This entry point is never imported by the production server.
+import { assertDisposableDatabase } from './disposable-database.mjs';
 import { NestFactory } from '../../../apps/api/node_modules/@nestjs/core/index.js';
 import { AppModule } from '../../../apps/api/dist/app.module.js';
 import { configureHttpApp } from '../../../apps/api/dist/bootstrap.js';
@@ -7,6 +8,9 @@ import { S3MediaObjectStore } from '../../../apps/api/dist/core/media/media-obje
 import { CloudflarePublicMediaCache } from '../../../apps/api/dist/core/media/public-media-cache.js';
 import { MediaLifecycleService } from '../../../apps/api/dist/core/media/media-lifecycle.service.js';
 
+assertDisposableDatabase(process.env.E2E_DATABASE_URL);
+if (process.env.DATABASE_URL !== process.env.E2E_DATABASE_URL)
+  throw Error('Media fixture database mismatch');
 if (process.env.NODE_ENV !== 'test')
   throw new Error('Test media transport requires NODE_ENV=test');
 Object.assign(process.env, {
@@ -53,4 +57,4 @@ server.post('/__media-run', async (_request, response) => {
 });
 await app.init();
 app.get(MediaLifecycleService).onModuleDestroy();
-await app.listen(Number(env.API_PORT));
+await app.listen(Number(env.API_PORT), '127.0.0.1');

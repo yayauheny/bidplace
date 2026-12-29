@@ -56,7 +56,6 @@ const fields = z.object({
   instagramUrl: sellerPublicUrlSchema.nullable(),
   websiteUrl: sellerPublicUrlSchema.nullable(),
   publicEmail: sellerPublicEmailSchema.nullable(),
-  showContactsToBuyer: z.boolean(),
 });
 export const sellerProfileCreateRequestSchema = fields.partial().strict();
 export const sellerProfileUpdateRequestSchema = fields
@@ -65,6 +64,7 @@ export const sellerProfileUpdateRequestSchema = fields
   .strict();
 export const sellerProfileSchema = fields
   .extend({
+    showContactsToBuyer: z.boolean(),
     id: uuidSchema,
     userId: uuidSchema,
     slug: slugSchema.nullable(),

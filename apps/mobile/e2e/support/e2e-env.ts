@@ -9,9 +9,7 @@ export const e2eWebBaseURL =
   process.env.E2E_WEB_BASE_URL?.replace(/\/$/, '') ??
   `http://localhost:${webPort}`;
 
-export const e2eDatabaseURL =
-  process.env.E2E_DATABASE_URL ??
-  'postgresql://auction:auction@127.0.0.1:5432/bidplace_e2e?schema=public';
+export const e2eDatabaseURL = process.env.E2E_DATABASE_URL ?? '';
 
 export function assertFixtureDatabaseIsolation(databaseURL: string): void {
   let target: URL;
@@ -24,7 +22,17 @@ export function assertFixtureDatabaseIsolation(databaseURL: string): void {
   const schema = target.searchParams.get('schema') ?? 'public';
   const isolatedDatabase = /(?:^|[_-])e2e(?:[_-]|$)/i.test(database);
   const isolatedSchema = /^(?:e2e|test|auth_browser)[_-]/i.test(schema);
-  if (!isolatedDatabase && !isolatedSchema) {
+  const socket = target.searchParams.get('host');
+  const loopback =
+    ['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname) &&
+    (socket === null || socket.startsWith('/'));
+  if (
+    !loopback ||
+    !['postgres:', 'postgresql:'].includes(target.protocol) ||
+    !target.port ||
+    target.port === '5432' ||
+    (!isolatedDatabase && !isolatedSchema)
+  ) {
     throw new Error(
       'Fixture writes require a dedicated e2e database or test schema; manual preview data must not be used',
     );

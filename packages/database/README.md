@@ -70,6 +70,11 @@ pnpm db:migrate
 pnpm db:generate
 ```
 
+`db:generate` uses a temporary copy of the canonical schema and the installed Prisma CLI,
+so code generation does not discover repository dotenv files or need a database
+connection. The generated client and packaged native engine still live in their
+normal package directories.
+
 `db:migrate` требует явно переданный `DATABASE_URL`. Первая миграция отказывается накатывать baseline на схему с уже существующими прикладными таблицами. Не запускать повторно старые changesets и не чистить существующую БД ради этого наката.
 
 ## Откат только новых объектов

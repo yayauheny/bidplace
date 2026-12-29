@@ -476,18 +476,72 @@ test('current author and work: save, resume, return, publish and safely withdraw
         button(page, 'Отправить на модерацию').click(),
       );
     });
-    await test.step('Return for correction, retain ID, media and story, then approve', async () => {
-      await admin.goto(`/admin/products/${workId}`);
+    await test.step('Only a moderator can find the pending work; a decision survives a mobile-to-desktop resize', async () => {
+      // Navigation exercises the real queue, not a pre-computed detail URL.
+      const detailPath = `/api/admin/products/${workId}`;
+      expect([401, 403]).toContain(
+        (await request(visitor, detailPath)).status(),
+      );
+      expect((await request(context, detailPath)).status()).toBe(403);
+      await admin.setViewportSize({ width: 390, height: 844 });
+      await admin.goto(
+        '/admin?section=works&filter=PENDING_REVIEW&q=' +
+          encodeURIComponent(title),
+      );
       await expect(
-        admin.getByText(categoryName, { exact: true }),
+        admin.getByRole('textbox', { name: 'Поиск в очереди' }),
+      ).toHaveValue(title);
+      const review = admin.getByRole('link', {
+        name: `Проверить: ${title}`,
+        exact: true,
+      });
+      await expect(review).toBeVisible();
+      await expect
+        .poll(() =>
+          admin.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth,
+          ),
+        )
+        .toBe(true);
+      await review.click();
+      await expect(admin).toHaveURL(new RegExp('/admin/products/' + workId));
+      const detail = admin.getByTestId('form-page');
+      const photo = detail
+        .getByRole('img', { name: 'Фото работы', exact: true })
+        .first();
+      await expect(photo).toBeVisible();
+      await expect
+        .poll(() =>
+          photo.evaluate((node) => {
+            const img =
+              node instanceof HTMLImageElement
+                ? node
+                : node.querySelector('img');
+            return !!img && img.complete && img.naturalWidth > 0;
+          }),
+        )
+        .toBe(true);
+      await expect(
+        detail.getByText(categoryName, { exact: true }),
       ).toBeVisible();
       await expect(
-        admin.getByText(`Автор ${nonce} · @${slug}`, { exact: true }),
+        detail.getByText(`Автор ${nonce} · @${slug}`, { exact: true }),
       ).toBeVisible();
-      await button(admin, 'Вернуть на исправление').click();
+      await detail
+        .getByRole('button', { name: 'Вернуть на исправление', exact: true })
+        .click();
       await admin
+        .getByRole('dialog')
         .getByRole('textbox', { name: /Причина решения/ })
         .fill('Уточните описание');
+      await admin.setViewportSize({ width: 1024, height: 768 });
+      await expect(
+        admin
+          .getByRole('dialog')
+          .getByRole('textbox', { name: /Причина решения/ }),
+      ).toHaveValue('Уточните описание');
+    });
+    await test.step('Return for correction, retain ID, media and story, then approve', async () => {
       await success(
         admin,
         `/api/admin/products/${workId}/status`,

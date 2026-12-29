@@ -26,6 +26,8 @@ export const authMailBudgets = [
 
 // Missing overrides use the API's validated policy defaults.
 export const optionalPolicySettings = [
+  'COMMERCE_AUCTIONS_ENABLED',
+  'COMMERCE_FIXED_ENABLED',
   'AUTH_MAIL_ADDRESS_DAILY_LIMIT',
   'AUTH_MAIL_IP_HOURLY_LIMIT',
   'AUTH_MAIL_RESEND_DELAYS_SECONDS',

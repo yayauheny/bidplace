@@ -48,14 +48,25 @@ export function BidHistorySheet({
       ) : null}
       {open && history.isError ? (
         <View style={{ gap: designTokens.space.x2 }}>
-          <AppText role="bodySmall">Не удалось загрузить историю ставок.</AppText>
-          <TextButton label="Повторить" onPress={() => void history.refetch()} />
+          <AppText role="bodySmall">
+            Не удалось загрузить историю ставок.
+          </AppText>
+          <TextButton
+            label="Повторить"
+            onPress={() => void history.refetch()}
+          />
         </View>
       ) : null}
-      {open && history.data && history.data.bids.length === 0 ? (
+      {open &&
+      !history.isError &&
+      history.data &&
+      history.data.bids.length === 0 ? (
         <AppText role="bodySmall">Ставок ещё нет</AppText>
       ) : null}
-      {open && history.data && history.data.bids.length > 0 ? (
+      {open &&
+      !history.isError &&
+      history.data &&
+      history.data.bids.length > 0 ? (
         <View style={{ gap: designTokens.space.x3 }}>
           {history.data.bids.map((bid, index) => (
             <View key={`${index}-${bid.createdAt}`}>

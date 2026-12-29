@@ -12,6 +12,7 @@ import {
   prismaUniqueTargets,
 } from '../core/database';
 import { PublicIdService } from '../core/public-id';
+import { restrictTrade } from '../commerce/trade-moderation';
 import { assertActiveAdmin } from '../admin/admin-authorization';
 import {
   assertReadyMedia,
@@ -374,12 +375,16 @@ export class ProductsService {
         if (work.status !== 'PENDING_REVIEW') stateConflict();
         await assertNoActiveSale(tx, { workId: id });
         await this.assertRequirements(tx, id);
-      } else if (
-        !input.reason?.trim() ||
-        work.status === input.status ||
-        (input.status === 'DRAFT' && work.status !== 'PENDING_REVIEW')
-      )
-        stateConflict();
+      } else {
+        const reason = input.reason?.trim();
+        if (
+          !reason ||
+          work.status === input.status ||
+          (input.status === 'DRAFT' && work.status !== 'PENDING_REVIEW')
+        )
+          stateConflict();
+        await restrictTrade(tx, actor.id, { workId: id }, reason);
+      }
       await tx.work.update({
         where: { id },
         data: {

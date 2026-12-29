@@ -1,6 +1,6 @@
 # bidplace — архитектура кода
 
-> 2026-12-28: раздел «История технической реализации до DB-first» ниже описывает **предыдущий runtime** и его 45-табличную схему, не новую модель. Текущий контракт: [MVP-BASELINE](../launch/MVP-BASELINE.md), [COMMERCE](../launch/COMMERCE.md), актуальный [DDL](../../packages/database/README.md). Не переносить старые связи и workflows автоматически. Замена базы — первая, не последняя, фаза. Реализация новой модели проверяется поэтапно; прежние проверки не доказывают работу с baseline. Торговый runtime до Wave 3 не включён.
+> 2026-12-28: раздел «История технической реализации до DB-first» ниже описывает **предыдущий runtime** и его 45-табличную схему, не новую модель. Текущий контракт: [MVP-BASELINE](../launch/MVP-BASELINE.md), [COMMERCE](../launch/COMMERCE.md), актуальный [DDL](../../packages/database/README.md). Не переносить старые связи и workflows автоматически. Замена базы — первая, не последняя, фаза. Реализация новой модели проверяется поэтапно; прежние проверки не доказывают работу с baseline. Текущая приёмка Wave 3 и блокеры запуска — в [статусе проекта](11-PROJECT-STATUS.md).
 
 ## Текущие границы DB-first (2026-12-28)
 
@@ -60,13 +60,10 @@ implementation.
   owners apply publication decisions, and the auth owner revokes proofs/sessions.
   Account ban and media invalidation commit under the same ordered gates. See
   [moderation and account controls](../../apps/api/src/admin/README.md).
-- The current `AppModule` registers identity, fixed categories, catalog,
-  portfolio, media and moderation. The old commerce/notification/fraud-scoring
-  runtime is not registered. Do not enable it until the Wave 3 state and
-  transaction cutover; in particular ban/withdraw must not leave live trades
-  eligible. Unported source/tests remain a whole-build blocker, not a feature
-  enabled by the new schema. Public dynamic catalog JSON is not shared-cached;
-  only static categories use the Worker cache.
+- Wave 2 registered identity, fixed categories, catalog, portfolio, media and
+  moderation; the Wave 3 cutover below replaces the old inactive commerce and
+  removes the retired notification/fraud-scoring mechanisms. Public dynamic
+  catalog JSON is not shared-cached; only static categories use the Worker cache.
 
 ## Corrective pass: session, draft and media boundaries (2026-12-28)
 
@@ -94,6 +91,37 @@ implementation.
 - Shared public catalog search uses common text with independent section
   filters/sort. Reuse the cabinet visibility intent for owner hide; retain data
   on transient pagination errors but remove stale data on denied public access.
+
+## Commerce owner (Wave 3, local cutover)
+
+- `CommerceModule` uses only Listing, Bid, Order and OrderReport on the existing
+  baseline. The shared [immutable pricing rules](../../packages/contracts/src/auction-rules.ts)
+  own both currency bands and amount denomination for each version. The UI
+  confirms the quoted amount; the API re-reads DB time and accepted rules, not
+  the device clock. A paused or unpublished mode stops new commitments without
+  deleting existing ones. The actual published legal pack and explicit switches
+  remain separate release requirements.
+- `runTradeMutation` is still the single short gate for trade, moderation,
+  contact and session changes. No separate per-lot lock or external I/O inside
+  it. New bid attempts use the existing persistent rate counters; exact replay
+  returns the original accepted data. Authenticated mutations re-check the
+  bound actor and session version after waiting. Closing uses bounded batches
+  and persists one order snapshot (or no order when no valid bids), never a
+  second chance. The common factory records the exact retained cover and
+  immutable work facts.
+- A ban voids outstanding bids and recomputes their valid rankings transactionally;
+  a temporary trade hold does not void earlier facts. Work/author moderation
+  cancels open lots and marks active reservations for durable manual review.
+  Existing admin audit and a bounded review list are sufficient; no new inbox.
+  Order corrections check the outcome the admin actually reviewed, and DB
+  uniqueness prevents more than one active/completed sale. Private order and
+  receipt reads use the existing session binding; buyer contact changes cannot
+  erase the final contact while a commitment is outstanding.
+- [Commerce module notes](../../apps/api/src/commerce/README.md) own workflow,
+  error/replay, transaction and test details. Legacy offers, automated strikes,
+  fraud scoring and commerce notifications are not startup dependencies. The
+  reserved notification outbox is not an implemented delivery service. No live
+  email/notification promise in the UI.
 
 ## История технической реализации до DB-first
 
@@ -1034,6 +1062,17 @@ and a native PanResponder adapter. AppDialog, FilterSheet and AuthViewport decla
 the draggable header and supply the existing close callback. This avoids separate
 route-local gesture implementations; persistence, auth service, API and database
 boundaries are unchanged. useReturnFocus handles force-mounted sheet close cycles.
+
+Browser Back/Forward ownership (2026-12-29): Expo web can reset the root
+navigator directly, bypassing a child screen's normal removal guard.
+`lib/browser-history-guard.ts` owns the single early traversal listener and its
+history-entry positions. Authentication overlays have priority;
+`auth-browser-history.ts` only owns auth dismissal policy.
+`product-draft-navigation.ts` owns work draft policy: on a dirty exit, first
+restore the exact current history entry, then attempt the existing guarded
+save; replay the original traversal only after the save succeeds and the form
+is clean. Failures leave the form and browser history intact. Clean exits
+are not intercepted; native navigation keeps its normal removal guard.
 
 
 ### Shared web sheet backdrop (2026-10-19)

@@ -16,14 +16,3 @@ export function useOrder(publicId: string) {
     refetchInterval: FOCUS_MS,
   });
 }
-
-export function useAttention() {
-  const api = useApiClient();
-  const auth = useAuth();
-  return useQuery({
-    queryKey: commerceKeys.attention(),
-    queryFn: ({ signal }) => api.commerce.getAttention({ signal }),
-    enabled: auth.isAuthenticated,
-    refetchInterval: FOCUS_MS,
-  });
-}

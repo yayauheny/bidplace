@@ -1,162 +1,236 @@
 import {
   ApiErrorCode,
-  SELLER_STATUSES,
-  USER_STATUSES,
-  type ApiErrorCode as ApiErrorCodeValue,
-  type ListingStatus,
+  COMMERCE_LIMITS,
+  type AuthPrincipal,
   type ListingType,
 } from '@bidplace/contracts';
-import { Prisma } from '@bidplace/database';
-import { Injectable, NotFoundException } from '@nestjs/common';
-
-import { AntifraudService, type ActorAction } from '../antifraud';
+import type { Prisma } from '@bidplace/database';
+import {
+  Inject,
+  Injectable,
+  NotFoundException,
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { assertCurrentTradeRules } from '../auth/legal-acceptance';
+import { readPublishedTradeRules } from '../auth/legal-documents';
+import { SERVER_ENV, type ServerEnv } from '../core/config';
 import { AppException } from '../core/errors';
-import { dbNow } from '../core/time';
-import { sellerMayAcceptOrders } from '../sellers/seller-capability';
-import { effectiveListingState } from './listing-state';
+import { publicWorkWhere } from '../products/public-visibility';
+import { reservationCounts } from './reservation-counts';
+import { authorMayWithdraw, effectiveListingState } from './listing-state';
 
-export type BuyerListing = {
-  id: string;
-  sellerUserId: string;
-  type: ListingType;
-  status: ListingStatus;
-  startsAt: Date;
-  endsAt: Date | null;
-  bidCount: number;
+export const tradeProjection = {
+  work: { select: { author: { select: { userId: true } } } },
+  orders: {
+    select: { status: true },
+    where: { status: { in: ['ACTIVE', 'COMPLETED'] } },
+    take: 1,
+  },
+} satisfies Prisma.ListingInclude;
+export type TradeListing = Prisma.ListingGetPayload<{
+  include: typeof tradeProjection;
+}>;
+export const bestBidOrder = [
+  { amountMinor: 'desc' },
+  { createdAt: 'asc' },
+  { id: 'asc' },
+] satisfies Prisma.BidOrderByWithRelationInput[];
+
+export function listingNotFound(): never {
+  throw new AppException({
+    status: 404,
+    code: ApiErrorCode.LISTING_NOT_FOUND,
+    message: 'Listing not found',
+  });
+}
+export async function loadTradeListing(
+  tx: Prisma.TransactionClient,
+  id: string,
+): Promise<TradeListing> {
+  const listing = await tx.listing.findFirst({
+    where: { id, work: publicWorkWhere },
+    include: tradeProjection,
+  });
+  return listing ?? listingNotFound();
+}
+
+export async function currentTradeActor(
+  tx: Prisma.TransactionClient,
+  auth: AuthPrincipal,
+) {
+  const actor = await tx.user.findUnique({
+    where: { id: auth.sub },
+    select: {
+      status: true,
+      role: true,
+      sessionVersion: true,
+      emailVerifiedAt: true,
+      tradeBlockedAt: true,
+      contactPhone: true,
+      contactTelegram: true,
+      contactVk: true,
+      contactInstagram: true,
+    },
+  });
+  if (
+    !actor ||
+    actor.status !== 'ACTIVE' ||
+    auth.sessionVersion !== actor.sessionVersion
+  )
+    throw new UnauthorizedException('Session changed');
+  return actor;
+}
+
+type BuyerContext = {
+  auth: AuthPrincipal;
+  listing: TradeListing;
+  now: Date;
+  actor?: Awaited<ReturnType<typeof currentTradeActor>>;
+  admissionsOpen?: boolean;
 };
 
-export type BuyerView = {
-  blockedReason: ApiErrorCodeValue | null;
-  isLeading: boolean;
-};
+function blocked(code: ApiErrorCode): never {
+  const conflict =
+    code === ApiErrorCode.BID_ALREADY_LEADING ||
+    code === ApiErrorCode.LISTING_NOT_OPEN ||
+    code === ApiErrorCode.BUYER_ORDER_LIMIT;
+  throw new AppException({
+    status: conflict ? 409 : 403,
+    code,
+    message: 'Trade action not available',
+  });
+}
 
 @Injectable()
 export class CommerceGuards {
-  constructor(private readonly antifraud: AntifraudService) {}
+  constructor(@Inject(SERVER_ENV) private readonly env: ServerEnv) {}
 
+  modeEnabled(type: ListingType) {
+    return type === 'AUCTION'
+      ? this.env.COMMERCE_AUCTIONS_ENABLED
+      : this.env.COMMERCE_FIXED_ENABLED;
+  }
+  // Release flags may disable *new* promises. They never erase an existing order or stop settling it.
+  requireMode(type: ListingType): string {
+    if (!this.modeEnabled(type))
+      throw new NotFoundException('Trade mode unavailable');
+    return readPublishedTradeRules().version;
+  }
+  // Read published documents outside the database lock. An accepted receipt is
+  // not a new commitment and must survive an operator disabling admissions.
+  prepareAdmission(type: ListingType) {
+    try {
+      const version = this.requireMode(type);
+      return { available: true, version } as const;
+    } catch (error) {
+      if (
+        !(
+          error instanceof NotFoundException ||
+          error instanceof ServiceUnavailableException
+        )
+      )
+        throw error;
+      return { available: false, error } as const;
+    }
+  }
+  availability() {
+    const auction = this.modeEnabled('AUCTION');
+    const fixed = this.modeEnabled('FIXED');
+    if (!auction && !fixed) return { auction: false, fixed: false };
+    try {
+      readPublishedTradeRules();
+    } catch (err) {
+      if (!(err instanceof ServiceUnavailableException)) throw err;
+      return { auction: false, fixed: false };
+    }
+    return { auction, fixed };
+  }
+
+  private async buyerPosition(
+    tx: Prisma.TransactionClient,
+    input: BuyerContext,
+  ) {
+    const { auth, listing, now } = input;
+    const actor = input.actor ?? (await currentTradeActor(tx, auth));
+    const top =
+      listing.type === 'AUCTION' && listing.bidCount > 0
+        ? await tx.bid.findFirst({
+            where: { listingId: listing.id, voidedAt: null },
+            orderBy: bestBidOrder,
+            select: { bidderUserId: true },
+          })
+        : null;
+    const role =
+      actor.role === 'ADMIN'
+        ? 'admin'
+        : listing.work.author.userId === auth.sub
+          ? 'seller'
+          : 'buyer';
+    const isLeading = top?.bidderUserId === auth.sub;
+    let blockedReason: ApiErrorCode | null = null;
+    if (
+      effectiveListingState(listing, now) !== 'LIVE' ||
+      input.admissionsOpen === false ||
+      !this.modeEnabled(listing.type)
+    )
+      blockedReason = ApiErrorCode.LISTING_NOT_OPEN;
+    else if (role === 'admin') blockedReason = ApiErrorCode.ADMIN_BID_FORBIDDEN;
+    else if (role === 'seller') blockedReason = ApiErrorCode.SELF_BID_FORBIDDEN;
+    else if (actor.tradeBlockedAt) blockedReason = ApiErrorCode.BUYER_BLOCKED;
+    else if (!actor.emailVerifiedAt)
+      blockedReason = ApiErrorCode.EMAIL_VERIFICATION_REQUIRED;
+    else if (isLeading) blockedReason = ApiErrorCode.BID_ALREADY_LEADING;
+    else if (
+      ![
+        actor.contactPhone,
+        actor.contactTelegram,
+        actor.contactInstagram,
+        actor.contactVk,
+      ].some((v) => v?.trim())
+    )
+      blockedReason = ApiErrorCode.BUYER_CONTACTS_REQUIRED;
+    return { role, isLeading, blockedReason } as const;
+  }
+  private async atCap(tx: Prisma.TransactionClient, buyerId: string) {
+    const [buyer] = await reservationCounts(tx, [buyerId]);
+    return buyer!.count >= COMMERCE_LIMITS.buyerActiveOrders;
+  }
+  async describeBuyer(tx: Prisma.TransactionClient, input: BuyerContext) {
+    const position = await this.buyerPosition(tx, input);
+    const lot = input.listing;
+    const canCancel =
+      position.role === 'seller' &&
+      authorMayWithdraw(lot.status, lot.bidCount > 0) &&
+      !(await tx.bid.findFirst({
+        where: { listingId: lot.id },
+        select: { id: true },
+      }));
+    if (!position.blockedReason && (await this.atCap(tx, input.auth.sub)))
+      return {
+        ...position,
+        canCancel,
+        blockedReason: ApiErrorCode.BUYER_ORDER_LIMIT,
+      };
+    return { ...position, canCancel };
+  }
   async assertBuyerEligible(
     tx: Prisma.TransactionClient,
-    input: {
-      userId: string;
-      listing: BuyerListing;
-      now?: Date;
-      userLocked?: boolean;
-      action?: ActorAction;
-    },
-  ): Promise<void> {
-    if (!input.userLocked) {
-      await this.antifraud.lockUsers(tx, [input.userId]);
-    }
-    const now = input.now ?? (await dbNow(tx));
-    const view = await this.describeBuyer(tx, {
-      userId: input.userId,
-      listing: input.listing,
-      now,
-    });
-    if (view.blockedReason) throw buyerBlockException(view.blockedReason);
-    await this.antifraud.assertCanAct(tx, input.userId, input.action ?? 'bid');
-  }
-
-  /** Caller already holds this user row via `AntifraudService.lockUsers`. */
-  async sellerMaySell(
-    tx: Prisma.TransactionClient,
-    sellerUserId: string,
-  ): Promise<boolean> {
-    const seller = await tx.user.findUnique({
-      where: { id: sellerUserId },
-      select: {
-        status: true,
-        sellerProfile: { select: { status: true } },
-      },
-    });
-    const userStatus = USER_STATUSES.find((status) => status === seller?.status);
-    const sellerStatus = SELLER_STATUSES.find(
-      (status) => status === seller?.sellerProfile?.status,
+    input: BuyerContext & { rulesVersion: string },
+    validateQuote?: () => void,
+  ) {
+    const position = await this.buyerPosition(tx, input);
+    if (position.blockedReason) blocked(position.blockedReason);
+    // Stale bids are the common race loser. Preserve ownership/leading errors,
+    // but do not query capacity and both contracts for a rejected price.
+    validateQuote?.();
+    if (await this.atCap(tx, input.auth.sub))
+      blocked(ApiErrorCode.BUYER_ORDER_LIMIT);
+    await assertCurrentTradeRules(
+      tx,
+      input.auth.sub,
+      input.rulesVersion,
+      input.listing.work.author.userId,
     );
-    if (!userStatus || !sellerStatus) return false;
-    return sellerMayAcceptOrders({ userStatus, sellerStatus });
   }
-
-  async describeBuyer(
-    tx: Prisma.TransactionClient,
-    input: { userId: string; listing: BuyerListing; now: Date },
-  ): Promise<BuyerView> {
-    const isLeading =
-      input.listing.type === 'AUCTION' &&
-      (await this.leadingBid(tx, input.listing.id, input.userId));
-    const state = effectiveListingState(input.listing, input.now);
-    if (state !== 'LIVE') {
-      return { blockedReason: ApiErrorCode.LISTING_NOT_OPEN, isLeading };
-    }
-    if (input.listing.sellerUserId === input.userId) {
-      return { blockedReason: ApiErrorCode.SELF_BID_FORBIDDEN, isLeading };
-    }
-
-    const user = await tx.user.findUnique({
-      where: { id: input.userId },
-      select: {
-        role: true,
-        status: true,
-        emailVerifiedAt: true,
-        purchaseHolds: {
-          where: { releasedAt: null },
-          select: { id: true },
-          take: 1,
-        },
-      },
-    });
-    if (!user) throw new NotFoundException('User not found');
-    if (user.role === 'admin') {
-      return { blockedReason: ApiErrorCode.ADMIN_BID_FORBIDDEN, isLeading };
-    }
-    if (user.status !== 'active' || user.purchaseHolds.length > 0) {
-      return { blockedReason: ApiErrorCode.BUYER_BLOCKED, isLeading };
-    }
-    if (!user.emailVerifiedAt) {
-      return {
-        blockedReason: ApiErrorCode.EMAIL_VERIFICATION_REQUIRED,
-        isLeading,
-      };
-    }
-    if (isLeading) {
-      return { blockedReason: ApiErrorCode.BID_ALREADY_LEADING, isLeading };
-    }
-    return { blockedReason: null, isLeading };
-  }
-
-  private async leadingBid(
-    tx: Prisma.TransactionClient,
-    listingId: string,
-    userId: string,
-  ): Promise<boolean> {
-    const top = await tx.bid.findFirst({
-      where: { listingId, voidedAt: null },
-      orderBy: [{ amountMinor: 'desc' }, { createdAt: 'asc' }],
-      select: { bidderUserId: true },
-    });
-    return top?.bidderUserId === userId;
-  }
-}
-
-function buyerBlockException(code: ApiErrorCodeValue): AppException {
-  const status =
-    code === ApiErrorCode.LISTING_NOT_OPEN ||
-    code === ApiErrorCode.BID_ALREADY_LEADING
-      ? 409
-      : 403;
-  const message =
-    code === ApiErrorCode.LISTING_NOT_OPEN
-      ? 'Listing is not open'
-      : code === ApiErrorCode.SELF_BID_FORBIDDEN
-        ? 'Cannot bid on your own listing'
-        : code === ApiErrorCode.ADMIN_BID_FORBIDDEN
-          ? 'Administrators cannot place bids'
-          : code === ApiErrorCode.BID_ALREADY_LEADING
-            ? 'Bidder is already leading'
-            : code === ApiErrorCode.BUYER_BLOCKED
-              ? 'Purchases are blocked'
-              : code === ApiErrorCode.EMAIL_VERIFICATION_REQUIRED
-                ? 'Email verification is required'
-                : 'Listing action is not allowed';
-  return new AppException({ status, code, message });
 }

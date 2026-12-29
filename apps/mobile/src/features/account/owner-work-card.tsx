@@ -38,6 +38,7 @@ export function OwnerWorkCard({
   authorSlug,
   isSuspended,
   visibilityPending,
+  onSale,
   onHide,
   onRestore,
 }: {
@@ -48,6 +49,7 @@ export function OwnerWorkCard({
   authorSlug: string;
   isSuspended: boolean;
   visibilityPending: boolean;
+  onSale?: (() => void) | undefined;
   onHide: () => void;
   onRestore: () => void;
 }) {
@@ -94,12 +96,13 @@ export function OwnerWorkCard({
           </AppText>
         ) : null}
       </View>
-      <SecondaryButton
-        label="Продажа пока недоступна"
-        width="block"
-        disabled
-        onPress={() => undefined}
-      />
+      {onSale ? (
+        <SecondaryButton
+          label="Управлять продажей"
+          width="block"
+          onPress={onSale}
+        />
+      ) : null}
       <PrimaryButton
         label={authorCabinetPrimaryAction({
           status: work.status,

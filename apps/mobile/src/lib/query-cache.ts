@@ -3,8 +3,13 @@ import { QueryClient, type QueryKey } from '@tanstack/react-query';
 
 // The marker is client-only session metadata, not part of the public User DTO.
 export type SessionUser = User & { sessionBinding?: string };
-export function installedSessionBinding(queryClient: QueryClient): string | null {
-  return queryClient.getQueryData<SessionUser | null>(authKeys.session)?.sessionBinding ?? null;
+export function installedSessionBinding(
+  queryClient: QueryClient,
+): string | null {
+  return (
+    queryClient.getQueryData<SessionUser | null>(authKeys.session)
+      ?.sessionBinding ?? null
+  );
 }
 
 export const categoryKeys = {
@@ -66,8 +71,6 @@ export const adminKeys = {
   detail: (kind: string, id: string) => ['admin', 'detail', kind, id] as const,
   history: (kind: string, id: string) =>
     ['admin', 'history', kind, id] as const,
-  analyticsFoundation: (range: unknown) =>
-    ['admin', 'analytics', 'foundation', range] as const,
   commerceRoot: ['admin', 'commerce'] as const,
   commerce: (part: string) => ['admin', 'commerce', part] as const,
 };
@@ -79,11 +82,7 @@ export const commerceKeys = {
   orders: (role: string, state: string) =>
     ['user', 'orders', role, state] as const,
   order: (publicId: string) => ['user', 'order', publicId] as const,
-  attention: () => ['user', 'attention'] as const,
-  favorites: () => ['user', 'favorites'] as const,
-  favorite: (productId: string) => ['user', 'favorite', productId] as const,
   contacts: () => ['user', 'contacts'] as const,
-  notificationSettings: () => ['user', 'notification-settings'] as const,
 };
 
 function isLotQueryKey(queryKey: QueryKey, publicId?: string) {
@@ -233,7 +232,6 @@ export async function refreshAfterContactSave(
   if (!canWritePrivateCache(queryClient, epoch)) return;
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: commerceKeys.contacts() }),
-    queryClient.invalidateQueries({ queryKey: commerceKeys.attention() }),
     queryClient.invalidateQueries({
       predicate: (query) => isLotQueryKey(query.queryKey),
     }),

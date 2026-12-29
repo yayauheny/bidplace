@@ -23,7 +23,7 @@ jobs:
           POSTGRES_USER: auction
           POSTGRES_PASSWORD: auction
           POSTGRES_DB: postgres
-        ports: ['5432:5432']
+        ports: ['55434:5432']
         options: >-
           --health-cmd "pg_isready -U auction -d postgres"
           --health-interval 5s
@@ -32,8 +32,8 @@ jobs:
     env:
       NODE_ENV: test
       APP_ENV: local
-      E2E_DATABASE_URL: postgresql://auction:auction@localhost:5432/bidplace_e2e?schema=public
-      DATABASE_URL: postgresql://auction:auction@localhost:5432/bidplace_e2e?schema=public
+      E2E_DATABASE_URL: postgresql://auction:auction@localhost:55434/bidplace_e2e?schema=public
+      DATABASE_URL: postgresql://auction:auction@localhost:55434/bidplace_e2e?schema=public
       SESSION_SECRET: ci-browser-e2e-jwt-secret
       OTP_HASH_SECRET: synthetic-ci-otp-key-at-least-32-characters
       TEST_EMAIL_BYPASS: 'false'
@@ -63,3 +63,34 @@ jobs:
             apps/mobile/test-results
           if-no-files-found: ignore
           retention-days: 7
+
+  current-journeys:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          {
+            POSTGRES_USER: auction,
+            POSTGRES_PASSWORD: auction,
+            POSTGRES_DB: bidplace_browser_test,
+          }
+        ports: ['55434:5432']
+        options: >-
+          --health-cmd "pg_isready -U auction -d bidplace_browser_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 11.7.0 }
+      - uses: actions/setup-node@v4
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @bidplace/mobile exec playwright install --with-deps chromium webkit
+      - name: Real identity, portfolio, fixed purchase, auction and private receipts
+        run: pnpm test:browser:current
+        env:
+          INTEGRATION_DATABASE_URL: postgresql://auction:auction@127.0.0.1:55434/bidplace_browser_test

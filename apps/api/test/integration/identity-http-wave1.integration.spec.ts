@@ -18,12 +18,14 @@ import {
   emailLoginStateSchema,
   onboardingResultSchema,
   providerStartResponseSchema,
+  userContactsResponseSchema,
 } from '@bidplace/contracts';
 import { createTestIdentityProvider } from './test-identity-provider';
 import { OtpModule } from '../../src/otp/otp.module';
 import { PasswordResetModule } from '../../src/password-reset/password-reset.module';
 import type { ServerEnv } from '../../src/core/config';
 import { assertCurrentTradeRules } from '../../src/auth/legal-acceptance';
+import { readPublishedTradeRules } from '../../src/auth/legal-documents';
 import { configureHttpApp } from '../../src/bootstrap';
 import { ServerEnvModule } from '../../src/core/config';
 import { syntheticServerEnv } from '../../src/core/config/synthetic-server-env';
@@ -579,14 +581,13 @@ describe('wave 1 isolated identity HTTP', () => {
   });
   it('fails trade rules closed for portfolio docs; accepts only a published synthetic version and does not overwrite evidence', async () => {
     expect((await client.get('/auth/rules')).status).toBe(503);
-    await expect(
-      database.prisma.$transaction((tx) => assertCurrentTradeRules(tx, userId)),
-    ).rejects.toMatchObject({ status: 503 });
+    expect(() => readPublishedTradeRules()).toThrow(ServiceUnavailableException);
     publication.commerce = true;
     try {
+      const { version } = readPublishedTradeRules();
       await expect(
         database.prisma.$transaction((tx) =>
-          assertCurrentTradeRules(tx, userId),
+          assertCurrentTradeRules(tx, userId, version),
         ),
       ).rejects.toMatchObject({ status: 403 });
       expect(
@@ -617,7 +618,34 @@ describe('wave 1 isolated identity HTTP', () => {
       expect(again[0]?.occurredAt).toEqual(first.occurredAt);
       await expect(
         database.prisma.$transaction((tx) =>
-          assertCurrentTradeRules(tx, userId),
+          assertCurrentTradeRules(tx, userId, version),
+        ),
+      ).resolves.toBeUndefined();
+      const other = await database.prisma.user.create({
+        data: { email: 'unaccepted-trade@example.test' },
+      });
+      await expect(
+        database.prisma.$transaction((tx) =>
+          assertCurrentTradeRules(tx, userId, version, other.id),
+        ),
+      ).rejects.toMatchObject({ status: 409, apiCode: 'LISTING_NOT_OPEN' });
+      await expect(
+        database.prisma.$transaction((tx) =>
+          assertCurrentTradeRules(tx, other.id, version, userId),
+        ),
+      ).rejects.toMatchObject({ status: 403, apiCode: 'DEAL_RULES_NOT_ACCEPTED' });
+      await database.prisma.legalAcceptance.create({
+        data: {
+          userId: other.id,
+          documentKind: 'COMMERCE_RULES',
+          action: 'ACCEPTED',
+          documentVersion: version,
+          operationKey: `commerce:${version}`,
+        },
+      });
+      await expect(
+        database.prisma.$transaction((tx) =>
+          assertCurrentTradeRules(tx, userId, version, other.id),
         ),
       ).resolves.toBeUndefined();
     } finally {
@@ -652,6 +680,129 @@ describe('wave 1 isolated identity HTTP', () => {
       201,
     );
     expect((await client.get('/me/contacts')).status).toBe(200);
+  });
+  it('retains a reachable buyer contact until all standing bids and active orders are resolved', async () => {
+    const buyer = await database.prisma.user.create({
+      data: {
+        email: 'committed-buyer@example.test',
+        slug: 'committed-buyer',
+        emailVerifiedAt: new Date(),
+        passwordHash: await app.get(PasswordHasherService).hash(password),
+        contactPhone: '+12025550129',
+      },
+    });
+    const seller = await database.prisma.user.create({
+      data: { email: 'contact-seller@example.test' },
+    });
+    const otherBuyer = await database.prisma.user.create({
+      data: { email: 'contact-other-buyer@example.test' },
+    });
+    const author = await database.prisma.author.create({
+      data: { userId: seller.id },
+    });
+    const work = await database.prisma.work.create({
+      data: {
+        authorId: author.id,
+        publicId: 'contactWork',
+        title: 'Synthetic work',
+      },
+    });
+    const endsAt = new Date(Date.now() - 1000);
+    const listing = await database.prisma.listing.create({
+      data: {
+        workId: work.id,
+        type: 'AUCTION',
+        status: 'LIVE',
+        currency: 'BYN',
+        priceMinor: 1000,
+        startsAt: new Date(Date.now() - 86400_000),
+        originalEndsAt: endsAt,
+        endsAt,
+        stepRuleVersion: 'BYN_V1',
+        currentPriceMinor: 1100,
+        bidCount: 2,
+      },
+    });
+    const buyerBid = await database.prisma.bid.create({
+      data: {
+        listingId: listing.id,
+        bidderUserId: buyer.id,
+        amountMinor: 1000,
+        idempotencyKey: randomUUID(),
+      },
+    });
+    const leadingBid = await database.prisma.bid.create({
+      data: {
+        listingId: listing.id,
+        bidderUserId: otherBuyer.id,
+        amountMinor: 1100,
+        idempotencyKey: randomUUID(),
+      },
+    });
+    const c = new Client();
+    expect(
+      (await c.post('/auth/login', { email: buyer.email, password })).status,
+    ).toBe(201);
+    const blocked = await c.put('/me/contacts', { phone: null });
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toMatchObject({
+      code: 'BUYER_CONTACTS_REQUIRED',
+    });
+    expect(
+      userContactsResponseSchema.parse(
+        await (await c.get('/me/contacts')).json(),
+      ).phone,
+    ).toBe('+12025550129');
+    expect(
+      (await c.put('/me/contacts', { phone: null, telegram: '@replacement' }))
+        .status,
+    ).toBe(200);
+    await database.prisma.bid.update({
+      where: { id: leadingBid.id },
+      data: { voidedAt: new Date(), voidReason: 'ACCOUNT_BANNED' },
+    });
+    await database.prisma.listing.update({
+      where: { id: listing.id },
+      data: {
+        status: 'ENDED',
+        endedAt: new Date(),
+        bidCount: 1,
+        currentPriceMinor: 1000,
+      },
+    });
+    const order = await database.prisma.order.create({
+      data: {
+        publicId: 'contactOrd1',
+        dealCode: '123456',
+        listingId: listing.id,
+        workId: work.id,
+        sellerUserId: seller.id,
+        buyerUserId: buyer.id,
+        source: 'AUCTION_WIN',
+        sourceBidId: buyerBid.id,
+        currency: 'BYN',
+        amountMinor: 1000,
+        contactDeadlineAt: new Date(Date.now() + 86400_000),
+        workTitleSnapshot: 'Synthetic work',
+        workPublicIdSnapshot: work.publicId,
+        sellerNameSnapshot: 'Synthetic seller',
+      },
+    });
+    expect((await c.put('/me/contacts', { telegram: null })).status).toBe(409);
+    await database.prisma.order.update({
+      where: { id: order.id },
+      data: {
+        status: 'FAILED',
+        failedAt: new Date(),
+        failReason: 'BUYER_REFUSED',
+      },
+    });
+    expect((await c.put('/me/contacts', { telegram: null })).status).toBe(200);
+    expect(
+      userContactsResponseSchema.parse(
+        await (await c.get('/me/contacts')).json(),
+      ).telegram,
+    ).toBeNull();
   });
   it('revokes an already-issued email-login code on logout and allows a newly issued code', async () => {
     const pending = new Client();

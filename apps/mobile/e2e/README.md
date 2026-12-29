@@ -1,6 +1,6 @@
 # Isolated browser suites
 
-`auth-abuse.spec.ts` is owned by `playwright.auth-abuse.config.ts`, not by `test:e2e` or `test:e2e:stabilization`. Those commands keep the disposable `bidplace_e2e` database on port 5432 and `e2e/prepare.mjs`. They do not start the cookie proxy and they do not run the auth-abuse browser file.
+`auth-abuse.spec.ts` is owned by `playwright.auth-abuse.config.ts`, not by `test:e2e` or `test:e2e:stabilization`. For those commands set `E2E_DATABASE_URL` explicitly to the disposable `bidplace_e2e` database on an isolated loopback port other than 5432 (CI uses 55434). The suite resets its public schema and starts its own loopback API and web server; it never reuses a running stack. Never point it at a shared DB. They do not start the cookie proxy and they do not run the auth-abuse browser file.
 
 The dedicated config does not generate Prisma, read an env file, reset a database, or start servers. The caller creates a fresh database and starts the processes below.
 
@@ -86,4 +86,21 @@ pnpm test:e2e:current
 
 The explicit current gate runs `auth-wave1-live.spec.ts` and `portfolio-wave2-live.spec.ts` in Chromium and WebKit through the same actual AppModule. It verifies real identity/recovery, then registers an author, saves and reopens profile and work drafts, uploads images, preserves unsaved text during a concurrent version change, returns and reapproves the same work, verifies guest search/history/media, then hides it and bans the test account. It checks private reads and retired media URLs remain inaccessible. The portfolio harness disables the periodic timer only for this test process; the browser test invokes the real authenticated internal tick endpoint after approval and verifies that pending media is private until that tick succeeds. To stop the harness and clean its owned schema, create `stop` in `BIDPLACE_BROWSER_HARNESS_DIR`. Keep the test mailbox and ready file private and remove the disposable directory afterwards.
 
-This is the current W1/W2 browser acceptance, not a replacement for the full release gate. The default `test:e2e` and remaining legacy commerce/revision fixtures must be migrated and verified when Wave 3 is implemented. No manual harness is part of the automatic CI gate.
+## Current release journeys (PostgreSQL 16, Chromium and WebKit)
+
+With dependencies and both Playwright browsers installed, run from the repository root:
+
+```sh
+# Name an explicitly disposable, loopback-only PG database on a non-default port.
+export INTEGRATION_DATABASE_URL='postgresql://test:test@127.0.0.1:55434/bidplace_browser_test'
+pnpm test:browser:current
+```
+
+The runner builds shared packages and one static web bundle with no dotenv, binds the web/API/proxy to loopback, and runs two isolated suites: identity/portfolio, then commerce. The second fixture enables both sale modes and provides synthetic deal terms; the first has neither. Each browser authenticates through the real API. Coverage includes first-time acceptance, listing a fixed-price work, binding a purchase to the displayed amount, closing an auction through the guarded tick, participant-only receipt/media reads, and outcome/relisting actions. Only the auction clock is advanced in SQL, never the result. `pnpm test:browser:current commerce` runs the commerce suite alone. The DB may exist but each run owns and removes a new random schema and its storage. Four loopback ports (48181–48184) must be free. No external service, real user, production legal pack or production credentials are used. Synthetic mail and fixtures are removed after the run. The manual Browser E2E CI workflow also runs this gate and keeps the separate visual suites.
+
+Legacy immutable product/author revisions and editable taxonomies are not part of this MVP. Their meaningful user guarantees now belong to the live portfolio journey (stale edits, gallery/story retention, moderation return/resubmit) and media/commerce HTTP integration suites (private vs public variants, owner isolation, publication retries and visibility after withdrawal). Retained coverage is split by behavior rather than by the old table or DTO name:
+
+- Auction poll cadence/visibility, action guards and uncertain submissions: mobile `use-lot`, `use-lot-actions` and trade-recovery unit suites plus the real buyer/seller path.
+- Old seller/admin revision and editable attribute proposals: the current portfolio live journey and draft/editor suites check return/resubmit, preservation of gallery/story, and free-form material/technique. Rankings, suggestion queues and legacy revisions are intentionally out of scope.
+- Work sharing and receipts: `work-share-export.spec.ts` renders all four JPEG sizes and checks the public link; `commerce-wave3-live.spec.ts` checks the private receipt separately.
+- Standalone visual/keyboard/animation and media fault suites remain separate. Current journeys do not stand in for the entire visual matrix.

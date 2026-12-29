@@ -22,12 +22,14 @@ export function LotPanel({
   onHistory,
   listOffer,
   onList,
+  tradeEnabled = true,
 }: {
   read: LotRead;
   onAction?: (action: LotAction) => void;
   onHistory?: () => void;
   listOffer?: { enabled: boolean; reason: string | null } | null;
   onList?: () => void;
+  tradeEnabled?: boolean;
 }) {
   const clock =
     read.lot?.type === 'AUCTION' && read.lot.effectiveStatus === 'LIVE';
@@ -59,11 +61,14 @@ export function LotPanel({
     const stale = read.status === 'empty-stale' || read.status === 'stale';
     if (!stale && !listOffer) return null;
     return (
-      <View style={{ gap: designTokens.space.x2, paddingTop: designTokens.space.x4 }}>
+      <View
+        style={{
+          gap: designTokens.space.x2,
+          paddingTop: designTokens.space.x4,
+        }}
+      >
         {stale ? <StaleSale onRetry={() => void read.refetch()} /> : null}
-        {listOffer ? (
-          <ListOffer offer={listOffer} onList={onList} />
-        ) : null}
+        {listOffer ? <ListOffer offer={listOffer} onList={onList} /> : null}
       </View>
     );
   }
@@ -107,7 +112,18 @@ export function LotPanel({
           }}
         />
       ) : null}
-      {view.action && read.lot && onAction && view.action.kind !== 'cancel-lot' ? (
+      {!tradeEnabled &&
+      view.action?.kind !== 'cancel-lot' &&
+      (view.phase === 'fixed-live' || view.phase === 'auction-live') ? (
+        <AppText role="caption">
+          Новые ставки и покупки временно недоступны.
+        </AppText>
+      ) : null}
+      {tradeEnabled &&
+      view.action &&
+      read.lot &&
+      onAction &&
+      view.action.kind !== 'cancel-lot' ? (
         <BuyerAction action={view.action} lot={read.lot} onAction={onAction} />
       ) : null}
       {view.showsBidHistory && onHistory ? (
@@ -141,6 +157,7 @@ function BuyerAction({
 }
 
 function buyerLabel(action: LotAction, type: PublicLot['type']): string | null {
+  if (action.kind === 'rules') return 'Правила сделок';
   if (action.kind === 'contacts') return 'Указать контакты';
   if (action.kind === 'cancel-lot') return null;
   if (action.kind === 'buy') return 'Купить';

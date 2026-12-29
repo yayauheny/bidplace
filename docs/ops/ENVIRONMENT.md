@@ -66,10 +66,11 @@
 | `API_PORT` | | Порт API в контейнере | 3001 | — |
 | `API_URL`, `CORS_ORIGIN`, `PASSWORD_RESET_URL_BASE` | ★ | Адрес сайта; три значения должны совпадать с доменом маршрута | — | Деплой отказывает; ссылки в письмах |
 | `TRUST_PROXY` | ★ | Брать IP клиента из заголовков Cloudflare | false | Лимиты и антифрод считают всех одним IP |
+| `COMMERCE_AUCTIONS_ENABLED`, `COMMERCE_FIXED_ENABLED` | | Independent server-side admission switches for new auction/fixed commitments | false / false | No new offers/bids/purchases when disabled. Existing obligations remain available for controlled settlement; both modes also require a published commerce legal pack. |
 | `LOT_IMAGE_MAX_FILES`, `LOT_IMAGE_MAX_FILE_BYTES`, `LOT_IMAGE_MAX_TOTAL_BYTES` | | Лимиты загрузки фото | 8 / 5 МБ / 40 МБ | — |
 | `MEDIA_AUTHOR_SOURCE_BYTES_LIMIT`, `MEDIA_TOTAL_SOURCE_BYTES_LIMIT` | | Normalized SOURCE-byte reservation budgets per author and application; positive integers, author ≤ total, maximums 4/64 GiB (GitHub Environment `prod` vars or local deploy env) | 268435456 / 2147483648 bytes (256 MiB / 2 GiB) | Uploads stop at either cap, including reserved SOURCE work until cleanup |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_AUTH_MODE`, `SMTP_FROM` | ★ | Почтовый сервер и адрес отправителя | — | Письма не уходят; API не стартует в проде |
-| `SERVICE_RULES_OWNER`, `SERVICE_RULES_CONTACT`, `SERVICE_RULES_TEXT` | ★ | Владелец, контакт и текст правил сервиса (`core/rules.ts`) | — | Деплой и API не стартуют |
+| `SERVICE_RULES_OWNER`, `SERVICE_RULES_CONTACT`, `SERVICE_RULES_TEXT` | ★ | Operator metadata; legacy text remains a required production preflight marker under DEC-102/103, not the source of accepted commerce rules (canonical legal pack) | — | Деплой и API не стартуют |
 | `TURNSTILE_HOSTNAME` | ★ | Домен, для которого принимается токен Turnstile | — | Регистрация не проходит |
 | `TEST_EMAIL_BYPASS` | ★ | Должно быть `false` в облаке | false | Деплой отказывает при `true` |
 | `AUTH_MAIL_DAILY_BUDGET`, `AUTH_MAIL_MONTHLY_BUDGET` | | Total SMTP attempts per UTC day/month | 200 / 3000 | Shared across auth purposes; unknown and rejected attempts count; replay never spends twice |
@@ -85,6 +86,13 @@
 | `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_PUBLIC_BUCKET` | ★ | R2: приватный и публичный бакеты (разные) | — | Фото |
 | `MEDIA_PUBLIC_BASE_URL` | ★ | Свой HTTPS-домен медиа, не `*.r2.dev`, не домен сайта | — | Фото не показываются |
 | `CLOUDFLARE_ZONE_ID` | ★ | Зона для очистки кэша | — | Очистка кэша |
+
+**Commerce activation:** both switches default to `false`; they are not a replacement
+for the verified, complete published rules and current buyer/author acceptance.
+Keep new admissions disabled while rolling out a different legal edition so two
+instances cannot authorize different versions. Re-enable only after the whole
+API deployment serves the same edition. Closing and resolving existing commitments
+must continue independently of this admission switch.
 
 ## Необязательные настройки контейнера
 

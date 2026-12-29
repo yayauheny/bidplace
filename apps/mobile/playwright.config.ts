@@ -1,3 +1,6 @@
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { defineConfig } from '@playwright/test';
 
 // Maintained mobile-web release gate. Visual 390 Chromium+WebKit coverage
@@ -8,19 +11,18 @@ const apiPort = process.env.E2E_API_PORT ?? '3001';
 const webPort = process.env.E2E_WEB_PORT ?? '8081';
 const apiBaseURL = `http://localhost:${apiPort}`;
 const webBaseURL = `http://localhost:${webPort}`;
-const databaseUrl =
-  process.env.E2E_DATABASE_URL ??
-  'postgresql://auction:auction@127.0.0.1:5432/bidplace_e2e?schema=public';
+const databaseUrl = process.env.E2E_DATABASE_URL ?? '';
 
 export default defineConfig({
   testDir: './e2e',
   // R2 transport fault scenarios have their own server in playwright.media.config.ts.
   // Auth-abuse browser cases need the cookie proxy and an auth_browser_* database.
   // They are owned by playwright.auth-abuse.config.ts.
-  // Real commerce uses playwright.commerce-live.config.ts: guarded 55434 schemas, no reset.
+  // Current commerce uses playwright.auth-abuse.config.ts: guarded random local schemas, no reset.
   // Live sheet acceptance uses an already running seeded dev server.
   testIgnore: [
-    '**/commerce-live.spec.ts',
+    '**/commerce-wave3-live.spec.ts',
+    '**/commerce-wave3-admin-live.spec.ts',
     '**/work-media-lifecycle.spec.ts',
     '**/auth-abuse.spec.ts',
     '**/auth-wave1-live.spec.ts',
@@ -42,12 +44,17 @@ export default defineConfig({
   webServer: [
     {
       command:
-        'corepack pnpm --filter @bidplace/database generate && corepack pnpm --filter @bidplace/api... build && node apps/mobile/e2e/prepare.mjs && node apps/api/dist/main.js',
+        'corepack pnpm build:api && node apps/mobile/e2e/prepare.mjs && node apps/mobile/e2e/local-api.mjs',
       cwd: '../..',
       url: `${apiBaseURL}/api/health/ready`,
       reuseExistingServer: false,
       env: {
         NODE_ENV: 'test',
+        BIDPLACE_ENV_FILE: join(
+          tmpdir(),
+          'bidplace-e2e-no-dotenv-' + randomUUID(),
+        ),
+        EXPO_NO_DOTENV: '1',
         APP_ENV: 'local',
         API_PORT: apiPort,
         E2E_API_PORT: apiPort,
@@ -59,12 +66,15 @@ export default defineConfig({
         SESSION_SECRET: 'e2e-jwt-secret',
         OTP_HASH_SECRET: 'e2e-only-otp-hash-placeholder-20261025',
         TEST_EMAIL_FILE: 'apps/mobile/e2e/.email.jsonl',
+        TEST_EMAIL_BYPASS: 'false',
+        MEDIA_STORAGE_PROVIDER: 'local',
+        PASSWORD_RESET_URL_BASE: webBaseURL,
         TURNSTILE_VERIFIER: 'test',
         TURNSTILE_HOSTNAME: 'localhost',
       },
     },
     {
-      command: `corepack pnpm --filter @bidplace/mobile run build:api-client && corepack pnpm --filter @bidplace/design-tokens build && corepack pnpm --filter @bidplace/mobile exec expo start --web --clear --port ${webPort}`,
+      command: `corepack pnpm --filter @bidplace/mobile run build:api-client && corepack pnpm --filter @bidplace/design-tokens build && corepack pnpm --filter @bidplace/mobile exec expo start --web --host localhost --clear --port ${webPort}`,
       cwd: '../..',
       url: webBaseURL,
       reuseExistingServer: false,

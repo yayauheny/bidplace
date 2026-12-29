@@ -66,9 +66,10 @@ describe('private tick HTTP and database boundary', () => {
     const body = tickResponseSchema.parse(await first.json());
     expect(body.skipped).toBe(false);
     expect(body.completed).toBe(true);
-    expect(body.jobs).toHaveLength(4);
+    expect(body.jobs).toHaveLength(5);
     expect(body.jobs).toEqual(
       expect.arrayContaining([
+        { name: 'commerce.settle', processed: 0, failed: false },
         { name: 'antifraud-cleanup', processed: 0, failed: false },
         { name: 'auth-challenge-cleanup', processed: 0, failed: false },
         { name: 'session-cleanup', processed: 0, failed: false },
@@ -330,9 +331,10 @@ describe('private tick HTTP and database boundary', () => {
     const body = tickResponseSchema.parse(await result.json());
     expect(body.skipped).toBe(false);
     expect(body.completed).toBe(false);
-    expect(body.jobs).toHaveLength(5);
+    expect(body.jobs).toHaveLength(6);
     expect(body.jobs).toEqual(
       expect.arrayContaining([
+        { name: 'commerce.settle', processed: 0, failed: false },
         { name: 'antifraud-cleanup', processed: 0, failed: false },
         { name: 'auth-challenge-cleanup', processed: 0, failed: false },
         { name: 'session-cleanup', processed: 0, failed: false },

@@ -1,7 +1,6 @@
 import { type ZodType } from 'zod';
 
 import { createAdminClient } from './admin';
-import { createAnalyticsClient } from './analytics';
 import { createAuthClient } from './auth';
 export type { AuthSessionResponse, SessionCallOptions } from './auth';
 import { createCategoriesClient } from './categories';
@@ -41,7 +40,6 @@ export function createApiClient(options: ApiClientOptions) {
       return requestJson(context, path, schema, requestOptions);
     },
     auth: createAuthClient(context),
-    analytics: createAnalyticsClient(context),
     images: createImagesClient(context),
     products: createProductsClient(context),
     commerce: createCommerceClient(context),

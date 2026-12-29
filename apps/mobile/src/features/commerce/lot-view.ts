@@ -29,19 +29,17 @@ export type LotPhase =
   | 'reserved'
   | 'sold';
 
-export type LotActionOwner = 'task-4' | 'task-5' | 'task-7' | 'auth';
-
 export type LotAction = {
   kind:
     | 'buy'
     | 'bid'
     | 'sign-in'
     | 'verify-email'
+    | 'rules'
     | 'contacts'
     | 'cancel-lot';
   enabled: boolean;
   reason: string | null;
-  owner: LotActionOwner;
 };
 
 export type LotPresentation = {
@@ -80,7 +78,12 @@ export function lotExtensionLabel(
   previous: { id: string; endsAt: string | null } | null,
   next: PublicLot,
 ): string | null {
-  if (!previous || previous.id !== next.id || !previous.endsAt || !next.endsAt) {
+  if (
+    !previous ||
+    previous.id !== next.id ||
+    !previous.endsAt ||
+    !next.endsAt
+  ) {
     return null;
   }
   return Date.parse(next.endsAt) > Date.parse(previous.endsAt)
@@ -149,13 +152,14 @@ export function presentLot(input: {
         : null,
     deal,
     contactLine: deal
-      ? `Автор свяжется в течение ${contactHoursPhrase(input.lot.contactWindowHours)}`
+      ? `Срок для связи: ${contactHoursPhrase(input.lot.contactWindowHours)}`
       : null,
     action,
-    authorHint: action?.kind === 'cancel-lot' && !action.enabled
-      ? action.reason
-      : null,
-    showsBidHistory: phase === 'auction-live',
+    authorHint:
+      action?.kind === 'cancel-lot' && !action.enabled ? action.reason : null,
+    showsBidHistory:
+      phase === 'auction-live' ||
+      (phase === 'awaiting-close' && input.lot.bidCount > 0),
     ticking: phase === 'auction-live',
   };
 }
@@ -180,7 +184,8 @@ function phaseOf(lot: PublicLot, syncedNowMs: number): LotPhase {
   }
   if (lot.effectiveStatus === 'AWAITING_CLOSE') return 'awaiting-close';
   if (lot.effectiveStatus === 'SCHEDULED') return 'auction-scheduled';
-  if (lot.effectiveStatus === 'LIVE' && lot.type === 'FIXED') return 'fixed-live';
+  if (lot.effectiveStatus === 'LIVE' && lot.type === 'FIXED')
+    return 'fixed-live';
   if (lot.effectiveStatus === 'LIVE' && lot.type === 'AUCTION') {
     return 'auction-live';
   }
@@ -213,39 +218,52 @@ function actionOf(lot: PublicLot, phase: LotPhase): LotAction | null {
     return null;
   }
   if (lot.viewer?.role === 'seller') {
-    const locked = lot.type === 'AUCTION' && lot.bidCount > 0;
+    const locked = !lot.viewer.canCancel;
     return {
       kind: 'cancel-lot',
       enabled: !locked,
-      reason: locked ? 'Аукцион со ставками снять нельзя.' : null,
-      owner: 'task-5',
+      reason: !locked
+        ? null
+        : lot.type === 'AUCTION'
+          ? 'После первой ставки аукцион снять нельзя.'
+          : 'Снять эту продажу уже нельзя.',
     };
   }
   if (phase === 'awaiting-close' || phase === 'auction-scheduled') return null;
   if (lot.viewer === null) {
-    return { kind: 'sign-in', enabled: true, reason: null, owner: 'auth' };
+    return { kind: 'sign-in', enabled: true, reason: null };
   }
   const code = lot.viewer.blockedReason;
   if (code === 'EMAIL_VERIFICATION_REQUIRED') {
-    return { kind: 'verify-email', enabled: true, reason: null, owner: 'auth' };
+    return { kind: 'verify-email', enabled: true, reason: null };
   }
+  if (code === 'DEAL_RULES_NOT_ACCEPTED')
+    return {
+      kind: 'rules',
+      enabled: true,
+      reason: 'Для участия ознакомьтесь с правилами сделок.',
+    };
   if (code === 'BUYER_CONTACTS_REQUIRED') {
     return {
       kind: 'contacts',
       enabled: true,
       reason: apiErrorCodeMessage(code) ?? UNKNOWN_BLOCK,
-      owner: 'task-7',
     };
   }
   const kind = lot.type === 'FIXED' ? 'buy' : 'bid';
   if (code === null) {
-    return { kind, enabled: true, reason: null, owner: 'task-4' };
+    if (kind === 'bid' && lot.minimumBidMinor === null)
+      return {
+        kind,
+        enabled: false,
+        reason: 'Достигнута максимальная ставка.',
+      };
+    return { kind, enabled: true, reason: null };
   }
   return {
     kind,
     enabled: false,
     reason: blockReason(code),
-    owner: 'task-4',
   };
 }
 
@@ -275,7 +293,9 @@ function statusTone(
 
 function scheduleLabel(startsAt: string): string {
   const parts = Object.fromEntries(
-    minskStamp.formatToParts(new Date(startsAt)).map((part) => [part.type, part.value]),
+    minskStamp
+      .formatToParts(new Date(startsAt))
+      .map((part) => [part.type, part.value]),
   );
   return `Аукцион начнётся ${parts.day}.${parts.month} в ${parts.hour}:${parts.minute}`;
 }

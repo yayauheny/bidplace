@@ -47,20 +47,19 @@ const defaultErrorMessages: Record<ApiErrorCodeValue, string> = {
   [ApiErrorCode.ORDER_TRANSITION_NOT_ALLOWED]:
     'Order transition is not allowed',
   [ApiErrorCode.PRODUCT_ALREADY_SOLD]: 'Product is already sold',
-  [ApiErrorCode.NO_NEXT_BIDDER]: 'No next bidder is available',
   [ApiErrorCode.DEAL_RULES_NOT_ACCEPTED]: 'Deal rules are not accepted',
   [ApiErrorCode.EMAIL_VERIFICATION_REQUIRED]: 'Email verification is required',
   [ApiErrorCode.RULES_ACCEPTANCE_REQUIRED]:
     'Service rules acceptance is required',
   [ApiErrorCode.IDEMPOTENCY_KEY_REQUIRED]: 'Idempotency-Key is required',
-  [ApiErrorCode.IDEMPOTENCY_CONFLICT]:
-    'Idempotency key does not match request',
+  [ApiErrorCode.IDEMPOTENCY_CONFLICT]: 'Idempotency key does not match request',
   [ApiErrorCode.PASSWORD_RESET_INVALID]:
     'Password reset link is invalid or expired',
   [ApiErrorCode.TURNSTILE_REQUIRED]: 'Turnstile token is required',
   [ApiErrorCode.TURNSTILE_FAILED]: 'Turnstile verification failed',
   [ApiErrorCode.TURNSTILE_UNAVAILABLE]: 'Turnstile verification is unavailable',
-  [ApiErrorCode.DISPOSABLE_EMAIL]: 'Disposable email domains cannot be registered',
+  [ApiErrorCode.DISPOSABLE_EMAIL]:
+    'Disposable email domains cannot be registered',
   [ApiErrorCode.MAIL_COOLDOWN]: 'Email resend cooldown is active',
   [ApiErrorCode.MAIL_QUOTA]: 'Email quota is exhausted',
   [ApiErrorCode.MAIL_BUDGET]: 'Email budget is exhausted',
@@ -222,9 +221,9 @@ export function mapExceptionToPublicError(exception: unknown): {
   const message =
     status >= 500
       ? defaultErrorMessages[ApiErrorCode.INTERNAL_ERROR]
-      : extractHttpExceptionMessage(response) ??
+      : (extractHttpExceptionMessage(response) ??
         defaultErrorMessages[code] ??
-        defaultErrorMessages[ApiErrorCode.BAD_REQUEST];
+        defaultErrorMessages[ApiErrorCode.BAD_REQUEST]);
   const details = extractDetails(response, code);
 
   return {

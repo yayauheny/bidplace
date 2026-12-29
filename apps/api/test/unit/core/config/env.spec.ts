@@ -68,6 +68,7 @@ describe('resolveServerEnvFilePath', () => {
   });
 
   it('finds the repository env file from a src directory', () => {
+    vi.stubEnv('BIDPLACE_ENV_FILE', undefined);
     const envPath = '/repo/.env';
 
     expect(
@@ -79,6 +80,7 @@ describe('resolveServerEnvFilePath', () => {
   });
 
   it('finds the repository env file from a dist directory', () => {
+    vi.stubEnv('BIDPLACE_ENV_FILE', undefined);
     const envPath = '/repo/.env';
 
     expect(
@@ -95,6 +97,23 @@ describe('NODE_ENV × APP_ENV matrix', () => {
     stubMissingEnvFile();
 
     expect(loadServerEnv(localEnv).MEDIA_STORAGE_PROVIDER).toBe('local');
+  });
+
+  it('keeps new commerce modes off unless enabled independently', () => {
+    stubMissingEnvFile();
+    const defaults = loadServerEnv(localEnv);
+    expect(defaults.COMMERCE_AUCTIONS_ENABLED).toBe(false);
+    expect(defaults.COMMERCE_FIXED_ENABLED).toBe(false);
+    const pilot = loadServerEnv({
+      ...localEnv,
+      COMMERCE_AUCTIONS_ENABLED: 'true',
+      COMMERCE_FIXED_ENABLED: 'false',
+    });
+    expect(pilot.COMMERCE_AUCTIONS_ENABLED).toBe(true);
+    expect(pilot.COMMERCE_FIXED_ENABLED).toBe(false);
+    expect(() =>
+      loadServerEnv({ ...localEnv, COMMERCE_FIXED_ENABLED: 'yes' }),
+    ).toThrow(/COMMERCE_FIXED_ENABLED/);
   });
 
   it('requires complete S3 configuration when the S3 provider is selected', () => {

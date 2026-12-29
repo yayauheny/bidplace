@@ -15,6 +15,7 @@ import {
 import { AuthAbuseService, lockAuthAbuse } from '../antifraud';
 import { parseUserRole, parseUserStatus } from '../core/contracts';
 import { PrismaService, runTradeMutation } from '../core/database';
+import { restrictTrade } from '../commerce/trade-moderation';
 import { dbNow } from '../core/time';
 import { SellersService } from '../sellers/sellers.service';
 import { assertActiveAdmin, type AdminActor } from './admin-authorization';
@@ -130,52 +131,11 @@ export class AdminUserService {
         },
       });
       if (banned) {
-        // Account security applies even if legacy open commerce facts exist. Commerce remains disabled until W3.
         await this.sellers.suspendForAccountBan(tx, id, actor.id, input.reason);
-        await this.recordOutstandingCommerce(tx, actor.id, id);
+        await restrictTrade(tx, actor.id, { userId: id }, input.reason);
       }
       return mapAdminUser(updated);
     });
-  }
-
-  private async recordOutstandingCommerce(
-    tx: Prisma.TransactionClient,
-    actorId: string,
-    userId: string,
-  ): Promise<void> {
-    const open = ['SCHEDULED', 'LIVE'] as const;
-    const [listing, bid, order] = await Promise.all([
-      tx.listing.findFirst({
-        where: { status: { in: [...open] }, work: { author: { userId } } },
-        select: { id: true },
-      }),
-      tx.bid.findFirst({
-        where: {
-          bidderUserId: userId,
-          voidedAt: null,
-          listing: { status: { in: [...open] } },
-        },
-        select: { id: true },
-      }),
-      tx.order.findFirst({
-        where: {
-          status: 'ACTIVE',
-          OR: [{ buyerUserId: userId }, { sellerUserId: userId }],
-        },
-        select: { id: true },
-      }),
-    ]);
-    if (listing || bid || order)
-      await tx.auditEvent.create({
-        data: {
-          actorUserId: actorId,
-          targetType: 'USER',
-          targetId: userId,
-          action: 'COMMERCE_REVIEW_REQUIRED',
-          reason:
-            'Account banned while open commerce facts remain; review required before commerce activation.',
-        },
-      });
   }
 
   async updateTradeBlock(

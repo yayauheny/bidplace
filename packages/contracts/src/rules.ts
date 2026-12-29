@@ -3,8 +3,6 @@ import { z } from 'zod';
 import { authResponseSchema } from './auth';
 import { isoDateTimeSchema } from './primitives';
 
-export const CURRENT_RULES_VERSION = 'MVP_RULES_V1' as const;
-
 export const serviceRulesSchema = z
   .object({
     version: z.string().trim().min(1),

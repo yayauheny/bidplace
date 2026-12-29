@@ -19,12 +19,13 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
   webServer: {
-    command: `corepack pnpm exec expo start --web --port ${webPort}`,
+    command: `corepack pnpm exec expo start --web --host localhost --port ${webPort}`,
     cwd: '.',
     url: webBaseURL,
     reuseExistingServer: true,
     timeout: 180_000,
     env: {
+      EXPO_NO_DOTENV: '1',
       EXPO_PUBLIC_API_URL: process.env.EXPO_PUBLIC_API_URL ?? 'http://127.0.0.1:3002',
     },
   },

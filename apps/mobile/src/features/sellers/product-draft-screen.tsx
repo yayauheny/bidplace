@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { randomUUID } from 'expo-crypto';
 import { useQueryClient } from '@tanstack/react-query';
 import { FormProvider } from 'react-hook-form';
@@ -14,6 +15,7 @@ import {
   PrimaryButton,
   SecondaryButton,
 } from '../../components/ui';
+import { useSellerCapability } from '../../hooks/use-seller-capability';
 import { isNotFoundError } from '../../errors';
 import { usePrivateCacheEpoch } from '../../lib/use-private-cache-epoch';
 import { canWritePrivateCache } from '../../lib/query-cache';
@@ -32,12 +34,14 @@ import {
 import { PrivateStoryImage } from '../../components/shared/PrivateStoryImage';
 import { useProductDraftEditor } from './use-product-draft-editor';
 
-export function ProductDraftScreen(props: {
+type DraftScreenProps = {
   productId?: string;
   draftId?: string;
   flow?: string;
   stepParam?: ProductWizardStepParam;
-}) {
+};
+
+export function ProductDraftScreen(props: DraftScreenProps) {
   const client = useQueryClient();
   const epoch = usePrivateCacheEpoch(client);
   if (!canWritePrivateCache(client, epoch))
@@ -47,24 +51,55 @@ export function ProductDraftScreen(props: {
       </AppShell>
     );
   return (
-    <ProductDraftEditor
+    <GuardedProductDraft
       key={`${epoch}:${props.productId ?? 'new'}`}
       {...props}
     />
   );
 }
+function GuardedProductDraft(props: DraftScreenProps) {
+  const capability = useSellerCapability();
+  const [hadApproval, setHadApproval] = useState(false);
+  const approved = capability.status === 'APPROVED' && !capability.isError;
+  useEffect(() => {
+    if (!capability.isTemporarilyUnavailable) setHadApproval(approved);
+  }, [approved, capability.isTemporarilyUnavailable]);
+  const keepDraft =
+    hadApproval &&
+    capability.status === 'APPROVED' &&
+    capability.isTemporarilyUnavailable;
+  if (capability.isLoading || (capability.isError && !keepDraft))
+    return (
+      <AppShell>
+        <InfrastructurePageStatus
+          status={capability.isError ? 'error' : 'loading'}
+          onRetry={() => void capability.refetch()}
+        />
+      </AppShell>
+    );
+  if (
+    !capability.profile ||
+    (!(props.productId ?? props.draftId) && capability.status !== 'APPROVED')
+  )
+    return (
+      <FormPageShell hideDock>
+        <PageState
+          title="Создание работы пока недоступно"
+          message="Заполните профиль автора и дождитесь одобрения."
+        />
+        <PrimaryButton label="Открыть профиль" href="/profile" />
+      </FormPageShell>
+    );
+  return <ProductDraftEditor {...props} capability={capability} />;
+}
+
 function ProductDraftEditor({
   productId: routeProductId,
   draftId,
   stepParam,
-}: {
-  productId?: string;
-  draftId?: string;
-  flow?: string;
-  stepParam?: ProductWizardStepParam;
-}) {
+  capability,
+}: DraftScreenProps & { capability: ReturnType<typeof useSellerCapability> }) {
   const {
-    capability,
     categories,
     detail,
     product,
@@ -115,10 +150,14 @@ function ProductDraftEditor({
     confirmEditor,
     retryUpload,
     changeImage,
-  } = useProductDraftEditor({ productId: routeProductId, draftId, stepParam });
+  } = useProductDraftEditor({
+    productId: routeProductId,
+    draftId,
+    stepParam,
+    capability,
+  });
   const productId = routeProductId ?? draftId;
   if (
-    capability.isLoading ||
     categories.isLoading ||
     (Boolean(productId) && detail.isLoading) ||
     (Boolean(product) && !base)
@@ -128,7 +167,7 @@ function ProductDraftEditor({
         <InfrastructurePageStatus status="loading" onRetry={() => undefined} />
       </AppShell>
     );
-  if (capability.isError || categories.isError || detail.isError) {
+  if (categories.isError || detail.isError) {
     if (isNotFoundError(detail.error))
       return (
         <FormPageShell hideDock>
@@ -141,7 +180,6 @@ function ProductDraftEditor({
         <InfrastructurePageStatus
           status="error"
           onRetry={() => {
-            void capability.refetch();
             void categories.refetch();
             if (productId) void detail.refetch();
           }}
@@ -149,17 +187,7 @@ function ProductDraftEditor({
       </AppShell>
     );
   }
-  if (!productId && capability.status !== 'APPROVED')
-    return (
-      <FormPageShell hideDock>
-        <PageState
-          title="Создание работы пока недоступно"
-          message="Заполните профиль автора и дождитесь одобрения."
-        />
-        <PrimaryButton label="Открыть профиль" href="/profile" />
-      </FormPageShell>
-    );
-  if (editor)
+  if (editor && !capability.isError)
     return (
       <PhotoEditor
         input={editor.input}
@@ -200,6 +228,18 @@ function ProductDraftEditor({
             ) : undefined
           }
         >
+          {capability.isTemporarilyUnavailable ? (
+            <View>
+              <AppText role="bodySmall" accessibilityLiveRegion="polite">
+                Не удалось проверить профиль автора. Введённые данные остались
+                на экране. Сохранение временно недоступно.
+              </AppText>
+              <SecondaryButton
+                label="Повторить проверку профиля"
+                onPress={() => void capability.refetch()}
+              />
+            </View>
+          ) : null}
           <ProductDraftScreenChrome
             isCreationFlow={wizard}
             storyWizardView={wizard && step === 3}

@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { Image } from 'expo-image';
+import { useQueryClient } from '@tanstack/react-query';
+import { usePrivateCacheEpoch } from '../../lib/use-private-cache-epoch';
+import { OrderCover } from './OrderCover';
 import { Linking, View } from 'react-native';
 import { useRouter, type Href } from 'expo-router';
 import { designTokens } from '@bidplace/design-tokens';
@@ -8,14 +10,8 @@ import { BackButton } from '../../components/figma/BackButton';
 import { FormPageShell } from '../../components/layout';
 import { navigateBack } from '../../components/layout/navigate-back';
 import { InfrastructurePageStatus } from '../../components/shared/InfrastructurePageStatus';
-import {
-  AppText,
-  ImagePlaceholder,
-  SecondaryButton,
-  TextField,
-} from '../../components/ui';
+import { AppText, SecondaryButton, TextField } from '../../components/ui';
 import { StatusBadge } from '../../components/ui/StatusBadge';
-import { getApiAssetUrl } from '../../lib/environment';
 import { formatMoney } from '../../lib/money';
 import { useSellerCapability } from '../../hooks/use-seller-capability';
 import { sellerCommerceAccess } from './create-lot-form';
@@ -29,17 +25,24 @@ import {
   orderTiming,
 } from './order-view';
 import { useOrderCommands } from './use-order-actions';
+import { useTradeAvailability } from './use-trade-availability';
 import { useOrder } from './use-order';
 
 export function OrderScreen({ publicId }: { publicId: string }) {
-  return <OrderCard key={publicId} publicId={publicId} />;
+  const epoch = usePrivateCacheEpoch(useQueryClient());
+  return <OrderCard key={publicId + ':' + epoch} publicId={publicId} />;
 }
 
 function OrderCard({ publicId }: { publicId: string }) {
   const router = useRouter();
   const order = useOrder(publicId);
   const capability = useSellerCapability();
-  const sales = sellerCommerceAccess(capability.isLoading ? null : capability.status);
+  const sales = sellerCommerceAccess(
+    capability.isLoading ? null : capability.status,
+  );
+  const { modes } = useTradeAvailability(
+    sales.startSale && order.data?.status === 'FAILED',
+  );
   const detail = order.data ?? null;
   const commands = useOrderCommands(publicId, detail?.workPublicId ?? '');
   if (order.isLoading && !detail) {
@@ -62,33 +65,32 @@ function OrderCard({ publicId }: { publicId: string }) {
   const timing = orderTiming(detail);
   return (
     <FormPageShell variant="account">
-      <BackButton onPress={() => navigateBack(router, { fallbackHref: '/account/deals' })} />
+      <BackButton
+        onPress={() => navigateBack(router, { fallbackHref: '/account/deals' })}
+      />
       <StatusBadge
-        tone={detail.status === 'COMPLETED' ? 'success' : detail.status === 'FAILED' ? 'danger' : 'neutral'}
+        tone={
+          detail.status === 'COMPLETED'
+            ? 'success'
+            : detail.status === 'FAILED'
+              ? 'danger'
+              : 'neutral'
+        }
         label={orderStatusLabel(detail)}
       />
       <AppText role="caption">{detail.publicId}</AppText>
       <AppText role="workTitle">{detail.dealCode}</AppText>
       <AppText role="caption">Назовите друг другу при связи</AppText>
       <View style={{ flexDirection: 'row', gap: designTokens.space.x3 }}>
-        {detail.coverImageUrl ? (
-          <Image
-            source={{ uri: getApiAssetUrl(detail.coverImageUrl) }}
-            accessibilityLabel={detail.workTitle}
-            contentFit="cover"
-            style={{ width: 72, height: 96, borderRadius: designTokens.radius.image }}
-          />
-        ) : (
-          <View style={{ width: 72 }}>
-            <ImagePlaceholder ratio={72 / 96} label="Нет обложки" />
-          </View>
-        )}
+        <OrderCover path={detail.coverImageUrl} width={72} height={96} />
         <View style={{ flex: 1, gap: designTokens.space.x1 }}>
           <AppText role="body">{detail.workTitle}</AppText>
           <SecondaryButton
             label="Открыть работу"
             width="block"
-            onPress={() => router.push(`/product/${detail.workPublicId}` as Href)}
+            onPress={() =>
+              router.push(`/product/${detail.workPublicId}` as Href)
+            }
           />
         </View>
       </View>
@@ -124,7 +126,9 @@ function OrderCard({ publicId }: { publicId: string }) {
       <OrderActions
         order={detail}
         commands={commands}
-        canStartSale={sales.startSale}
+        canStartSale={
+          sales.startSale && !!modes && (modes.auction || modes.fixed)
+        }
       />
     </FormPageShell>
   );

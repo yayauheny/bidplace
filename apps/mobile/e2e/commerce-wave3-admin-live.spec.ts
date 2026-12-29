@@ -1,0 +1,158 @@
+import { readFile } from 'node:fs/promises';
+import { test, expect, type APIRequestContext } from '@playwright/test';
+import { assignAuthClientIp } from './support/auth-client-ip';
+import { installTurnstileFixture } from './support/turnstile-fixture';
+import { e2eApiBaseURL, e2eWebBaseURL } from './support/e2e-env';
+
+test.use({
+  actionTimeout: 12_000,
+  navigationTimeout: 15_000,
+  trace: 'off',
+  screenshot: 'off',
+  video: 'off',
+});
+
+type Credential = { email: string; password: string };
+type Fixture = {
+  buyer: Credential;
+  seller: Credential;
+  spare: { id: string; publicId: string; title: string };
+};
+test('moderator resolves a private complaint without changing the order, then explicitly corrects the observed outcome', async ({
+  browser,
+  browserName,
+  playwright,
+}) => {
+  test.setTimeout(120_000);
+  const fixturePath = process.env.E2E_COMMERCE_FIXTURE_FILE;
+  if (!fixturePath) throw Error('Use the disposable commerce browser harness');
+  const fixture = (
+    JSON.parse(await readFile(fixturePath, 'utf8')) as Record<string, Fixture>
+  )[browserName]!;
+  const api = e2eApiBaseURL + '/api',
+    sessions: APIRequestContext[] = [];
+  async function postAs(credentials: Credential) {
+    const session = await playwright.request.newContext({
+      extraHTTPHeaders: { origin: e2eWebBaseURL, 'x-bidplace-request': '1' },
+    });
+    sessions.push(session);
+    const login = await session.post(api + '/auth/login', {
+      data: { email: credentials.email, password: credentials.password },
+    });
+    expect(login.ok(), 'Synthetic prerequisite login').toBe(true);
+    const headers = {
+      'x-bidplace-session': login.headers()['x-bidplace-session']!,
+    };
+    expect(headers['x-bidplace-session']).toBeTruthy();
+    return {
+      post: async (path: string, data: unknown) => {
+        const response = await session.post(api + path, { data, headers });
+        expect(response.ok(), path + ' => ' + response.status()).toBe(true);
+        return response.json();
+      },
+      get: async (path: string) => {
+        const res = await session.get(api + path, { headers });
+        expect(res.ok()).toBe(true);
+        return res.json();
+      },
+    };
+  }
+  const ctx = await browser.newContext({ baseURL: e2eWebBaseURL });
+  await assignAuthClientIp(ctx);
+  const page = await ctx.newPage();
+  await installTurnstileFixture(page);
+  try {
+    const seller = await postAs(fixture.seller),
+      buyer = await postAs(fixture.buyer);
+    const { id: listingId } = await seller.post(
+      '/works/' + fixture.spare.id + '/listings',
+      { type: 'FIXED', startMode: 'now', priceMinor: 1500, currency: 'BYN' },
+    );
+    const { order } = await buyer.post('/listings/' + listingId + '/purchase', {
+      amountMinor: 1500,
+      confirmed: true,
+      idempotencyKey: 'admin-smoke-' + browserName,
+    });
+    const report = await buyer.post('/orders/' + order.publicId + '/reports', {
+      reason: 'OTHER',
+      text: 'Требуется проверка ' + order.publicId,
+    });
+    await page.goto('/login?redirectTo=%2Fadmin');
+    await page
+      .getByRole('textbox', { name: 'Электронная почта', exact: true })
+      .fill('moderator@bidplace.test');
+    await page
+      .getByLabel('Пароль', { exact: true })
+      .fill('synthetic-portfolio-moderator-2030');
+    await page.getByRole('button', { name: 'Войти', exact: true }).click();
+    await page
+      .getByRole('button', { name: 'Сделки и жалобы', exact: true })
+      .click();
+    await expect(
+      page.getByText('Требуется проверка ' + order.publicId, { exact: true }),
+    ).toBeVisible();
+    await page
+      .getByTestId('report-' + report.id)
+      .getByRole('button', { name: 'Подтвердить жалобу', exact: true })
+      .click();
+    const dialog = page.getByRole('dialog', {
+      name: 'Подтвердить жалобу',
+      exact: true,
+    });
+    await expect(
+      dialog.getByRole('button', { name: 'Подтвердить', exact: true }),
+    ).toBeDisabled();
+    await dialog
+      .getByRole('textbox', { name: 'Основание решения' })
+      .fill('Проверено модератором');
+    const resolved = page.waitForResponse(
+      (r) =>
+        r.request().method() === 'POST' &&
+        r.url().endsWith('/reports/' + report.id + '/resolve'),
+    );
+    await dialog
+      .getByRole('button', { name: 'Подтвердить', exact: true })
+      .click();
+    expect((await resolved).ok()).toBe(true);
+    await expect(
+      page.getByText('Требуется проверка ' + order.publicId, { exact: true }),
+    ).toHaveCount(0);
+    expect((await buyer.get('/orders/' + order.publicId)).status).toBe(
+      'ACTIVE',
+    );
+    await page
+      .getByRole('textbox', { name: 'Публичный ID сделки' })
+      .fill(order.publicId);
+    await page
+      .getByRole('button', { name: 'Найти сделку', exact: true })
+      .click();
+    await page
+      .getByRole('button', { name: 'Отметить состоявшейся', exact: true })
+      .click();
+    const outcome = page.getByRole('dialog', { name: 'Отметить состоявшейся' });
+    await outcome
+      .getByRole('textbox', { name: 'Основание решения' })
+      .fill('Подтверждена передача');
+    const corrected = page.waitForResponse(
+      (r) =>
+        r.request().method() === 'POST' &&
+        r.url().endsWith('/orders/' + order.publicId + '/outcome'),
+    );
+    await outcome
+      .getByRole('button', { name: 'Подтвердить', exact: true })
+      .click();
+    const response = await corrected;
+    expect(response.ok()).toBe(true);
+    expect(response.request().postDataJSON()).toEqual({
+      to: 'COMPLETED',
+      expectedStatus: 'ACTIVE',
+      reason: 'Подтверждена передача',
+    });
+    expect((await buyer.get('/orders/' + order.publicId)).status).toBe(
+      'COMPLETED',
+    );
+  } finally {
+    await ctx.close();
+    await Promise.all(sessions.map((s) => s.dispose()));
+  }
+});

@@ -6,6 +6,7 @@ import type {
 } from '@bidplace/contracts';
 import type { Prisma } from '@bidplace/database';
 import { PrismaService, runTradeMutation } from '../core/database';
+import { restrictTrade } from '../commerce/trade-moderation';
 import { assertActiveAdmin } from '../admin/admin-authorization';
 import {
   assertReadyMedia,
@@ -45,9 +46,6 @@ const authorData = (input: SellerProfileCreateRequest) => ({
   ...(input.websiteUrl !== undefined ? { websiteUrl: input.websiteUrl } : {}),
   ...(input.publicEmail !== undefined
     ? { publicEmail: input.publicEmail }
-    : {}),
-  ...(input.showContactsToBuyer !== undefined
-    ? { showContactsToBuyer: input.showContactsToBuyer }
     : {}),
 });
 // A single owner for profile edits, review and publication. Media jobs carry external work beyond the transaction.
@@ -206,14 +204,16 @@ export class SellersService {
           stateConflict();
         await this.assertRequirements(tx, id);
       } else {
+        const reason = input.reason?.trim();
         if (
-          !input.reason?.trim() ||
+          !reason ||
           author.status === target ||
           (target === 'DRAFT' &&
             author.status !== 'PENDING_REVIEW' &&
             author.status !== 'SUSPENDED')
         )
           stateConflict();
+        await restrictTrade(tx, actor.id, { authorId: id }, reason);
       }
       await tx.author.update({
         where: { id },

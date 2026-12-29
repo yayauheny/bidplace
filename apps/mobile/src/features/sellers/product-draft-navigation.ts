@@ -1,12 +1,21 @@
-import { useEffect, useRef, useState } from 'react';
-import { useNavigation } from 'expo-router';
+import { useEffect, useId, useRef, useState } from 'react';
+import { useIsFocused, useNavigation } from 'expo-router';
 import {
   StackActions,
   type NavigationAction,
   usePreventRemove,
 } from 'expo-router/build/react-navigation/core';
+import {
+  clearBrowserHistoryGuard,
+  hasBrowserHistory,
+  publishBrowserHistoryGuard,
+} from '../../lib/browser-history-guard';
 
-/** Retain the existing Expo navigation guard: failed saves stay on the editor. */
+type Leave =
+  | { type: 'navigation'; action: NavigationAction }
+  | { type: 'browser'; resume: () => void };
+
+/** A failed save stays on the editor, including Expo web's direct history reset. */
 export function useProductDraftNavigationGuard({
   dirty,
   busy,
@@ -17,10 +26,12 @@ export function useProductDraftNavigationGuard({
   saveBeforeLeave: () => Promise<boolean>;
 }) {
   const navigation = useNavigation();
-  const pending = useRef<NavigationAction | null>(null);
+  const focused = useIsFocused();
+  const historyId = useId();
+  const pending = useRef<Leave | null>(null);
   const [leaving, setLeaving] = useState(false);
   const leave = (action: NavigationAction) => {
-    pending.current = action;
+    pending.current = { type: 'navigation', action };
     setLeaving(true);
   };
   const replace = (screen: 'cabinet' | 'products/[id]', params?: object) =>
@@ -31,6 +42,45 @@ export function useProductDraftNavigationGuard({
       if (saved) leave(data.action);
     });
   });
+  const live = useRef({ dirty, busy, focused, leaving, saveBeforeLeave });
+  live.current = { dirty, busy, focused, leaving, saveBeforeLeave };
+  useEffect(() => {
+    if (!hasBrowserHistory() || !focused) return;
+    let active = true;
+    publishBrowserHistoryGuard('work', {
+      id: historyId,
+      intercept() {
+        const current = live.current;
+        if (
+          !current.focused ||
+          current.leaving ||
+          (!current.dirty && !current.busy)
+        )
+          return null;
+        if (current.busy) return {};
+        return {
+          onRestored(resume) {
+            if (
+              !active ||
+              !live.current.focused ||
+              live.current.busy ||
+              live.current.leaving
+            )
+              return;
+            void live.current.saveBeforeLeave().then((saved) => {
+              if (!saved || !active || !live.current.focused) return;
+              pending.current = { type: 'browser', resume };
+              setLeaving(true);
+            });
+          },
+        };
+      },
+    });
+    return () => {
+      active = false;
+      clearBrowserHistoryGuard('work', historyId);
+    };
+  }, [focused, historyId]);
   useEffect(() => {
     // Wait for the write lock; then dispatch the exact stack action while
     // the guard is disarmed. Do not enqueue an imperative router call that
@@ -38,11 +88,15 @@ export function useProductDraftNavigationGuard({
     if (!leaving || busy || !pending.current) return;
     const action = pending.current;
     pending.current = null;
-    navigation.dispatch(action);
+    if (action.type === 'browser') {
+      if (!dirty) action.resume();
+    } else {
+      navigation.dispatch(action.action);
+    }
     setLeaving(false);
-  }, [leaving, busy, navigation]);
+  }, [leaving, busy, dirty, navigation]);
   useEffect(() => {
-    if (typeof window === 'undefined' || (!dirty && !busy)) return;
+    if (!hasBrowserHistory() || (!dirty && !busy)) return;
     const beforeUnload = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = '';

@@ -148,7 +148,6 @@ export async function installAccountPresentation(
       });
     if (path === '/api/auth/logout')
       return route.fulfill({ json: { ok: true } });
-    if (path === '/api/analytics/events') return route.fulfill({ status: 204 });
     return route.fulfill({
       status: 404,
       json: { message: 'Fixture route not found' },

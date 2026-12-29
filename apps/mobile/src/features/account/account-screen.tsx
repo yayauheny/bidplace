@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useRouter } from 'expo-router';
+import { useRouter, type Href } from 'expo-router';
 import { View, type LayoutChangeEvent } from 'react-native';
 
 import { designTokens } from '@bidplace/design-tokens';
@@ -34,6 +34,7 @@ import {
 import { useAuth } from '../../providers/auth-provider';
 import { apiErrorMessage } from '../../lib/api-error-messages';
 import { useAppTheme } from '../../providers/theme-provider';
+import { useTradeAvailability } from '../commerce/use-trade-availability';
 import { OwnerWorkCard } from './owner-work-card';
 import { useAccountPublicIdentity } from './use-account-public-identity';
 import {
@@ -67,6 +68,7 @@ export function AccountScreen() {
   const palette = useAppTheme();
   const auth = useAuth();
   const capability = useSellerCapability();
+  const { modes } = useTradeAvailability(capability.status === 'APPROVED');
   const cabinet = useAuthorCabinetWorks(capability.status);
   const visibility = useAuthorCabinetVisibility();
   const [gridWidth, setGridWidth] = useState(0);
@@ -190,8 +192,7 @@ export function AccountScreen() {
             <FigmaButton
               label="Сделки"
               variant="outline"
-              disabled
-              onPress={() => undefined}
+              onPress={() => router.push('/account/deals')}
             />
           </View>
         </View>
@@ -310,6 +311,18 @@ export function AccountScreen() {
                 renderItem={(work) => (
                   <OwnerWorkCard
                     work={work}
+                    onSale={
+                      modes &&
+                      (modes.fixed || modes.auction) &&
+                      approved &&
+                      work.status === 'APPROVED' &&
+                      work.publicationReady
+                        ? () =>
+                            router.push(
+                              ('/product/' + work.publicId + '?sell=1') as Href,
+                            )
+                        : undefined
+                    }
                     authorName={name}
                     authorSlug={handle ?? ownerSlug ?? accountSlug ?? ''}
                     isSuspended={suspended}

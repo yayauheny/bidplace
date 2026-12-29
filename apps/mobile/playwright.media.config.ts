@@ -11,7 +11,7 @@ export default defineConfig({
         ? {
             ...server,
             command: server.command.replace(
-              'node apps/api/dist/main.js',
+              'node apps/mobile/e2e/local-api.mjs',
               'node apps/mobile/e2e/media-server.mjs',
             ),
           }

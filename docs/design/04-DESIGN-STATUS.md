@@ -5,6 +5,20 @@
 Полный прежний журнал, включая ограничения ранних экранов:
 история.
 
+## 2026-12-29 — Existing work draft during a profile outage
+
+An author who has already opened the editor can see the text they entered during a temporary profile outage, with saving paused and a single retry action. Initial failure and explicit denial do not show the editor. Verified retention, retry and denial in local Chromium and WebKit.
+
+## 2026-12-29 — Commerce: uncertain results and current terms
+
+After a lost bid or purchase response, retry uses the original amount, comment
+and request key, not the latest quote. If the lot becomes reserved or the
+bidder takes the lead while the sheet is open, it still offers that receipt
+check but no new trade. Owners can review or renew the published terms on an
+existing lot without cancelling or relisting it. These states reuse the existing
+dialog and button primitives; visual parity and physical-device acceptance
+are not claimed.
+
 ## 2026-12-28 — Corrective pass, current MVP flows
 
 **Partial visual acceptance.** The current author and work editors preserve

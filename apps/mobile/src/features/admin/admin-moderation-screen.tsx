@@ -112,6 +112,10 @@ function AdminModerationQueue({ epoch }: { epoch: number }) {
       }}
     >
       <PageHeader title="Модерация" description="Проверка работ и авторов" />
+      <SecondaryButton
+        label="Сделки и жалобы"
+        onPress={() => router.push('/admin/commerce')}
+      />
       <AccountLogoutButton />
       <FigmaTabs
         selection

@@ -14,13 +14,19 @@ export type CounterWindow = {
 export class RateLimitService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async consume(scope: string, subjectKey: string, limit: number, windowMs: number): Promise<boolean> {
+  async consume(
+    scope: string,
+    subjectKey: string,
+    limit: number,
+    windowMs: number,
+    db: Pick<Prisma.TransactionClient, '$queryRaw'> = this.prisma,
+  ): Promise<boolean> {
     this.validateKey(scope, subjectKey);
     if (!Number.isSafeInteger(limit) || limit < 1 || limit >= 2147483647 || !Number.isSafeInteger(windowMs) || windowMs < 1) {
       throw new RangeError('Invalid rate limit parameters');
     }
     const hashedSubject = createHash('sha256').update(subjectKey).digest('hex');
-    const [counter] = await this.prisma.$queryRaw<{ count: number; blockedUntil: Date | null }[]>`
+    const [counter] = await db.$queryRaw<{ count: number; blockedUntil: Date | null }[]>`
       INSERT INTO rate_limit_counters (scope, subject_key, window_start, expires_at, count)
       VALUES (${scope}, ${hashedSubject}, statement_timestamp(), statement_timestamp() + ${windowMs} * interval '1 millisecond', 1)
       ON CONFLICT (scope, subject_key) DO UPDATE SET

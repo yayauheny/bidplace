@@ -560,8 +560,10 @@ test('production config sends an enabled tick schedule to Wrangler', () => {
   }
 });
 
-test('only approved auth and media policy overrides reach the production API; removing one restores the API default', () => {
+test('only approved commerce, auth and media policy overrides reach the production API; removing one restores the API default', () => {
   const overrides = {
+    COMMERCE_AUCTIONS_ENABLED: 'true',
+    COMMERCE_FIXED_ENABLED: '',
     AUTH_MAIL_DAILY_BUDGET: '81',
     AUTH_OTP_INPUT_DELAYS_SECONDS: '0,3,12',
     AUTH_LOGIN_PAUSE_SECONDS: '',
@@ -576,9 +578,12 @@ test('only approved auth and media policy overrides reach the production API; re
     const env = containerEnvironment({ ...vars, ...secrets() });
     const workflow = readFileSync(resolve(root, '.github/workflows/production-deploy.yml'), 'utf8');
     const deployStep = workflowStep(workflow, 'Deploy production');
-    for (const name of Object.keys(vars).filter((key) => key.startsWith('AUTH_') || key.endsWith('_SOURCE_BYTES_LIMIT'))) {
+    for (const name of Object.keys(vars).filter((key) => key.startsWith('COMMERCE_') || key.startsWith('AUTH_') || key.endsWith('_SOURCE_BYTES_LIMIT'))) {
       assert.ok(deployStep.includes(`${name}: \${{ vars.${name} }}`), `Missing workflow variable: ${name}`);
     }
+    assert.equal(env.COMMERCE_AUCTIONS_ENABLED, 'true');
+    assert.equal(vars.COMMERCE_FIXED_ENABLED, '');
+    assert.ok(!Object.hasOwn(env, 'COMMERCE_FIXED_ENABLED'));
     assert.equal(env.AUTH_MAIL_DAILY_BUDGET, '81');
     assert.equal(env.AUTH_MAIL_MONTHLY_BUDGET, '3000');
     assert.equal(env.AUTH_OTP_INPUT_DELAYS_SECONDS, '0,3,12');

@@ -543,12 +543,27 @@ describe('real admin account controls', () => {
           where: { id: listing.id },
         })
       ).status,
-    ).toBe('LIVE');
+    ).toBe('CANCELLED');
     expect(
-      await database.prisma.auditEvent.count({
-        where: { targetId: user.id, action: 'COMMERCE_REVIEW_REQUIRED' },
+      await database.prisma.auditEvent.findMany({
+        where: { targetType: 'LISTING', targetId: listing.id },
+        select: {
+          action: true,
+          reason: true,
+          actorUserId: true,
+          oldStatus: true,
+          newStatus: true,
+        },
       }),
-    ).toBe(1);
+    ).toEqual([
+      {
+        action: 'LISTING_CANCELLED',
+        reason: 'Abuse',
+        actorUserId: adminId,
+        oldStatus: 'LIVE',
+        newStatus: 'CANCELLED',
+      },
+    ]);
     expect((await guest.get(`/authors/${user.slug}`)).status).toBe(404);
     expect((await guest.get(`/works/${work.publicId}`)).status).toBe(404);
     expect(

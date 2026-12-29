@@ -264,17 +264,22 @@ export class ImagesService {
     if (!viewer) notFound();
     const privileged =
       viewer.id === asset.author.userId || viewer.role === 'ADMIN';
-    const retained = await this.prisma.order.findFirst({
-      where: {
-        coverAssetIdSnapshot: id,
-        ...(viewer.role === 'ADMIN'
-          ? {}
-          : { OR: [{ sellerUserId: viewer.id }, { buyerUserId: viewer.id }] }),
-      },
-      select: { id: true },
-    });
-    if ((!privileged || asset.state !== 'READY') && !retained) notFound();
-    if (options.source && (!privileged || asset.state !== 'READY')) notFound();
+    if (!privileged || asset.state !== 'READY') {
+      // A receipt grants only its exact retained preview, never a source.
+      if (options.source) notFound();
+      const retained = await this.prisma.order.findFirst({
+        where: {
+          coverAssetIdSnapshot: id,
+          ...(viewer.role === 'ADMIN'
+            ? {}
+            : {
+                OR: [{ sellerUserId: viewer.id }, { buyerUserId: viewer.id }],
+              }),
+        },
+        select: { id: true },
+      });
+      if (!retained) notFound();
+    }
     const selected = asset.objects.find(
       (o) =>
         o.tier === 'PRIVATE' &&

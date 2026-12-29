@@ -51,6 +51,14 @@ const serverEnvSchema = z
     API_URL: z.string().url().optional(),
     CORS_ORIGIN: z.string().url().optional(),
     TRUST_PROXY: booleanEnvSchema,
+    COMMERCE_AUCTIONS_ENABLED: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      booleanEnvSchema,
+    ),
+    COMMERCE_FIXED_ENABLED: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      booleanEnvSchema,
+    ),
     LOT_IMAGE_MAX_FILES: z.coerce.number().int().positive().default(8),
     LOT_IMAGE_MAX_FILE_BYTES: z.coerce
       .number()
@@ -63,9 +71,17 @@ const serverEnvSchema = z
       .positive()
       .default(40 * 1024 * 1024),
     MEDIA_AUTHOR_SOURCE_BYTES_LIMIT: z.coerce
-      .number().int().positive().max(4 * 1024 ** 3).default(256 * 1024 ** 2),
+      .number()
+      .int()
+      .positive()
+      .max(4 * 1024 ** 3)
+      .default(256 * 1024 ** 2),
     MEDIA_TOTAL_SOURCE_BYTES_LIMIT: z.coerce
-      .number().int().positive().max(64 * 1024 ** 3).default(2 * 1024 ** 3),
+      .number()
+      .int()
+      .positive()
+      .max(64 * 1024 ** 3)
+      .default(2 * 1024 ** 3),
     SESSION_SECRET: z.string().min(1),
     OTP_HASH_SECRET: z.string().min(32),
     INTERNAL_TICK_SECRET: z.preprocess(
@@ -149,20 +165,49 @@ const serverEnvSchema = z
     },
   )
   .superRefine((env, context) => {
-    if (env.MEDIA_AUTHOR_SOURCE_BYTES_LIMIT > env.MEDIA_TOTAL_SOURCE_BYTES_LIMIT) {
-      context.addIssue({ code: z.ZodIssueCode.custom, path: ['MEDIA_AUTHOR_SOURCE_BYTES_LIMIT'], message: 'Author source byte budget must not exceed the application source byte budget' });
+    if (
+      env.MEDIA_AUTHOR_SOURCE_BYTES_LIMIT > env.MEDIA_TOTAL_SOURCE_BYTES_LIMIT
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['MEDIA_AUTHOR_SOURCE_BYTES_LIMIT'],
+        message:
+          'Author source byte budget must not exceed the application source byte budget',
+      });
     }
     if (env.AUTH_MAIL_DAILY_BUDGET > env.AUTH_MAIL_MONTHLY_BUDGET) {
-      context.addIssue({ code: z.ZodIssueCode.custom, path: ['AUTH_MAIL_DAILY_BUDGET'], message: 'Daily mail budget must not exceed monthly budget' });
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['AUTH_MAIL_DAILY_BUDGET'],
+        message: 'Daily mail budget must not exceed monthly budget',
+      });
     }
     if (env.AUTH_LOGIN_TURNSTILE_AFTER > env.AUTH_LOGIN_PAUSE_AFTER) {
-      context.addIssue({ code: z.ZodIssueCode.custom, path: ['AUTH_LOGIN_TURNSTILE_AFTER'], message: 'Turnstile threshold must not exceed login pause threshold' });
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['AUTH_LOGIN_TURNSTILE_AFTER'],
+        message: 'Turnstile threshold must not exceed login pause threshold',
+      });
     }
-    if (env.AUTH_OTP_PAUSE_SECONDS < Math.max(...env.AUTH_OTP_INPUT_DELAYS_SECONDS)) {
-      context.addIssue({ code: z.ZodIssueCode.custom, path: ['AUTH_OTP_PAUSE_SECONDS'], message: 'OTP pause must not be shorter than its input delays' });
+    if (
+      env.AUTH_OTP_PAUSE_SECONDS <
+      Math.max(...env.AUTH_OTP_INPUT_DELAYS_SECONDS)
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['AUTH_OTP_PAUSE_SECONDS'],
+        message: 'OTP pause must not be shorter than its input delays',
+      });
     }
-    if (env.AUTH_LOGIN_PAUSE_SECONDS < Math.max(...env.AUTH_LOGIN_INPUT_DELAYS_SECONDS)) {
-      context.addIssue({ code: z.ZodIssueCode.custom, path: ['AUTH_LOGIN_PAUSE_SECONDS'], message: 'Login pause must not be shorter than its input delays' });
+    if (
+      env.AUTH_LOGIN_PAUSE_SECONDS <
+      Math.max(...env.AUTH_LOGIN_INPUT_DELAYS_SECONDS)
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['AUTH_LOGIN_PAUSE_SECONDS'],
+        message: 'Login pause must not be shorter than its input delays',
+      });
     }
     for (const provider of ['GOOGLE', 'TELEGRAM'] as const) {
       const values = [
@@ -307,7 +352,8 @@ const serverEnvSchema = z
         context.addIssue({
           code: z.ZodIssueCode.custom,
           path: ['MEDIA_STORAGE_PROVIDER'],
-          message: 'MEDIA_STORAGE_PROVIDER=s3 is required outside local development and tests',
+          message:
+            'MEDIA_STORAGE_PROVIDER=s3 is required outside local development and tests',
         });
       }
       if (

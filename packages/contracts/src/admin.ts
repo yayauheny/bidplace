@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import { idempotencyKeySchema } from './auth';
-import { orderDetailSchema } from './commerce';
 import { userRoleSchema, userStatusSchema } from './enums';
 import { isoDateTimeSchema, uuidSchema } from './primitives';
 import {
@@ -90,21 +89,6 @@ export type AdminUserRevokeSessionsRequest = z.infer<
   typeof adminUserRevokeSessionsRequestSchema
 >;
 export const adminOkResponseSchema = z.object({ ok: z.literal(true) }).strict();
-// Commerce-only legacy contracts, not registered in Wave 2. Replace with the W3 order/report owner.
-export const adminReleaseHoldRequestSchema = z
-  .object({ note: z.string().trim().min(1).max(2000) })
-  .strict();
-export const adminAttentionResponseSchema = z
-  .object({
-    reportedOrders: z.array(orderDetailSchema),
-    unmarkedOrders: z.array(orderDetailSchema),
-    blocks: z.array(adminUserSchema),
-  })
-  .strict();
-export type AdminAttentionResponse = z.infer<
-  typeof adminAttentionResponseSchema
->;
-
 export const ADMIN_MODERATION_DEFAULT_LIMIT = 50;
 export const ADMIN_MODERATION_MAX_LIMIT = 100;
 export const ADMIN_MODERATION_MAX_SEARCH = 200;

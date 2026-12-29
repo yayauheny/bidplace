@@ -1,20 +1,20 @@
-import { type PrismaClient } from '@bidplace/database';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-
-import { productModerationRequest, sellerModerationRequest } from './admin-status-request';
-import { ProductsService } from '../../src/products/products.service';
-import { PublicIdService } from '../../src/core/public-id';
+import './commerce-legal-fixture';
+import { hash } from 'argon2';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { lockTradeMutationGate } from '../../src/core/database';
+import { TickService } from '../../src/core/tick/tick.service';
+import { CommerceTickService } from '../../src/commerce/commerce-tick';
+import {
+  bidInput,
+  commerceActor,
+  commerceWork,
+  immediateAuction,
+} from './commerce-fixture';
 import {
   createHttpTestApp,
   HttpTestClient,
   type HttpTestApp,
 } from './http-test-app';
-import {
-  createPermissionFixture,
-  permissionImage,
-  fixturePasswordHash,
-  resetPermissionFixture,
-} from './permission-fixtures';
 import {
   createIntegrationDatabaseContext,
   type IntegrationDatabaseContext,
@@ -22,403 +22,161 @@ import {
 
 let database: IntegrationDatabaseContext;
 let http: HttpTestApp;
-let prisma: PrismaClient;
-
+let passwordHash: string;
+const password = 'Synthetic-race-password-123!';
+let userNo = 0;
+async function signedIn(role: 'USER' | 'ADMIN' = 'USER') {
+  const who = await commerceActor(database.prisma, role, passwordHash);
+  const client = new HttpTestClient(
+    http.baseUrl,
+    'http://localhost:8081',
+    `192.0.2.${++userNo}`,
+  );
+  expect(
+    (await client.post('/auth/login', { email: who.email, password })).status,
+  ).toBe(201);
+  return { who, client };
+}
 beforeAll(async () => {
   database = await createIntegrationDatabaseContext();
-  prisma = database.prisma;
-  http = await createHttpTestApp(database.databaseUrl, 'http://localhost:8081');
+  http = await createHttpTestApp(
+    database.databaseUrl,
+    'http://localhost:8081',
+    {
+      env: { COMMERCE_AUCTIONS_ENABLED: 'true' },
+    },
+  );
+  http.app.get(TickService).onModuleDestroy();
+  passwordHash = await hash(password);
 });
-
-afterEach(async () => resetPermissionFixture(prisma));
-
 afterAll(async () => {
   await http?.close();
   await database?.cleanup();
 });
 
-async function login(client: HttpTestClient, email: string, password: string) {
-  const response = await client.post('/auth/login', { email, password });
-  expect(response.status).toBe(201);
-}
-
-async function publishApprovedWork(sellerProfileId: string, categoryId: string) {
-  const product = await prisma.product.create({
-    data: {
-      publicId: `hide${crypto.randomUUID().replace(/-/g, '').slice(0, 7)}`,
-      sellerProfileId,
-      categoryId,
-      title: 'Hide work',
-      story: 'Hide work',
-      uniqueness: 'One',
-      provenance: 'Studio',
-      city: 'Minsk',
-      deliveryInfo: 'Pickup',
-      status: 'APPROVED',
-      publishedAt: new Date('2026-09-01T00:00:00.000Z'),
-      images: {
-        create: {
-          position: 0,
-          mimeType: 'image/png',
-          byteLength: permissionImage.byteLength,
-          data: permissionImage,
-          checksum: '3'.repeat(64),
-        },
-      },
-    },
-    select: { id: true, images: { select: { id: true } } },
-  });
-  const revision = await prisma.productRevision.create({
-    data: {
-      productId: product.id,
-      version: 1,
-      status: 'APPROVED',
-      categoryId,
-      title: 'Hide work',
-      story: 'Hide work',
-      uniqueness: 'One',
-      provenance: 'Studio',
-      city: 'Minsk',
-      deliveryInfo: 'Pickup',
-      images: { create: { imageId: product.images[0]!.id, position: 0 } },
-    },
-  });
-  return prisma.product.update({
-    where: { id: product.id },
-    data: {
-      editingRevisionId: revision.id,
-      publishedRevisionId: revision.id,
-    },
-    select: { id: true, status: true },
-  });
-}
-
-function listingData(
-  productId: string,
-  sellerUserId: string,
-  status: 'SCHEDULED' | 'LIVE' | 'ENDED',
+// Observe actual advisory-lock waiters, not JavaScript start times: each branch
+// must exercise the specified order even on a slower CI host.
+async function compete(
+  first: () => Promise<unknown>,
+  second: () => Promise<unknown>,
 ) {
-  const startsAt = new Date('2026-09-01T10:00:00.000Z');
-  const endsAt = new Date('2026-09-02T10:00:00.000Z');
-  return {
-    productId,
-    sellerUserId,
-    type: 'AUCTION' as const,
-    status,
-    currency: 'BYN',
-    startsAt,
-    originalEndsAt: endsAt,
-    endsAt,
-    currentPriceMinor: 1_000,
-    endedAt: status === 'ENDED' ? endsAt : null,
-    auctionRules: {
-      create: { startPriceMinor: 1_000, stepTableCode: 'BYN_V1' },
-    },
-  };
+  const db = database.prisma;
+  let entered!: (pid: number) => void, release!: () => void;
+  const gatePid = new Promise<number>((r) => (entered = r));
+  const signal = new Promise<void>((r) => (release = r));
+  const holder = db.$transaction(async (tx) => {
+    await lockTradeMutationGate(tx);
+    const [row] = await tx.$queryRaw<
+      { pid: number }[]
+    >`SELECT pg_backend_pid() AS pid`;
+    entered(row!.pid);
+    await signal;
+  });
+  const pid = await Promise.race([
+    gatePid,
+    holder.then(() => {
+      throw Error('Gate released unexpectedly');
+    }),
+  ]);
+  const pending: Promise<unknown>[] = [];
+  try {
+    for (const action of [first, second]) {
+      pending.push(action());
+      await expect
+        .poll(
+          async () =>
+            (
+              await db.$queryRaw<{ n: number }[]>`
+        SELECT count(*)::int AS n FROM pg_locks waiter
+        JOIN pg_locks holder USING(database,classid,objid,objsubid)
+        WHERE holder.pid = ${pid} AND holder.locktype = 'advisory'
+          AND holder.granted AND NOT waiter.granted`
+            )[0]!.n,
+          { timeout: 1800, interval: 25 },
+        )
+        .toBe(pending.length);
+    }
+  } finally {
+    release();
+    await Promise.allSettled([holder, ...pending]);
+  }
+  await holder;
+  return Promise.all(pending);
 }
 
-describe('Work hide with live commerce', () => {
-  it('returns PRODUCT_STATE_CONFLICT while a media writer holds the Product lock', async () => {
-    const fixture = await createPermissionFixture(prisma);
-    const owner = new HttpTestClient(http.baseUrl, 'http://localhost:8081');
-    await login(owner, fixture.sellers.approved.email, fixture.sellers.approved.password);
-    const product = await publishApprovedWork(fixture.sellers.approved.profileId, fixture.categoryId);
-    const before = await prisma.product.findUniqueOrThrow({ where: { id: product.id } });
-    const audits = await prisma.auditEvent.count({ where: { targetId: product.id } });
-    let acquired!: () => void;
-    let release!: () => void;
-    const ready = new Promise<void>((resolve) => { acquired = resolve; });
-    const released = new Promise<void>((resolve) => { release = resolve; });
-    const writer = prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM products WHERE id = ${product.id}::uuid FOR UPDATE`;
-      acquired();
-      await released;
-    }, { timeout: 15_000 });
-    await ready;
-    const delivery = setTimeout(release, 6_000);
-    try {
-      const response = await owner.post(`/products/${product.id}/hide`);
-      expect(response.status).toBe(409);
-      expect(await response.json()).toMatchObject({ code: 'PRODUCT_STATE_CONFLICT' });
-      expect(await prisma.product.findUniqueOrThrow({ where: { id: product.id } })).toEqual(before);
-      expect(await prisma.auditEvent.count({ where: { targetId: product.id } })).toBe(audits);
-    } finally {
-      clearTimeout(delivery);
-      release();
-      await writer;
-    }
-  });
-
-  it('fails closed for SCHEDULED and LIVE listings and leaves Product, Listing and audit unchanged', async () => {
-    const fixture = await createPermissionFixture(prisma);
-    const owner = new HttpTestClient(http.baseUrl, 'http://localhost:8081');
-    await login(
-      owner,
-      fixture.sellers.approved.email,
-      fixture.sellers.approved.password,
+it.each(['ban-first', 'close-first'] as const)(
+  'owner hide is blocked; staff ban vs actual auction settlement: %s',
+  async (order) => {
+    const db = database.prisma;
+    const seller = await signedIn(),
+      buyer = await signedIn(),
+      staff = await signedIn('ADMIN');
+    const work = await commerceWork(db, seller.who);
+    const sale = await seller.client.post(
+      `/works/${work.id}/listings`,
+      immediateAuction,
     );
-    const product = await publishApprovedWork(
-      fixture.sellers.approved.profileId,
-      fixture.categoryId,
-    );
-
-    for (const status of ['SCHEDULED', 'LIVE'] as const) {
-      const listing = await prisma.listing.create({
-        data: listingData(product.id, fixture.sellers.approved.id, status),
-      });
-      const beforeAudits = await prisma.auditEvent.count({
-        where: { targetType: 'PRODUCT', targetId: product.id },
-      });
-      const response = await owner.post(`/products/${product.id}/hide`);
-      expect(response.status).toBe(409);
-      const unchanged = await prisma.product.findUniqueOrThrow({
-        where: { id: product.id },
-        select: { status: true },
-      });
-      const listingRow = await prisma.listing.findUniqueOrThrow({
-        where: { id: listing.id },
-        select: { status: true },
-      });
-      expect(unchanged.status).toBe('APPROVED');
-      expect(listingRow.status).toBe(status);
-      expect(
-        await prisma.auditEvent.count({
-          where: { targetType: 'PRODUCT', targetId: product.id },
-        }),
-      ).toBe(beforeAudits);
-      await prisma.auctionRules.deleteMany({ where: { listingId: listing.id } });
-      await prisma.listing.delete({ where: { id: listing.id } });
-    }
-
-    await prisma.listing.create({
-      data: listingData(product.id, fixture.sellers.approved.id, 'ENDED'),
+    expect(sale.status).toBe(201);
+    const lot = await db.listing.findFirstOrThrow({
+      where: { workId: work.id },
     });
-    expect((await owner.post(`/products/${product.id}/hide`)).status).toBe(201);
+    expect(
+      (await buyer.client.post(`/listings/${lot.id}/bids`, bidInput(1000)))
+        .status,
+    ).toBe(200);
     expect(
       (
-        await prisma.product.findUniqueOrThrow({
-          where: { id: product.id },
-          select: { status: true },
+        await seller.client.post(`/products/${work.id}/hide`, {
+          expectedVersion: work.contentVersion,
         })
       ).status,
-    ).toBe('ARCHIVED');
-  });
-
-  it.each(['hide', 'edit', 'upload', 'admin archive'] as const)(
-    'returns PRODUCT_IN_SALE before %s changes a work with a LIVE listing',
-    async (action) => {
-      const fixture = await createPermissionFixture(prisma);
-      const owner = new HttpTestClient(http.baseUrl, 'http://localhost:8081');
-      await login(
-        owner,
-        fixture.sellers.approved.email,
-        fixture.sellers.approved.password,
-      );
-      const product = await publishApprovedWork(
-        fixture.sellers.approved.profileId,
-        fixture.categoryId,
-      );
-      await prisma.listing.create({ data: listingData(product.id, fixture.sellers.approved.id, 'LIVE') });
-      const admin = new HttpTestClient(http.baseUrl, 'http://localhost:8081');
-      if (action === 'admin archive') {
-        await prisma.user.create({
-          data: {
-            email: 'guard.admin@wave3.test',
-            passwordHash: fixturePasswordHash,
-            displayName: 'Guard admin',
-            role: 'admin',
-          },
-        });
-        await login(
-          admin,
-          'guard.admin@wave3.test',
-          fixture.sellers.approved.password,
-        );
-      }
-      const form = new FormData();
-      form.append(
-        'images',
-        new Blob([permissionImage], { type: 'image/png' }),
-        'photo.png',
-      );
-      const response =
-        action === 'admin archive'
-          ? await admin.patch(
-              `/admin/products/${product.id}/status`,
-              await productModerationRequest(
-                prisma,
-                product.id,
-                'ARCHIVED',
-                'Guard test',
-              ),
-            )
-          : action === 'hide'
-            ? await owner.post(`/products/${product.id}/hide`)
-            : action === 'edit'
-              ? await owner.patch(`/products/${product.id}`, {
-                  title: 'Must not change',
-                })
-              : await owner.post(`/products/${product.id}/images`, form);
-      expect(response.status).toBe(409);
-      expect(await response.json()).toMatchObject({ code: 'PRODUCT_IN_SALE' });
+    ).toBe(409);
+    const bid = await db.bid.findFirstOrThrow({ where: { listingId: lot.id } });
+    // Advance the stored timeline together; never modify a server wall clock.
+    await db.$transaction([
+      db.$executeRaw`UPDATE bids SET created_at=created_at-interval '2 days' WHERE id=${bid.id}::uuid`,
+      db.$executeRaw`UPDATE listings SET starts_at=starts_at-interval '2 days',
+       ends_at=ends_at-interval '2 days', original_ends_at=original_ends_at-interval '2 days'
+       WHERE id=${lot.id}::uuid`,
+    ]);
+    const close = () => http.app.get(CommerceTickService).settle(lot.id);
+    const ban = async () =>
+      (
+        await staff.client.patch(`/admin/users/${seller.who.sub}/status`, {
+          status: 'banned',
+          reason: 'Synthetic emergency decision',
+        })
+      ).status;
+    const banFirst = order === 'ban-first';
+    expect(
+      await compete(banFirst ? ban : close, banFirst ? close : ban),
+    ).toEqual(banFirst ? [200, false] : [true, 200]);
+    expect(await close()).toBe(false);
+    expect(
+      (await db.listing.findUniqueOrThrow({ where: { id: lot.id } })).status,
+    ).toBe(banFirst ? 'CANCELLED' : 'ENDED');
+    const orders = await db.order.findMany({ where: { listingId: lot.id } });
+    expect(orders).toHaveLength(banFirst ? 0 : 1);
+    if (!banFirst) {
+      const [receipt] = orders;
+      expect(receipt).toMatchObject({
+        source: 'AUCTION_WIN',
+        sourceBidId: bid.id,
+        status: 'ACTIVE',
+        buyerUserId: buyer.who.sub,
+        sellerUserId: seller.who.sub,
+        amountMinor: 1000,
+        workPublicIdSnapshot: work.publicId,
+        coverAssetIdSnapshot: expect.any(String),
+      });
       expect(
-        await prisma.product.findUniqueOrThrow({ where: { id: product.id } }),
-      ).toMatchObject({ status: 'APPROVED', title: 'Hide work' });
-      expect(
-        await prisma.productRevision.count({
-          where: { productId: product.id },
+        await db.auditEvent.count({
+          where: { targetId: receipt!.id, action: 'ORDER_REVIEW_REQUIRED' },
         }),
       ).toBe(1);
-    },
-  );
-
-  it('keeps seller suspension blocked while an owned work is in sale', async () => {
-    const fixture = await createPermissionFixture(prisma);
-    const product = await publishApprovedWork(
-      fixture.sellers.approved.profileId,
-      fixture.categoryId,
-    );
-    await prisma.listing.create({ data: listingData(product.id, fixture.sellers.approved.id, 'LIVE') });
-    await prisma.user.create({
-      data: {
-        email: 'guard.admin@wave3.test',
-        passwordHash: fixturePasswordHash,
-        displayName: 'Guard admin',
-        role: 'admin',
-      },
-    });
-    const admin = new HttpTestClient(http.baseUrl, 'http://localhost:8081');
-    await login(
-      admin,
-      'guard.admin@wave3.test',
-      fixture.sellers.approved.password,
-    );
-    const response = await admin.patch(
-      `/admin/seller-profiles/${fixture.sellers.approved.profileId}/status`,
-      await sellerModerationRequest(
-        prisma,
-        fixture.sellers.approved.profileId,
-        'SUSPENDED',
-        'Guard test',
-      ),
-    );
-    expect(response.status).toBe(409);
-    expect(await response.json()).toMatchObject({
-      message:
-        'Seller cannot be suspended while a scheduled or live listing exists',
-    });
+    }
     expect(
-      await prisma.sellerProfile.findUniqueOrThrow({
-        where: { id: fixture.sellers.approved.profileId },
-      }),
-    ).toMatchObject({ status: 'APPROVED' });
-  });
-
-  it.each([
-    'hidden',
-    'unapproved author',
-    'banned user',
-    'wrong revision',
-    'missing publication date',
-    'valid',
-  ] as const)('matches catalog image membership for %s', async (state) => {
-    const fixture = await createPermissionFixture(prisma);
-    const product = await publishApprovedWork(
-      fixture.sellers.approved.profileId,
-      fixture.categoryId,
-    );
-    let image = await prisma.productImage.findFirstOrThrow({
-      where: { productId: product.id },
-    });
-    if (state === 'hidden')
-      await prisma.product.update({
-        where: { id: product.id },
-        data: { status: 'ARCHIVED' },
-      });
-    if (state === 'unapproved author')
-      await prisma.sellerProfile.update({
-        where: { id: fixture.sellers.approved.profileId },
-        data: { status: 'PENDING_REVIEW' },
-      });
-    if (state === 'banned user')
-      await prisma.user.update({
-        where: { id: fixture.sellers.approved.id },
-        data: { status: 'banned' },
-      });
-    if (state === 'missing publication date')
-      await prisma.product.update({
-        where: { id: product.id },
-        data: { publishedAt: null },
-      });
-    if (state === 'wrong revision')
-      image = await prisma.productImage.create({
-        data: {
-          productId: product.id,
-          position: 1,
-          mimeType: 'image/png',
-          byteLength: permissionImage.byteLength,
-          data: permissionImage,
-          checksum: '4'.repeat(64),
-        },
-      });
-    const guest = new HttpTestClient(http.baseUrl, 'http://localhost:8081');
-    const parent = await prisma.product.findUniqueOrThrow({
-      where: { id: product.id },
-    });
-    const catalog = await guest.get('/works?limit=100');
-    expect(catalog.status).toBe(200);
-    const body = (await catalog.json()) as {
-      works: Array<{
-        work: { publicId: string; images: Array<{ id: string }> };
-      }>;
-    };
-    const item = body.works.find(
-      ({ work }) => work.publicId === parent.publicId,
-    );
-    const catalogIncludesImage = Boolean(
-      item?.work.images.some(({ id }) => id === image.id),
-    );
-    expect(catalogIncludesImage).toBe(state === 'valid');
-    expect((await guest.get(`/images/${image.id}`)).status).toBe(
-      catalogIncludesImage ? 200 : 404,
-    );
-  });
-
-  it('serializes concurrent hide so only one ARCHIVED transition is written', async () => {
-    const fixture = await createPermissionFixture(prisma);
-    const product = await publishApprovedWork(
-      fixture.sellers.approved.profileId,
-      fixture.categoryId,
-    );
-    const products = new ProductsService(prisma as never, new PublicIdService());
-
-    const results = await Promise.allSettled([
-      products.hide(fixture.sellers.approved.id, product.id),
-      products.hide(fixture.sellers.approved.id, product.id),
-    ]);
-
-    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(
-      1,
-    );
-    expect(results.filter((result) => result.status === 'rejected')).toHaveLength(
-      1,
-    );
-    expect(
-      (
-        await prisma.product.findUniqueOrThrow({
-          where: { id: product.id },
-          select: { status: true },
-        })
-      ).status,
-    ).toBe('ARCHIVED');
-    expect(
-      await prisma.auditEvent.count({
-        where: {
-          targetType: 'PRODUCT',
-          targetId: product.id,
-          newStatus: 'ARCHIVED',
-        },
-      }),
-    ).toBe(1);
-  });
-});
+      (await db.bid.findUniqueOrThrow({ where: { id: bid.id } })).voidedAt,
+    ).toBeNull();
+  },
+);

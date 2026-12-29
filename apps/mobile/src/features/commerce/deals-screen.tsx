@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import { View } from 'react-native';
-import { useRouter, type Href } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { designTokens } from '@bidplace/design-tokens';
 
 import { BackButton } from '../../components/figma/BackButton';
@@ -11,9 +11,7 @@ import { InfrastructurePageStatus } from '../../components/shared/Infrastructure
 import { AppText, PageState, SecondaryButton } from '../../components/ui';
 import { useSellerCapability } from '../../hooks/use-seller-capability';
 import { sellerCommerceAccess } from './create-lot-form';
-import { ATTENTION_LABEL } from './order-view';
 import { OrderRow } from './OrderRow';
-import { useAttention } from './use-order';
 import { useDeals } from './use-deals';
 
 export function DealsScreen() {
@@ -24,14 +22,15 @@ export function DealsScreen() {
   const [role, setRole] = useState<'buyer' | 'seller'>('buyer');
   const activeRole = sales.viewSales ? role : 'buyer';
   const deals = useDeals(activeRole, true);
-  const attention = useAttention();
   const loading =
     (deals.open.isLoading && !deals.open.data) ||
     (deals.closed.isLoading && !deals.closed.data);
   const failed = deals.open.isError || deals.closed.isError;
   return (
     <FormPageShell variant="account">
-      <BackButton onPress={() => navigateBack(router, { fallbackHref: '/account' })} />
+      <BackButton
+        onPress={() => navigateBack(router, { fallbackHref: '/account' })}
+      />
       <AppText role="sectionTitle">Сделки</AppText>
       {sales.viewSales ? (
         <FigmaTabs
@@ -48,16 +47,9 @@ export function DealsScreen() {
           onChange={(value) => setRole(value === 'seller' ? 'seller' : 'buyer')}
         />
       ) : null}
-      <Attention
-        items={attention.data?.items ?? []}
-        onOpen={(publicId) => router.push(`/account/orders/${publicId}` as Href)}
-        onContacts={() =>
-          router.push(
-            `/account/contacts?redirectTo=${encodeURIComponent('/account/deals')}` as Href,
-          )
-        }
-      />
-      {loading ? <InfrastructurePageStatus status="loading" onRetry={() => undefined} /> : null}
+      {loading ? (
+        <InfrastructurePageStatus status="loading" onRetry={() => undefined} />
+      ) : null}
       {failed ? (
         <InfrastructurePageStatus
           status="error"
@@ -71,7 +63,13 @@ export function DealsScreen() {
         <View style={{ gap: designTokens.space.x6 }}>
           <OrderGroup
             title="Открытые"
-            orders={deals.open.data?.orders ?? []}
+            orders={deals.open.data?.pages.flatMap((page) => page.orders) ?? []}
+            more={
+              deals.open.hasNextPage
+                ? () => void deals.open.fetchNextPage()
+                : undefined
+            }
+            pending={deals.open.isFetchingNextPage}
             empty={
               activeRole === 'buyer'
                 ? 'Пока нет покупок. Работы с ценой и аукционы — в разделе Обзор'
@@ -82,7 +80,15 @@ export function DealsScreen() {
           />
           <OrderGroup
             title="Закрытые"
-            orders={deals.closed.data?.orders ?? []}
+            orders={
+              deals.closed.data?.pages.flatMap((page) => page.orders) ?? []
+            }
+            more={
+              deals.closed.hasNextPage
+                ? () => void deals.closed.fetchNextPage()
+                : undefined
+            }
+            pending={deals.closed.isFetchingNextPage}
             empty="Закрытых сделок нет"
           />
         </View>
@@ -91,55 +97,18 @@ export function DealsScreen() {
   );
 }
 
-function Attention({
-  items,
-  onOpen,
-  onContacts,
-}: {
-  items: Array<{
-    kind: keyof typeof ATTENTION_LABEL;
-    orderPublicId: string | null;
-  }>;
-  onOpen: (publicId: string) => void;
-  onContacts: () => void;
-}) {
-  if (items.length === 0) return null;
-  return (
-    <View style={{ gap: designTokens.space.x2 }}>
-      <AppText role="label">Требует внимания</AppText>
-      {items.map((item, index) =>
-        item.orderPublicId ? (
-          <SecondaryButton
-            key={`${item.kind}-${item.orderPublicId}`}
-            label={ATTENTION_LABEL[item.kind]}
-            width="block"
-            onPress={() => onOpen(item.orderPublicId ?? '')}
-          />
-        ) : item.kind === 'CONTACTS_REQUIRED' ? (
-          <SecondaryButton
-            key={item.kind}
-            label={ATTENTION_LABEL.CONTACTS_REQUIRED}
-            width="block"
-            onPress={onContacts}
-          />
-        ) : (
-          <AppText key={`${item.kind}-${index}`} role="bodySmall">
-            {ATTENTION_LABEL[item.kind]}
-          </AppText>
-        ),
-      )}
-    </View>
-  );
-}
-
 function OrderGroup({
   title,
   orders,
   empty,
+  more,
+  pending,
 }: {
   title: string;
   orders: Parameters<typeof OrderRow>[0]['order'][];
   empty: string;
+  more: (() => void) | undefined;
+  pending: boolean;
 }) {
   return (
     <View style={{ gap: designTokens.space.x3 }}>
@@ -148,6 +117,13 @@ function OrderGroup({
       {orders.map((order) => (
         <OrderRow key={order.publicId} order={order} />
       ))}
+      {more ? (
+        <SecondaryButton
+          label="Загрузить ещё"
+          onPress={more}
+          disabled={pending}
+        />
+      ) : null}
     </View>
   );
 }

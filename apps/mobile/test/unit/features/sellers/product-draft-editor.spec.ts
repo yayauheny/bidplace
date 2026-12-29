@@ -8,6 +8,7 @@ import { flush, waitFor } from '../../../../src/testing/dom';
 import {
   authKeys,
   ownerWorkKeys,
+  sellerKeys,
   clearAuthenticatedSession,
 } from '../../../../src/lib/query-cache';
 import { useProductDraftEditor } from '../../../../src/features/sellers/use-product-draft-editor';
@@ -51,13 +52,6 @@ vi.mock('react-native', () => ({
 vi.mock('../../../../src/lib/media/photo-edit', () => ({
   localPhotoBlob: vi.fn(),
   preparePhotoEdit: vi.fn(),
-}));
-vi.mock('../../../../src/hooks/use-seller-capability', () => ({
-  useSellerCapability: () => ({
-    status: 'APPROVED',
-    isLoading: false,
-    isError: false,
-  }),
 }));
 vi.mock('../../../../src/providers/api-provider', () => ({
   useApiClient: () => ({
@@ -120,10 +114,18 @@ function mount(productId?: string, stepParam = '1', draftId?: string) {
     defaultOptions: { queries: { retry: false, gcTime: Infinity } },
   });
   client.setQueryData(authKeys.session, { id: 'user-a' });
+  client.setQueryData(sellerKeys.profile, {
+    sellerProfile: { status: 'APPROVED' },
+  });
   let editor!: ReturnType<typeof useProductDraftEditor>;
   const root = createRoot(document.createElement('div'));
   function Harness() {
-    editor = useProductDraftEditor({ productId, stepParam, draftId });
+    editor = useProductDraftEditor({
+      productId,
+      stepParam,
+      draftId,
+      capability: { status: 'APPROVED', isError: false },
+    });
     return null;
   }
   act(() =>
@@ -377,6 +379,58 @@ describe('current version Work editor', () => {
     await flush();
     expect(view.client.getQueryData(ownerWorkKeys.detail(id))).toBeUndefined();
     expect(api.setParams).not.toHaveBeenCalled();
+  });
+  it('does not submit after author approval is revoked during the preceding save', async () => {
+    const view = mount(id);
+    await loaded(view);
+    act(() =>
+      view.editor.form.setValue('title', 'Edited', { shouldDirty: true }),
+    );
+    const response = deferred<{ product: Product }>();
+    api.update.mockReturnValueOnce(response.promise);
+    act(() => view.editor.submit());
+    await waitFor(() => expect(api.update).toHaveBeenCalledOnce());
+    view.client.setQueryData(sellerKeys.profile, {
+      sellerProfile: { status: 'SUSPENDED' },
+    });
+    await act(async () =>
+      response.resolve({
+        product: work({ title: 'Edited', contentVersion: 1 }),
+      }),
+    );
+    await waitFor(() => expect(view.editor.busy).toBe(false));
+    expect(api.submit).not.toHaveBeenCalled();
+    expect(api.replace).not.toHaveBeenCalled();
+  });
+  it('does not replay an exit after the confirmed save loses its author capability', async () => {
+    const view = mount(id);
+    await loaded(view);
+    act(() =>
+      view.editor.form.setValue('title', 'Edited', { shouldDirty: true }),
+    );
+    api.update.mockResolvedValueOnce({
+      product: work({ title: 'Edited', contentVersion: 1 }),
+    });
+    // Revocation arrives as the confirmed content is installed, before the
+    // outer operation has completed and can decide whether to navigate.
+    const stop = view.client.getQueryCache().subscribe(({ query }) => {
+      if (query.queryKey[0] !== 'seller' || query.queryKey[1] !== 'product')
+        return;
+      const data = query.state.data as { product?: Product } | undefined;
+      if (data?.product?.contentVersion !== 1) return;
+      view.client.setQueryData(sellerKeys.profile, {
+        sellerProfile: { status: 'SUSPENDED' },
+      });
+    });
+    try {
+      removal();
+      await waitFor(() => expect(api.update).toHaveBeenCalledOnce());
+      await waitFor(() => expect(view.editor.busy).toBe(false));
+      expect(api.dispatch).not.toHaveBeenCalled();
+      expect(api.replace).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
   });
   it('does not open editing or the creation flow when a confirmed review is pending', async () => {
     api.getProduct.mockResolvedValue({

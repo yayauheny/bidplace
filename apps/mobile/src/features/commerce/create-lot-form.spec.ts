@@ -2,7 +2,6 @@ import { createListingRequestSchema } from '@bidplace/contracts';
 import { describe, expect, it } from 'vitest';
 
 import {
-  cabinetListOffer,
   createLotRequest,
   initialCreateLotDraft,
   sellerCommerceAccess,
@@ -26,7 +25,9 @@ describe('createLotRequest', () => {
       startMode: 'now',
     });
     expect(parsed.value).not.toHaveProperty('startsAt');
-    expect(createListingRequestSchema.safeParse(parsed.value).success).toBe(true);
+    expect(createListingRequestSchema.safeParse(parsed.value).success).toBe(
+      true,
+    );
     expect(parsed.durationLabel).toBeNull();
     expect(parsed.endsLabel).toBeNull();
   });
@@ -50,19 +51,31 @@ describe('createLotRequest', () => {
     expect(parsed.value).not.toHaveProperty('startsAt');
     expect(parsed.value).not.toHaveProperty('endsAt');
     expect(parsed.durationLabel).toBe('Длительность 3 дн.');
-    expect(parsed.endsLabel).toBe('Ориентировочное окончание 05.11.2026 15:00 (по часам устройства)');
-    expect(createListingRequestSchema.safeParse(parsed.value).success).toBe(true);
+    expect(parsed.endsLabel).toBe(
+      'Ориентировочное окончание 05.11.2026 15:00 (по часам устройства)',
+    );
+    expect(createListingRequestSchema.safeParse(parsed.value).success).toBe(
+      true,
+    );
   });
 
-  it.each([-2, 2])('sends the same immediate intent with a clock skew of %i days', (skew) => {
-    const draft = { ...initialCreateLotDraft(), type: 'AUCTION' as const, amountText: '25', durationDays: 1 as const };
-    const original = createLotRequest(draft, NOW);
-    const skewed = createLotRequest(draft, NOW + skew * 86_400_000);
-    expect(original.ok).toBe(true);
-    expect(skewed.ok).toBe(true);
-    if (!original.ok || !skewed.ok) return;
-    expect(skewed.value).toEqual(original.value);
-  });
+  it.each([-2, 2])(
+    'sends the same immediate intent with a clock skew of %i days',
+    (skew) => {
+      const draft = {
+        ...initialCreateLotDraft(),
+        type: 'AUCTION' as const,
+        amountText: '25',
+        durationDays: 1 as const,
+      };
+      const original = createLotRequest(draft, NOW);
+      const skewed = createLotRequest(draft, NOW + skew * 86_400_000);
+      expect(original.ok).toBe(true);
+      expect(skewed.ok).toBe(true);
+      if (!original.ok || !skewed.ok) return;
+      expect(skewed.value).toEqual(original.value);
+    },
+  );
 
   it('keeps a chosen future start and its confirmed end', () => {
     const parsed = createLotRequest(
@@ -78,11 +91,16 @@ describe('createLotRequest', () => {
       NOW,
     );
     expect(parsed.ok).toBe(true);
-    if (!parsed.ok || parsed.value.type !== 'AUCTION' || parsed.value.startMode === 'now') return;
+    if (
+      !parsed.ok ||
+      parsed.value.type !== 'AUCTION' ||
+      parsed.value.startMode === 'now'
+    )
+      return;
     expect(parsed.value.startsAt).toBe('2026-12-01T12:00:00.000Z');
-    expect(Date.parse(parsed.value.endsAt) - Date.parse(parsed.value.startsAt)).toBe(
-      24 * 60 * 60 * 1000,
-    );
+    expect(
+      Date.parse(parsed.value.endsAt) - Date.parse(parsed.value.startsAt),
+    ).toBe(24 * 60 * 60 * 1000);
     expect(parsed.endsLabel).toMatch(/02\.12\.2026 15:00/);
   });
 
@@ -131,22 +149,5 @@ describe('sellerCommerceAccess', () => {
       viewSales: false,
       startSale: false,
     });
-  });
-});
-
-describe('cabinetListOffer', () => {
-  it('enables only a published work and explains the server status', () => {
-    expect(cabinetListOffer({ status: 'APPROVED', isSuspended: false }).enabled).toBe(
-      true,
-    );
-    expect(cabinetListOffer({ status: 'ARCHIVED', isSuspended: false }).reason).toMatch(
-      /Скрытую/,
-    );
-    expect(
-      cabinetListOffer({ status: 'PENDING_REVIEW', isSuspended: false }).enabled,
-    ).toBe(false);
-    expect(cabinetListOffer({ status: 'APPROVED', isSuspended: true }).enabled).toBe(
-      false,
-    );
   });
 });

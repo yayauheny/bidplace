@@ -60,29 +60,6 @@ export function sellerCommerceAccess(status: string | null): {
   };
 }
 
-export function cabinetListOffer(input: {
-  status: string;
-  isSuspended: boolean;
-}): { enabled: boolean; reason: string | null } {
-  if (input.isSuspended) {
-    return { enabled: false, reason: 'Аккаунт автора приостановлен.' };
-  }
-  if (input.status === 'APPROVED') return { enabled: true, reason: null };
-  if (input.status === 'ARCHIVED') {
-    return { enabled: false, reason: 'Скрытую работу нельзя выставить.' };
-  }
-  if (input.status === 'REJECTED') {
-    return { enabled: false, reason: 'Отклонённую работу нельзя выставить.' };
-  }
-  if (
-    input.status === 'PENDING_REVIEW' ||
-    input.status === 'CHANGES_REQUESTED'
-  ) {
-    return { enabled: false, reason: 'Работа ещё не одобрена.' };
-  }
-  return { enabled: false, reason: 'Сначала опубликуйте работу.' };
-}
-
 export function formatListingStamp(iso: string): string {
   const parts = Object.fromEntries(
     minskStamp
@@ -123,18 +100,47 @@ export function createLotRequest(
   const immediate = draft.type === 'FIXED' || draft.startMode === 'now';
   const startsAt = immediate ? null : resolveStartsAt(draft, nowMs);
   if (startsAt && !startsAt.ok) return startsAt;
-  const endsAt = draft.type === 'AUCTION' && days !== null
-    ? new Date((startsAt?.value ? Date.parse(startsAt.value) : nowMs) + days * DAY_MS).toISOString()
-    : null;
-  const fields = { currency: draft.currency, contactWindowHours: draft.contactWindowHours };
-  const value = draft.type === 'FIXED'
-    ? { ...fields, type: 'FIXED' as const, startMode: 'now' as const, priceMinor: amount }
-    : immediate
-      ? { ...fields, type: 'AUCTION' as const, startMode: 'now' as const, durationDays: days, startPriceMinor: amount }
-      : { ...fields, type: 'AUCTION' as const, startMode: 'scheduled' as const, startsAt: startsAt?.value, endsAt, startPriceMinor: amount };
+  const endsAt =
+    draft.type === 'AUCTION' && days !== null
+      ? new Date(
+          (startsAt?.value ? Date.parse(startsAt.value) : nowMs) +
+            days * DAY_MS,
+        ).toISOString()
+      : null;
+  const fields = {
+    currency: draft.currency,
+    contactWindowHours: draft.contactWindowHours,
+  };
+  const value =
+    draft.type === 'FIXED'
+      ? {
+          ...fields,
+          type: 'FIXED' as const,
+          startMode: 'now' as const,
+          priceMinor: amount,
+        }
+      : immediate
+        ? {
+            ...fields,
+            type: 'AUCTION' as const,
+            startMode: 'now' as const,
+            durationDays: days,
+            startPriceMinor: amount,
+          }
+        : {
+            ...fields,
+            type: 'AUCTION' as const,
+            startMode: 'scheduled' as const,
+            startsAt: startsAt?.value,
+            endsAt,
+            startPriceMinor: amount,
+          };
   const parsed = createListingRequestSchema.safeParse(value);
   if (!parsed.success) {
-    return { ok: false, message: schemaMessage(parsed.error.issues[0]?.message) };
+    return {
+      ok: false,
+      message: schemaMessage(parsed.error.issues[0]?.message),
+    };
   }
   return {
     ok: true,
@@ -142,7 +148,9 @@ export function createLotRequest(
     durationLabel:
       immediate && days !== null ? `Длительность ${days} дн.` : null,
     endsLabel:
-      endsAt !== null ? `${immediate ? 'Ориентировочное окончание' : 'Окончание'} ${formatListingStamp(endsAt)}${immediate ? ' (по часам устройства)' : ''}` : null,
+      endsAt !== null
+        ? `${immediate ? 'Ориентировочное окончание' : 'Окончание'} ${formatListingStamp(endsAt)}${immediate ? ' (по часам устройства)' : ''}`
+        : null,
   };
 }
 
@@ -154,7 +162,9 @@ export function openSaleNotice(lot: {
   endsAt: string | null;
 }): string {
   const price =
-    lot.priceMinor === null ? '' : ` ${formatMoney(lot.priceMinor, lot.currency)}`;
+    lot.priceMinor === null
+      ? ''
+      : ` ${formatMoney(lot.priceMinor, lot.currency)}`;
   if (lot.type === 'AUCTION' && lot.endsAt) {
     return `Работа уже в продаже:${price}. Начало ${formatListingStamp(lot.startsAt)}. Окончание ${formatListingStamp(lot.endsAt)}.`;
   }
@@ -165,7 +175,10 @@ function durationDays(draft: CreateLotDraft): number | null {
   if (draft.durationDays !== null) return draft.durationDays;
   if (!/^\d{1,2}$/.test(draft.customDaysText.trim())) return null;
   const days = Number(draft.customDaysText);
-  if (days < COMMERCE_LIMITS.auctionMinDays || days > COMMERCE_LIMITS.auctionMaxDays) {
+  if (
+    days < COMMERCE_LIMITS.auctionMinDays ||
+    days > COMMERCE_LIMITS.auctionMaxDays
+  ) {
     return null;
   }
   return days;
@@ -200,6 +213,8 @@ function resolveStartsAt(
   if (utc <= nowMs) {
     return { ok: false, message: 'Начало уже прошло.' };
   }
+  if (utc - nowMs > 30 * DAY_MS)
+    return { ok: false, message: 'Начало не дальше 30 дней.' };
   return { ok: true, value: new Date(utc).toISOString() };
 }
 

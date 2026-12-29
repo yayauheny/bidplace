@@ -1,54 +1,31 @@
 import assert from 'node:assert/strict';
-
 import {
   assertDisposableDatabase,
   createMaintenanceDatabaseUrl,
 } from './disposable-database.mjs';
-
-function expectPass(databaseUrl, options) {
-  assert.doesNotThrow(() => assertDisposableDatabase(databaseUrl, options));
-}
-
-function expectFail(databaseUrl, options, message) {
-  assert.throws(
-    () => assertDisposableDatabase(databaseUrl, options),
-    (error) => error instanceof Error && error.message.includes(message),
-  );
-}
-
-expectPass('postgresql://auction:auction@127.0.0.1:5432/bidplace_e2e?schema=public', {
-  nodeEnv: 'test',
-});
-expectPass('postgresql://auction:auction@db.internal.example:5432/bidplace_e2e?schema=public', {
-  nodeEnv: 'test',
-  allowNonLocalReset: true,
-});
-
-expectFail('', { nodeEnv: 'test' }, 'E2E_DATABASE_URL is required');
-expectFail(
-  'postgresql://auction:auction@127.0.0.1:5432/bidplace_prod?schema=public',
-  { nodeEnv: 'test' },
+const approved =
+  'postgresql://fixture@127.0.0.1:55434/bidplace_e2e?schema=public';
+const test = { nodeEnv: 'test' };
+assert.equal(
+  assertDisposableDatabase(approved, test).databaseName,
   'bidplace_e2e',
 );
-expectFail(
-  'postgresql://auction:auction@db.internal.example:5432/bidplace_e2e?schema=public',
-  { nodeEnv: 'test' },
-  'local host',
+for (const refused of [
+  '',
+  approved.replace('bidplace_e2e', 'bidplace'),
+  approved.replace('127.0.0.1', 'db.example.invalid'),
+  approved.replace(':55434', ''),
+  approved.replace('55434', '5432'),
+  approved.replace('schema=public', 'host=db.example.invalid'),
+  approved.replace('schema=public', 'schema=another'),
+  approved + '&schema=another',
+])
+  assert.throws(() => assertDisposableDatabase(refused, test));
+assert.throws(
+  () => assertDisposableDatabase(approved, { nodeEnv: 'production' }),
+  /NODE_ENV must be test/,
 );
-expectFail(
-  'postgresql://auction:auction@127.0.0.1:5433/bidplace_e2e?schema=public',
-  { nodeEnv: 'test' },
-  'port 5432',
-);
-expectFail(
-  'postgresql://auction:auction@127.0.0.1:5432/bidplace_e2e?schema=public',
-  { nodeEnv: 'production' },
-  'NODE_ENV must be test',
-);
-
 assert.equal(
-  createMaintenanceDatabaseUrl(
-    'postgresql://auction:auction@127.0.0.1:5432/bidplace_e2e?schema=public',
-  ),
-  'postgresql://auction:auction@127.0.0.1:5432/postgres?schema=public',
+  createMaintenanceDatabaseUrl(approved),
+  approved.replace('/bidplace_e2e', '/postgres'),
 );

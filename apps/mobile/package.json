@@ -74,7 +74,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "clean": "rm -rf dist .expo expo-env.d.ts .turbo",
-    "test:e2e:commerce-live": "playwright test --config=playwright.commerce-live.config.ts"
+    "test:e2e:commerce-live": "playwright test --config=playwright.auth-abuse.config.ts commerce-wave3-live.spec.ts commerce-wave3-admin-live.spec.ts"
   },
   "private": true
 }

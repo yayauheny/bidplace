@@ -4,7 +4,7 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
-    "generate": "node ./node_modules/prisma/build/index.js generate --schema=prisma/schema.prisma",
+    "generate": "node scripts/generate-prisma.mjs",
     "db:generate": "pnpm run generate",
     "migrate": "node -e \"if (!process.env.DATABASE_URL) throw new Error('Set DATABASE_URL explicitly for a fresh database')\" && node ./node_modules/prisma/build/index.js migrate deploy --schema=prisma/schema.prisma",
     "db:migrate": "pnpm run migrate",

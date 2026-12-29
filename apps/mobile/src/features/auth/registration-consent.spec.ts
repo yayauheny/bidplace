@@ -7,10 +7,18 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { flush } from '../../testing/dom';
-import { advanceAuthEpoch, authKeys, replaceAuthenticatedSession } from '../../lib/query-cache';
+import {
+  advanceAuthEpoch,
+  authKeys,
+  replaceAuthenticatedSession,
+} from '../../lib/query-cache';
 import { ApiErrorCode, type User } from '@bidplace/contracts';
 import { ApiClientError } from '@bidplace/api-client';
-import { blackColorMap, designTokens, lightColorMap } from '@bidplace/design-tokens';
+import {
+  blackColorMap,
+  designTokens,
+  lightColorMap,
+} from '@bidplace/design-tokens';
 
 import { ThemeProvider } from '../../providers/theme-provider';
 
@@ -31,13 +39,20 @@ const harness = vi.hoisted(() => ({
   legalVersion: 'portfolio-legal-2026-10-12',
   proofRequest: null as (() => Promise<string | null>) | null,
   renderedUserId: null as string | null,
-  lastRegister: null as null | { turnstileToken?: string; legal?: { agreement: {version: string}; privacy: {version: string}; dataConsent: {version: string}; age18Confirmed: boolean } },
+  lastRegister: null as null | {
+    turnstileToken?: string;
+    legal?: {
+      agreement: { version: string };
+      privacy: { version: string };
+      dataConsent: { version: string };
+      age18Confirmed: boolean;
+    };
+  },
   proof: 'widget-token' as string | null,
   availability: 'ready' as 'ready' | 'unavailable',
   registerError: null as unknown,
   slugAvailability: vi.fn<(slug: string) => Promise<{ available: boolean }>>(),
   replace: vi.fn(),
-  identify: vi.fn(),
   openURL: vi.fn(),
   tick: () => undefined as void,
   client: null as QueryClient | null,
@@ -59,7 +74,11 @@ vi.mock('react-native', () => ({
     for (const item of Array.isArray(style) ? style : [style]) {
       if (item && typeof item === 'object') Object.assign(flat, item);
     }
-    return createElement('div', { id: nativeID, style: flat as React.CSSProperties }, children);
+    return createElement(
+      'div',
+      { id: nativeID, style: flat as React.CSSProperties },
+      children,
+    );
   },
   Text: ({
     children,
@@ -93,7 +112,8 @@ vi.mock('react-native', () => ({
             children,
           );
         })(),
-  ScrollView: ({ children }: { children?: ReactNode }) => createElement('div', null, children),
+  ScrollView: ({ children }: { children?: ReactNode }) =>
+    createElement('div', null, children),
   Pressable: ({
     children,
     onPress,
@@ -121,28 +141,37 @@ vi.mock('react-native', () => ({
       },
       children,
     ),
-  TextInput: ({ accessibilityLabel, value, onChangeText, editable }: {
+  TextInput: ({
+    accessibilityLabel,
+    value,
+    onChangeText,
+    editable,
+  }: {
     accessibilityLabel?: string;
     value?: string;
     onChangeText?: (value: string) => void;
     editable?: boolean;
-  }) => createElement('input', {
-    'aria-label': accessibilityLabel,
-    value: value ?? '',
-    disabled: editable === false,
-    onChange: (event: { target: { value: string } }) => onChangeText?.(event.target.value),
-  }),
+  }) =>
+    createElement('input', {
+      'aria-label': accessibilityLabel,
+      value: value ?? '',
+      disabled: editable === false,
+      onChange: (event: { target: { value: string } }) =>
+        onChangeText?.(event.target.value),
+    }),
 }));
 
 vi.mock('react-native-svg', () => ({
-  Svg: ({ children }: { children?: ReactNode }) => createElement('svg', null, children),
+  Svg: ({ children }: { children?: ReactNode }) =>
+    createElement('svg', null, children),
   Path: () => null,
   Circle: () => null,
   Ellipse: () => null,
 }));
 
 vi.mock('expo-linear-gradient', () => ({
-  LinearGradient: ({ children }: { children?: ReactNode }) => createElement('div', null, children),
+  LinearGradient: ({ children }: { children?: ReactNode }) =>
+    createElement('div', null, children),
 }));
 
 vi.mock('../../components/figma/FigmaButton', () => ({
@@ -175,7 +204,8 @@ vi.mock('expo-router', () => ({
       return () => undefined;
     },
   }),
-  Link: ({ children }: { children?: ReactNode }) => createElement('a', null, children),
+  Link: ({ children }: { children?: ReactNode }) =>
+    createElement('a', null, children),
   DefaultTheme: {
     colors: {
       background: 'default',
@@ -190,13 +220,6 @@ vi.mock('expo-router', () => ({
     createElement('div', null, children),
 }));
 
-vi.mock('../../providers/analytics-provider', () => ({
-  useAnalytics: () => ({
-    track: vi.fn(),
-    identify: harness.identify,
-  }),
-}));
-
 vi.mock('../../providers/api-provider', () => ({
   useApiClient: () => ({
     auth: {
@@ -205,7 +228,11 @@ vi.mock('../../providers/api-provider', () => ({
         if (!current) throw new Error('anonymous');
         return { user: current };
       },
-      register: (input: { email: string; slug: string; turnstileToken?: string }) => {
+      register: (input: {
+        email: string;
+        slug: string;
+        turnstileToken?: string;
+      }) => {
         harness.registers += 1;
         harness.lastRegister = input;
         if (harness.registerError) return Promise.reject(harness.registerError);
@@ -242,11 +269,37 @@ vi.mock('../../providers/api-provider', () => ({
         return {
           version,
           documents: [
-            { id: 'agreement', title: 'Пользовательское соглашение', version, markdown: '# Соглашение\n\nДоговор для портфолио.\n\n| Термин | Значение |\n| --- | --- |\n| Сервис | bidplace |\n\nhttps://bid.place/legal' },
-            { id: 'privacy', title: 'Политика и cookies', version, markdown: '# Политика\\n\\nДанные.' },
-            { id: 'data-consent', title: 'Согласие на обработку данных', version, markdown: '# Согласие\\n\\nОбработка.' },
-            { id: 'author-rules', title: 'Правила авторов', version, markdown: '# Правила авторов' },
-            { id: 'prohibited', title: 'Запрещённое', version, markdown: '# Запрещённое' },
+            {
+              id: 'agreement',
+              title: 'Пользовательское соглашение',
+              version,
+              markdown:
+                '# Соглашение\n\nДоговор для портфолио.\n\n| Термин | Значение |\n| --- | --- |\n| Сервис | bidplace |\n\nhttps://bid.place/legal',
+            },
+            {
+              id: 'privacy',
+              title: 'Политика и cookies',
+              version,
+              markdown: '# Политика\\n\\nДанные.',
+            },
+            {
+              id: 'data-consent',
+              title: 'Согласие на обработку данных',
+              version,
+              markdown: '# Согласие\\n\\nОбработка.',
+            },
+            {
+              id: 'author-rules',
+              title: 'Правила авторов',
+              version,
+              markdown: '# Правила авторов',
+            },
+            {
+              id: 'prohibited',
+              title: 'Запрещённое',
+              version,
+              markdown: '# Запрещённое',
+            },
           ],
         };
       },
@@ -270,7 +323,8 @@ vi.mock('./auth-password-field', () => ({
       'aria-label': label,
       value: value ?? '',
       disabled: !editable,
-      onChange: (event: { target: { value: string } }) => onChangeText?.(event.target.value),
+      onChange: (event: { target: { value: string } }) =>
+        onChangeText?.(event.target.value),
     }),
 }));
 
@@ -283,13 +337,18 @@ vi.mock('../../components/ui', () => ({
     open: boolean;
     title: string;
     children?: ReactNode;
-  }) => (open ? createElement('div', { role: 'dialog' }, title, children) : null),
+  }) =>
+    open ? createElement('div', { role: 'dialog' }, title, children) : null,
   AppText: ({ children, style }: { children?: ReactNode; style?: unknown }) => {
     const flat: Record<string, unknown> = {};
     for (const item of Array.isArray(style) ? style : [style]) {
       if (item && typeof item === 'object') Object.assign(flat, item);
     }
-    return createElement('span', { style: flat as React.CSSProperties }, children);
+    return createElement(
+      'span',
+      { style: flat as React.CSSProperties },
+      children,
+    );
   },
   PrimaryButton: ({
     label,
@@ -299,14 +358,18 @@ vi.mock('../../components/ui', () => ({
     label: string;
     onPress?: () => void;
     disabled?: boolean;
-  }) => createElement('button', { type: 'button', disabled, onClick: () => onPress?.() }, label),
-  TextButton: ({
-    label,
-    onPress,
-  }: {
-    label: string;
-    onPress?: () => void;
-  }) => createElement('button', { type: 'button', onClick: () => onPress?.() }, label),
+  }) =>
+    createElement(
+      'button',
+      { type: 'button', disabled, onClick: () => onPress?.() },
+      label,
+    ),
+  TextButton: ({ label, onPress }: { label: string; onPress?: () => void }) =>
+    createElement(
+      'button',
+      { type: 'button', onClick: () => onPress?.() },
+      label,
+    ),
   TextField: ({
     label,
     value,
@@ -324,14 +387,21 @@ vi.mock('../../components/ui', () => ({
       createElement('input', {
         'aria-label': label,
         value: value ?? '',
-        onChange: (event: { target: { value: string } }) => onChangeText?.(event.target.value),
+        onChange: (event: { target: { value: string } }) =>
+          onChangeText?.(event.target.value),
       }),
       error ? createElement('span', null, error) : null,
     ),
 }));
 
 vi.mock('./turnstile-widget', () => ({
-  useInvisibleTurnstile: () => ({ getToken: () => harness.proofRequest?.() ?? Promise.resolve(harness.availability === 'unavailable' ? null : harness.proof) }),
+  useInvisibleTurnstile: () => ({
+    getToken: () =>
+      harness.proofRequest?.() ??
+      Promise.resolve(
+        harness.availability === 'unavailable' ? null : harness.proof,
+      ),
+  }),
 }));
 import { AuthProvider, useAuth } from '../../providers/auth-provider';
 import { RegisterForm } from './auth-form';
@@ -364,9 +434,12 @@ function ObserveSession() {
 }
 
 function Host() {
-  return createElement(AuthProvider, null,
+  return createElement(
+    AuthProvider,
+    null,
     createElement(ObserveSession),
-    createElement(RegisterForm, { redirectTo: '/profile' }));
+    createElement(RegisterForm, { redirectTo: '/profile' }),
+  );
 }
 
 function mount() {
@@ -379,7 +452,13 @@ function mount() {
   document.body.append(container);
   const root: Root = createRoot(container);
   act(() => {
-    root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(Host)));
+    root.render(
+      createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        createElement(Host),
+      ),
+    );
   });
   return {
     container,
@@ -396,7 +475,10 @@ function mount() {
 function fill(container: ParentNode, label: string, value: string) {
   const node = container.querySelector(`[aria-label="${label}"]`);
   if (!(node instanceof HTMLInputElement)) throw new Error(`Missing ${label}`);
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  const setter = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    'value',
+  )?.set;
   act(() => {
     setter?.call(node, value);
     node.dispatchEvent(new Event('input', { bubbles: true }));
@@ -405,12 +487,18 @@ function fill(container: ParentNode, label: string, value: string) {
 
 function clickAllConsents(container: ParentNode) {
   const boxes = [...container.querySelectorAll('[role="checkbox"]')];
-  if (boxes.length !== 1) throw new Error('Expected one explicit legal confirmation');
-  for (const box of boxes) act(() => { if (box instanceof HTMLElement) box.click(); });
+  if (boxes.length !== 1)
+    throw new Error('Expected one explicit legal confirmation');
+  for (const box of boxes)
+    act(() => {
+      if (box instanceof HTMLElement) box.click();
+    });
 }
 
 function clickButton(container: ParentNode, label: string) {
-  const button = [...container.querySelectorAll('button')].find((item) => item.textContent === label);
+  const button = [...container.querySelectorAll('button')].find(
+    (item) => item.textContent === label,
+  );
   if (!button) throw new Error(`Missing ${label}`);
   act(() => {
     button.click();
@@ -441,17 +529,31 @@ async function until(
       return;
     await flush();
   }
-  throw new Error(`Timed out waiting for ${description}. Body: ${container.textContent}`);
+  throw new Error(
+    `Timed out waiting for ${description}. Body: ${container.textContent}`,
+  );
 }
 
 async function reachNickname(container: HTMLElement) {
   await until(container, 'Введите вашу почту');
   fill(container, 'Электронная почта', 'a@example.com');
-  await until(container, () => { const box = container.querySelector('[role="checkbox"]'); return box instanceof HTMLButtonElement && !box.disabled; });
   await until(container, () => {
-    const boxes = [...container.querySelectorAll('[role="checkbox"]')];
-    return boxes.length === 1 && boxes.every((node) => node instanceof HTMLButtonElement && !node.disabled);
-  }, 'one enabled legal checkbox');
+    const box = container.querySelector('[role="checkbox"]');
+    return box instanceof HTMLButtonElement && !box.disabled;
+  });
+  await until(
+    container,
+    () => {
+      const boxes = [...container.querySelectorAll('[role="checkbox"]')];
+      return (
+        boxes.length === 1 &&
+        boxes.every(
+          (node) => node instanceof HTMLButtonElement && !node.disabled,
+        )
+      );
+    },
+    'one enabled legal checkbox',
+  );
   clickAllConsents(container);
   clickButton(container, 'Дальше');
   await until(container, 'Выберите имя пользователя');
@@ -460,9 +562,7 @@ async function reachNickname(container: HTMLElement) {
 async function reachPassword(container: HTMLElement) {
   await reachNickname(container);
   const suggestions = [
-    ...container.querySelectorAll(
-      'button[title="Заполнить поле никнейма"]',
-    ),
+    ...container.querySelectorAll('button[title="Заполнить поле никнейма"]'),
   ].map((button) => button.textContent);
   fill(container, 'Никнейм', 'author-a');
   clickButton(container, 'Дальше');
@@ -504,7 +604,6 @@ afterEach(() => {
   harness.registerError = null;
   harness.slugAvailability.mockReset();
   harness.replace.mockReset();
-  harness.identify.mockReset();
   harness.openURL.mockReset();
   harness.client = null;
 });
@@ -512,11 +611,18 @@ afterEach(() => {
 describe('registration consent attempt', () => {
   it('keeps Next disabled until confirmation and preserves email validation', async () => {
     const view = mount();
-    await until(view.container, () => { const box = view.container.querySelector('[role="checkbox"]'); return box instanceof HTMLButtonElement && !box.disabled; });
-    const next = [...view.container.querySelectorAll('button')].find((node) => node.textContent === 'Дальше') as HTMLButtonElement;
+    await until(view.container, () => {
+      const box = view.container.querySelector('[role="checkbox"]');
+      return box instanceof HTMLButtonElement && !box.disabled;
+    });
+    const next = [...view.container.querySelectorAll('button')].find(
+      (node) => node.textContent === 'Дальше',
+    ) as HTMLButtonElement;
     expect(next.disabled).toBe(true);
     expect(harness.legalReads).toBe(1);
-    const checkbox = view.container.querySelector('[role="checkbox"]') as HTMLButtonElement;
+    const checkbox = view.container.querySelector(
+      '[role="checkbox"]',
+    ) as HTMLButtonElement;
     act(() => checkbox.click());
     await flush();
     expect(next.disabled).toBe(false);
@@ -531,11 +637,18 @@ describe('registration consent attempt', () => {
   it('loads published versions and renders one unchecked confirmation', async () => {
     const view = mount();
     // Read the actual published versions before allowing confirmation.
-    await until(view.container, () => { const box = view.container.querySelector('[role="checkbox"]'); return box instanceof HTMLButtonElement && !box.disabled; });
-    expect([...view.container.querySelectorAll('[role="checkbox"]')]).toHaveLength(1);
-    expect([...view.container.querySelectorAll('[role="checkbox"]')].every(
-      (node) => node.getAttribute('aria-checked') === 'false',
-    )).toBe(true);
+    await until(view.container, () => {
+      const box = view.container.querySelector('[role="checkbox"]');
+      return box instanceof HTMLButtonElement && !box.disabled;
+    });
+    expect([
+      ...view.container.querySelectorAll('[role="checkbox"]'),
+    ]).toHaveLength(1);
+    expect(
+      [...view.container.querySelectorAll('[role="checkbox"]')].every(
+        (node) => node.getAttribute('aria-checked') === 'false',
+      ),
+    ).toBe(true);
     expect(harness.legalReads).toBe(1);
     const links = [...view.container.querySelectorAll('[role="link"]')];
     expect(links).toHaveLength(3);
@@ -545,10 +658,13 @@ describe('registration consent attempt', () => {
       'согласие на обработку данных',
     ]);
     clickLegalLink(view.container, 'пользовательское соглашение');
-    expect(view.container.querySelector('[role="checkbox"]')?.getAttribute('aria-checked')).toBe('false');
+    expect(
+      view.container
+        .querySelector('[role="checkbox"]')
+        ?.getAttribute('aria-checked'),
+    ).toBe('false');
     view.unmount();
   });
-
 
   it('reports a changed session only after registration input', async () => {
     const view = mount();
@@ -556,11 +672,15 @@ describe('registration consent attempt', () => {
       const box = view.container.querySelector('[role="checkbox"]');
       return box instanceof HTMLButtonElement && !box.disabled;
     });
-    act(() => { advanceAuthEpoch(view.client); });
+    act(() => {
+      advanceAuthEpoch(view.client);
+    });
     await flush();
     expect(view.container.textContent).not.toContain('Сессия изменилась');
     fill(view.container, 'Электронная почта', 'a@example.com');
-    act(() => { advanceAuthEpoch(view.client); });
+    act(() => {
+      advanceAuthEpoch(view.client);
+    });
     await flush();
     expect(view.container.textContent).toContain('Сессия изменилась');
     expect(harness.registers).toBe(0);
@@ -812,14 +932,18 @@ describe('registration consent attempt', () => {
     const dialog = view.container.querySelector('[role="dialog"]');
     expect(dialog?.textContent).toContain('Термин: Сервис');
     expect(dialog?.textContent).toContain('Значение: bidplace');
-    const url = [...(dialog?.querySelectorAll('[role="link"]') ?? [])].find((node) =>
-      node.textContent === 'https://bid.place/legal',
+    const url = [...(dialog?.querySelectorAll('[role="link"]') ?? [])].find(
+      (node) => node.textContent === 'https://bid.place/legal',
     );
     expect(url).toBeDefined();
-    act(() => { if (url instanceof HTMLElement) url.click(); });
+    act(() => {
+      if (url instanceof HTMLElement) url.click();
+    });
     expect(harness.openURL).toHaveBeenCalledWith('https://bid.place/legal');
     expect(harness.legalReads).toBe(1);
-    expect(view.container.querySelector('[aria-label="Электронная почта"]')).toHaveProperty('value', 'a@example.com');
+    expect(
+      view.container.querySelector('[aria-label="Электронная почта"]'),
+    ).toHaveProperty('value', 'a@example.com');
     view.unmount();
   });
 
@@ -827,7 +951,10 @@ describe('registration consent attempt', () => {
     harness.failLegalOnce = true;
     const view = mount();
     await until(view.container, 'Загрузить условия ещё раз');
-    expect(view.container.querySelector('[role="checkbox"]')).toHaveProperty('disabled', true);
+    expect(view.container.querySelector('[role="checkbox"]')).toHaveProperty(
+      'disabled',
+      true,
+    );
     expect(harness.registers).toBe(0);
     clickButton(view.container, 'Загрузить условия ещё раз');
     await reachPassword(view.container);
@@ -845,7 +972,10 @@ describe('registration consent attempt', () => {
   it('replays the same code-send key after an uncertain transport response', async () => {
     const view = mount();
     await reachPassword(view.container);
-    harness.emailRequestError = new ApiClientError('offline', { kind: 'network', status: 0 });
+    harness.emailRequestError = new ApiClientError('offline', {
+      kind: 'network',
+      status: 0,
+    });
     clickButton(view.container, 'Дальше');
     await until(view.container, () => harness.emailRequests === 1);
     await flush();
@@ -861,20 +991,30 @@ describe('registration consent attempt', () => {
     const view = mount();
     await reachPassword(view.container);
     harness.registerError = new ApiClientError('stale version', {
-      kind: 'conflict', status: 409, code: ApiErrorCode.CONFLICT,
+      kind: 'conflict',
+      status: 409,
+      code: ApiErrorCode.CONFLICT,
       details: { reason: 'legal_version_stale' },
     });
     harness.legalVersion = 'published-next-version';
     await completeEmailProof(view.container);
     await until(view.container, 'Условия обновились.');
     expect(harness.registers).toBe(1);
-    expect(view.container.querySelector('[role="checkbox"]')?.getAttribute('aria-checked')).toBe('false');
-    expect(harness.lastRegister?.legal?.agreement.version).toBe('portfolio-legal-2026-10-12');
+    expect(
+      view.container
+        .querySelector('[role="checkbox"]')
+        ?.getAttribute('aria-checked'),
+    ).toBe('false');
+    expect(harness.lastRegister?.legal?.agreement.version).toBe(
+      'portfolio-legal-2026-10-12',
+    );
     harness.registerError = null;
     await reachPassword(view.container);
     clickButton(view.container, 'Дальше');
     await until(view.container, () => harness.registers === 2);
-    expect(harness.lastRegister?.legal?.agreement.version).toBe('published-next-version');
+    expect(harness.lastRegister?.legal?.agreement.version).toBe(
+      'published-next-version',
+    );
     expect(harness.emailRequests).toBe(1);
     view.unmount();
   });
@@ -897,12 +1037,19 @@ describe('registration consent attempt', () => {
     const view = mount();
     await reachPassword(view.container);
     await completeEmailProof(view.container);
-    for (let attempt = 0; attempt < 20 && harness.registers === 0; attempt += 1) {
+    for (
+      let attempt = 0;
+      attempt < 20 && harness.registers === 0;
+      attempt += 1
+    ) {
       await flush();
     }
     expect(harness.registers).toBe(1);
     await act(async () => {
-      await replaceAuthenticatedSession(view.client, account('user-b', 'b@example.com', 'author-b'));
+      await replaceAuthenticatedSession(
+        view.client,
+        account('user-b', 'b@example.com', 'author-b'),
+      );
     });
     await flush();
     await act(async () => {
@@ -910,10 +1057,14 @@ describe('registration consent attempt', () => {
     });
     await flush();
     await flush();
-    expect(view.client.getQueryData<User | null>(authKeys.session)?.id).toBe('user-b');
+    expect(view.client.getQueryData<User | null>(authKeys.session)?.id).toBe(
+      'user-b',
+    );
     expect(harness.replace).not.toHaveBeenCalled();
     expect(harness.registers).toBe(1);
-    expect(view.container.textContent).toContain('Сессия изменилась. Повторите регистрацию.');
+    expect(view.container.textContent).toContain(
+      'Сессия изменилась. Повторите регистрацию.',
+    );
     clickButton(view.container, 'Подтвердить и зарегистрироваться');
     await flush();
     expect(harness.registers).toBe(1);
@@ -926,33 +1077,56 @@ describe('registration consent attempt', () => {
     const view = mount();
     await reachPassword(view.container);
     await completeEmailProof(view.container);
-    await until(view.container, () => harness.registers === 1, 'registration request');
-    const confirmation = view.container.querySelector('[aria-label="Код из письма"]');
+    await until(
+      view.container,
+      () => harness.registers === 1,
+      'registration request',
+    );
+    const confirmation = view.container.querySelector(
+      '[aria-label="Код из письма"]',
+    );
     expect(confirmation).toBeInstanceOf(HTMLInputElement);
     expect((confirmation as HTMLInputElement).disabled).toBe(true);
-    await act(async () => { harness.releaseRegister?.(); });
-    await until(view.container, () => harness.replace.mock.calls.length === 1, 'navigation');
+    await act(async () => {
+      harness.releaseRegister?.();
+    });
+    await until(
+      view.container,
+      () => harness.replace.mock.calls.length === 1,
+      'navigation',
+    );
     expect(harness.registers).toBe(1);
     view.unmount();
   });
 
-  it.each(['blur', 'value', 'session', 'unmount'] as const)('does not send a late proof after %s retires registration', async (retirement) => {
-    let release!: (token: string) => void;
-    harness.proofRequest = () => new Promise((resolve) => { release = resolve; });
-    const view = mount();
-    await reachPassword(view.container);
-    clickButton(view.container, 'Дальше');
-    await flush();
-    expect(harness.emailRequests).toBe(0);
-    if (retirement === 'blur') act(() => harness.emitBlur());
-    if (retirement === 'value') fill(view.container, 'Введите пароль', 'different-password-123');
-    if (retirement === 'session') act(() => { advanceAuthEpoch(client()); harness.tick(); });
-    if (retirement === 'unmount') view.unmount();
-    await act(async () => release('late-proof'));
-    await flush();
-    expect(harness.emailRequests).toBe(0);
-    if (retirement !== 'unmount') view.unmount();
-  });
+  it.each(['blur', 'value', 'session', 'unmount'] as const)(
+    'does not send a late proof after %s retires registration',
+    async (retirement) => {
+      let release!: (token: string) => void;
+      harness.proofRequest = () =>
+        new Promise((resolve) => {
+          release = resolve;
+        });
+      const view = mount();
+      await reachPassword(view.container);
+      clickButton(view.container, 'Дальше');
+      await flush();
+      expect(harness.emailRequests).toBe(0);
+      if (retirement === 'blur') act(() => harness.emitBlur());
+      if (retirement === 'value')
+        fill(view.container, 'Введите пароль', 'different-password-123');
+      if (retirement === 'session')
+        act(() => {
+          advanceAuthEpoch(client());
+          harness.tick();
+        });
+      if (retirement === 'unmount') view.unmount();
+      await act(async () => release('late-proof'));
+      await flush();
+      expect(harness.emailRequests).toBe(0);
+      if (retirement !== 'unmount') view.unmount();
+    },
+  );
 
   it('keeps registration values after proof failure and acquires proof on retry', async () => {
     harness.proof = null;
@@ -961,7 +1135,9 @@ describe('registration consent attempt', () => {
     clickButton(view.container, 'Дальше');
     await flush();
     expect(view.container.textContent).toContain('Попробуйте ещё раз');
-    expect(view.container.querySelector('[aria-label="Введите пароль"]')).toHaveProperty('value', 'registration-password-123');
+    expect(
+      view.container.querySelector('[aria-label="Введите пароль"]'),
+    ).toHaveProperty('value', 'registration-password-123');
     expect(harness.emailRequests).toBe(0);
     harness.proof = 'retry-proof';
     clickButton(view.container, 'Дальше');
@@ -997,7 +1173,9 @@ describe('registration consent attempt', () => {
   it('navigates only after the authenticated provider has rendered the created account', async () => {
     const view = mount();
     let userAtNavigation: string | null = null;
-    harness.replace.mockImplementation(() => { userAtNavigation = harness.renderedUserId; });
+    harness.replace.mockImplementation(() => {
+      userAtNavigation = harness.renderedUserId;
+    });
     await reachPassword(view.container);
     await completeEmailProof(view.container);
     await until(view.container, () => harness.replace.mock.calls.length > 0);
@@ -1010,7 +1188,11 @@ describe('registration consent attempt', () => {
     await reachPassword(view.container);
     await completeEmailProof(view.container);
     clickButton(view.container, 'Подтвердить и зарегистрироваться');
-    await until(view.container, () => harness.replace.mock.calls.length > 0, 'navigation');
+    await until(
+      view.container,
+      () => harness.replace.mock.calls.length > 0,
+      'navigation',
+    );
     expect(harness.registers).toBe(1);
     expect(harness.lastRegister).toMatchObject({
       legal: {

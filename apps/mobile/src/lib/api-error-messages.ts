@@ -36,10 +36,8 @@ export function apiErrorCodeMessage(code: string | null): string | null {
       return 'Заказ изменился. Смотрите актуальное состояние.';
     case 'conflict':
       return 'Данные изменились. Смотрите актуальное состояние.';
-    case 'NO_NEXT_BIDDER':
-      return 'Следующего участника нет.';
     case 'DEAL_RULES_NOT_ACCEPTED':
-      return 'Примите правила сделки.';
+      return 'Для сделки обе стороны должны принять актуальные правила.';
     default:
       return null;
   }

@@ -4,18 +4,12 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { type PrismaClient } from '@bidplace/database';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { normalizeCatalogName } from '../../src/catalog/catalog-data';
 import {
   createIntegrationDatabaseContext,
   type IntegrationDatabaseContext,
 } from './test-database';
-
-const png = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-  'base64',
-);
 
 const repositoryRoot = resolve(__dirname, '../../../..');
 const scriptPath = resolve(
@@ -39,19 +33,7 @@ beforeAll(async () => {
   inventoryLib = await import(pathToFileURL(libPath).href);
 });
 
-afterEach(reset);
 afterAll(async () => context?.cleanup());
-
-async function reset() {
-  await prisma.auditEvent.deleteMany();
-  await prisma.auctionRules.deleteMany();
-  await prisma.listing.deleteMany();
-  await prisma.curatorSelection.deleteMany();
-  await prisma.product.deleteMany();
-  await prisma.sellerProfile.deleteMany();
-  await prisma.category.deleteMany();
-  await prisma.user.deleteMany();
-}
 
 function runInventory(
   args: string[] = [],
@@ -60,7 +42,8 @@ function runInventory(
   return spawnSync(process.execPath, [scriptPath, ...args], {
     cwd: repositoryRoot,
     env: {
-      ...process.env,
+      PATH: process.env.PATH,
+      HOME: process.env.HOME,
       NODE_ENV: 'test',
       APP_ENV: 'local',
       DATABASE_URL: context.databaseUrl,
@@ -85,7 +68,7 @@ function parseStdout(result: ReturnType<typeof spawnSync>) {
       listingsRequiringDecision: Array<{
         id: string;
         status: string;
-        productId: string;
+        workId: string;
       }>;
     };
   };
@@ -100,105 +83,37 @@ async function createListings() {
       displayName: 'Owner',
     },
   });
-  const category = await prisma.category.create({
-    data: {
-      slug: `inventory-${suffix}`,
-      name: 'Inventory',
-      normalizedName: normalizeCatalogName('Inventory'),
-    },
-  });
-  const sellerProfile = await prisma.sellerProfile.create({
-    data: {
-      userId: owner.id,
-      slug: `inventory-${suffix}`,
-      sellerType: 'creator',
-      fullName: 'Owner',
-      country: 'BY',
-      profilePhotoMimeType: 'image/png',
-      profilePhotoByteLength: png.byteLength,
-      profilePhotoChecksum: '0'.repeat(64),
-      profilePhotoData: png,
-      shortDescription: 'Inventory seller',
-      status: 'APPROVED',
-    },
-  });
-  const startsAt = new Date('2026-09-07T10:00:00.000Z');
-  const endsAt = new Date('2026-09-07T12:00:00.000Z');
-
-  async function createProduct(label: string) {
-    return prisma.product.create({
-      data: {
-        publicId: `${label}${suffix}`.slice(0, 16),
-        sellerProfileId: sellerProfile.id,
-        categoryId: category.id,
-        title: `Leftover ${label}`,
-        status: 'APPROVED',
-      },
-      select: { id: true },
+  const author = await prisma.author.create({ data: { userId: owner.id } });
+  const startsAt = new Date('2026-09-07T10:00:00Z');
+  const endsAt = new Date('2026-09-08T10:00:00Z');
+  const listing = async (
+    label: string,
+    status: 'SCHEDULED' | 'LIVE' | 'ENDED',
+  ) => {
+    const work = await prisma.work.create({
+      data: { authorId: author.id, publicId: label + suffix, title: label },
     });
-  }
-
-  const [scheduledProduct, liveProduct, endedProduct] = await Promise.all([
-    createProduct('sch'),
-    createProduct('liv'),
-    createProduct('end'),
-  ]);
-
+    return prisma.listing.create({
+      data: {
+        workId: work.id,
+        type: 'AUCTION',
+        status,
+        currency: 'BYN',
+        priceMinor: 1000,
+        currentPriceMinor: 1000,
+        startsAt,
+        originalEndsAt: endsAt,
+        endsAt,
+        stepRuleVersion: 'BYN_V1',
+        endedAt: status === 'ENDED' ? endsAt : null,
+      },
+    });
+  };
   const [scheduled, live, ended] = await Promise.all([
-    prisma.listing.create({
-      data: {
-        productId: scheduledProduct.id,
-        sellerUserId: owner.id,
-        type: 'AUCTION',
-        status: 'SCHEDULED',
-        currency: 'BYN',
-        startsAt,
-        originalEndsAt: endsAt,
-        endsAt,
-        currentPriceMinor: 1_000,
-        auctionRules: {
-          create: { startPriceMinor: 1_000, stepTableCode: 'BYN_V1' },
-        },
-      },
-      select: { id: true, status: true, productId: true },
-    }),
-    prisma.listing.create({
-      data: {
-        productId: liveProduct.id,
-        sellerUserId: owner.id,
-        type: 'AUCTION',
-        status: 'LIVE',
-        currency: 'BYN',
-        startsAt,
-        originalEndsAt: endsAt,
-        endsAt,
-        currentPriceMinor: 1_000,
-        auctionRules: {
-          create: { startPriceMinor: 1_000, stepTableCode: 'BYN_V1' },
-        },
-      },
-      select: { id: true, status: true, productId: true },
-    }),
-    prisma.listing.create({
-      data: {
-        productId: endedProduct.id,
-        sellerUserId: owner.id,
-        type: 'AUCTION',
-        status: 'ENDED',
-        currency: 'BYN',
-        startsAt,
-        originalEndsAt: endsAt,
-        endsAt,
-        currentPriceMinor: 1_000,
-        endedAt: endsAt,
-        auctionRules: {
-          create: { startPriceMinor: 1_000, stepTableCode: 'BYN_V1' },
-        },
-      },
-      select: { id: true, status: true },
-    }),
+    listing('sch', 'SCHEDULED'),
+    listing('liv', 'LIVE'),
+    listing('end', 'ENDED'),
   ]);
-
   return { scheduled, live, ended };
 }
 
@@ -233,18 +148,20 @@ describe('read-only commerce inventory', () => {
         {
           id: created.scheduled.id,
           status: 'SCHEDULED',
-          productId: created.scheduled.productId,
+          workId: created.scheduled.workId,
         },
         {
           id: created.live.id,
           status: 'LIVE',
-          productId: created.live.productId,
+          workId: created.live.workId,
         },
       ]),
     );
     expect(body.inventory.listingsRequiringDecision).toHaveLength(2);
     expect(first.stdout).not.toContain(created.ended.id);
-    expect(inventoryLib.reportContainsSecrets(String(first.stdout))).toBe(false);
+    expect(inventoryLib.reportContainsSecrets(String(first.stdout))).toBe(
+      false,
+    );
     expect(first.stdout).not.toContain('://');
     expect(first.stdout).not.toContain('auction:auction');
 

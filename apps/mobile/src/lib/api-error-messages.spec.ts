@@ -29,9 +29,14 @@ describe('apiErrorMessage', () => {
       'Укажите контакты, чтобы автор мог с вами связаться.',
     ],
     ['IDEMPOTENCY_KEY_REUSED', 'Этот запрос уже отправлен с другими данными.'],
-    ['ORDER_TRANSITION_NOT_ALLOWED', 'Заказ изменился. Смотрите актуальное состояние.'],
-    ['NO_NEXT_BIDDER', 'Следующего участника нет.'],
-    ['DEAL_RULES_NOT_ACCEPTED', 'Примите правила сделки.'],
+    [
+      'ORDER_TRANSITION_NOT_ALLOWED',
+      'Заказ изменился. Смотрите актуальное состояние.',
+    ],
+    [
+      'DEAL_RULES_NOT_ACCEPTED',
+      'Для сделки обе стороны должны принять актуальные правила.',
+    ],
     ['conflict', 'Данные изменились. Смотрите актуальное состояние.'],
   ] as const)(
     'maps %s to its approved work message or leaves the fallback',

@@ -8,6 +8,7 @@ import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
 
 import { AuthModule } from './auth/auth.module';
 import { SocialAuthModule } from './auth/social-auth.module';
+import { CommerceModule } from './commerce/commerce.module';
 import { CatalogModule } from './catalog/catalog.module';
 import { CategoriesModule } from './categories/categories.module';
 import { ServerEnvModule, type ServerEnv } from './core/config';
@@ -60,6 +61,7 @@ export class AppModule implements NestModule {
         ImagesModule,
         SellersModule,
         PortfolioModule,
+        CommerceModule,
       ],
       providers: [
         {

@@ -9,6 +9,7 @@ import {
   sellerProfileQueryKey,
   sellerProfileStaleMs,
 } from '../features/sellers/seller-profile-data';
+import { isInfrastructureError } from '../errors';
 import { useApiClient } from '../providers/api-provider';
 import { useAuth } from '../providers/auth-provider';
 
@@ -67,6 +68,7 @@ export function useSellerCapability() {
     status: profile?.status ?? null,
     isLoading: query.isLoading,
     isError,
+    isTemporarilyUnavailable: isError && isInfrastructureError(query.error),
     isAbsent: absent,
     refetch: query.refetch,
   };

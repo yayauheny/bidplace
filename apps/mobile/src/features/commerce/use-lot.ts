@@ -5,7 +5,11 @@ import { useQuery } from '@tanstack/react-query';
 import type { PublicLot } from '@bidplace/contracts';
 
 import { commerceKeys } from '../../lib/query-cache';
-import { retryTransientPublicQuery } from '../../lib/query-retry';
+import { ApiClientError } from '@bidplace/api-client';
+import {
+  publicContentUnavailable,
+  retryTransientPublicQuery,
+} from '../../lib/query-retry';
 import { useApiClient } from '../../providers/api-provider';
 import { useAuth } from '../../providers/auth-provider';
 import {
@@ -111,8 +115,14 @@ export function useLot(publicId: string): LotRead {
     refetch: query.refetch,
   });
 
+  if (
+    publicContentUnavailable(query.error) ||
+    (query.error instanceof ApiClientError && query.error.status === 401)
+  )
+    return read('error', null, 0);
   if (!auth.ready) return read('auth-loading', null, 0);
-  if (query.data === undefined && query.isPending) return read('loading', null, 0);
+  if (query.data === undefined && query.isPending)
+    return read('loading', null, 0);
   if (query.data === undefined && query.isError) return read('error', null, 0);
   if (query.data == null) {
     return read(
@@ -121,7 +131,11 @@ export function useLot(publicId: string): LotRead {
       query.dataUpdatedAt,
     );
   }
-  return read(query.isError ? 'stale' : 'ready', query.data, query.dataUpdatedAt);
+  return read(
+    query.isError ? 'stale' : 'ready',
+    query.data,
+    query.dataUpdatedAt,
+  );
 }
 
 function useLotActivity(): boolean {

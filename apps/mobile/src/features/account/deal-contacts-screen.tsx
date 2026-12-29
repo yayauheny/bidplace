@@ -9,9 +9,17 @@ import { designTokens } from '@bidplace/design-tokens';
 
 import { BackButton } from '../../components/figma/BackButton';
 import { FigmaIconButton } from '../../components/figma/FigmaIconButton';
-import { SettingsGroup, SettingsRow } from '../../components/figma/SettingsList';
+import {
+  SettingsGroup,
+  SettingsRow,
+} from '../../components/figma/SettingsList';
 import { FormPageShell } from '../../components/layout';
-import { AppText, PrimaryButton, TextButton, TextField } from '../../components/ui';
+import {
+  AppText,
+  PrimaryButton,
+  TextButton,
+  TextField,
+} from '../../components/ui';
 import {
   canWritePrivateCache,
   commerceKeys,
@@ -29,7 +37,7 @@ import {
 } from './deal-contacts';
 
 const HINT =
-  'Для ставок и покупок нужен хотя бы один. Видны второй стороне заказа и поддержке.';
+  'Для сделки укажите телефон или аккаунт для связи. Почта для входа другой стороне не передаётся.';
 
 export function DealContactsScreen({
   redirectTo,
@@ -205,7 +213,9 @@ function EmailLine({
       <AppText role="settingsSection">Почта</AppText>
       <AppText role="body">{email ?? 'Почта не указана'}</AppText>
       {verified ? (
-        <AppText role="bodySmall">Подтверждена. Изменить здесь нельзя.</AppText>
+        <AppText role="bodySmall">
+          Подтверждена. Используется для входа.
+        </AppText>
       ) : (
         <AppText role="bodySmall">Почта не подтверждена.</AppText>
       )}

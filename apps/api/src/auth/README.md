@@ -18,6 +18,11 @@ identity or legal version supplied by the browser without matching server-side e
   New identities are persisted only with successful account creation or explicit linking.
 - Portfolio legal documents do not authorize commerce. The trade rules guard fails closed
   until a complete matching commerce edition is actually published and accepted.
+  Resolve the current published version before entering the trade gate; only the
+  matching persisted acceptance is checked inside the transaction. Contact changes
+  require recent authentication. A buyer may replace a contact, but cannot erase
+  the last reachable contact while an unvoided auction bid or an active order is
+  outstanding, including a non-leading bid that could become the winner after a ban.
 
 ## Sessions and concurrency
 

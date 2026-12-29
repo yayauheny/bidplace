@@ -309,8 +309,8 @@ test('after aborting a filled registration the next Back and Forward walk real h
   await page.goto('/');
   await expect(page.getByTestId('app-shell-content')).toBeVisible();
   await openWorksCatalog(page);
-  await page.getByRole('link', { name: 'Профиль', exact: true }).click();
-  await expect(page).toHaveURL(/\/login\?redirectTo=%2Fworks$/);
+  await page.getByRole('button', { name: 'Профиль', exact: true }).click();
+  await expect(page).toHaveURL(loginFromWorksURL);
   await page.route('**/api/auth/legal', (route) =>
     route.fulfill({
       json: {
@@ -363,7 +363,7 @@ test('after aborting a filled registration the next Back and Forward walk real h
     }),
   );
   await page.getByRole('link', { name: 'Регистрация', exact: true }).click();
-  await expect(page).toHaveURL(/\/register\?redirectTo=%2Fworks$/);
+  await expect(page).toHaveURL(registerFromWorksURL);
   const registerEmail = page.locator('#auth-sheet').getByLabel('Электронная почта', { exact: true });
   await expect(page.getByRole('textbox', { name: 'Электронная почта', exact: true })).toBeFocused();
   await registerEmail.fill(`history-${Date.now()}@example.com`);
@@ -378,9 +378,9 @@ test('after aborting a filled registration the next Back and Forward walk real h
   await expect(
     page.getByText('Прервать регистрацию', { exact: true }),
   ).toBeVisible();
-  await expect(page).toHaveURL(/\/register\?redirectTo=%2Fworks$/);
+  await expect(page).toHaveURL(registerFromWorksURL);
   await page.getByRole('button', { name: 'Прервать', exact: true }).click();
-  await expect(page).toHaveURL(/\/works$/);
+  await expect(page).toHaveURL(worksCatalogURL);
 
   // Back walks the real entries (the original works entry, then Home) and
   // Forward replays the remaining entries as fresh screens — the aborted
@@ -392,10 +392,10 @@ test('after aborting a filled registration the next Back and Forward walk real h
   await expect(page).toHaveURL(/\/$/);
   await expect(registerStep).toHaveCount(0);
   await historyStep(page, 1);
-  await expect(page).toHaveURL(/\/works$/);
+  await expect(page).toHaveURL(worksCatalogURL);
   await expect(registerStep).toHaveCount(0);
   await historyStep(page, 1);
-  await expect(page).toHaveURL(/\/login\?redirectTo=%2Fworks$/);
+  await expect(page).toHaveURL(loginFromWorksURL);
   await expect(registerStep).toHaveCount(0);
   await historyStep(page, 1);
   await expect(
@@ -577,22 +577,22 @@ async function expectAuthBrowserHistory(page: Page, navigationApi: boolean) {
   await page.goto('/');
   await openWorksCatalog(page);
   await page.getByRole('link', { name: 'Профиль', exact: true }).click();
-  await expect(page).toHaveURL(/\/login\?redirectTo=%2Fworks$/);
+  await expect(page).toHaveURL(loginFromWorksURL);
   await page.getByRole('link', { name: 'Регистрация', exact: true }).click();
-  await expect(page).toHaveURL(/\/register\?redirectTo=%2Fworks$/);
+  await expect(page).toHaveURL(registerFromWorksURL);
   await historyStep(page, -2);
   await expect(
     page.getByText('Прервать регистрацию', { exact: true }),
   ).toHaveCount(0);
   await expect(page.locator('#auth-exit-confirm')).toHaveCount(0);
-  await expect(page).toHaveURL(/\/works$/);
+  await expect(page).toHaveURL(worksCatalogURL);
 
   await page.goto('/');
   await openWorksCatalog(page);
   await page.getByRole('link', { name: 'Профиль', exact: true }).click();
-  await expect(page).toHaveURL(/\/login\?redirectTo=%2Fworks$/);
+  await expect(page).toHaveURL(loginFromWorksURL);
   await page.getByRole('link', { name: 'Регистрация', exact: true }).click();
-  await expect(page).toHaveURL(/\/register\?redirectTo=%2Fworks$/);
+  await expect(page).toHaveURL(registerFromWorksURL);
   const registerEmail = page.locator('#auth-sheet').getByLabel('Электронная почта', { exact: true });
   await expect(page.getByRole('textbox', { name: 'Электронная почта', exact: true })).toBeFocused();
   await registerEmail.fill('kept@example.com');
@@ -606,7 +606,7 @@ async function expectAuthBrowserHistory(page: Page, navigationApi: boolean) {
     exact: true,
   });
   await expect(registrationExit).toBeVisible();
-  await expect(page).toHaveURL(/\/register\?redirectTo=%2Fworks$/);
+  await expect(page).toHaveURL(registerFromWorksURL);
   await expect(
     page.getByText('Выберите имя пользователя', { exact: true }),
   ).toBeVisible();
@@ -618,7 +618,7 @@ async function expectAuthBrowserHistory(page: Page, navigationApi: boolean) {
   expect(panelBox!.width).toBeCloseTo(366, 0);
   expect(panelBox!.x).toBeCloseTo((390 - panelBox!.width) / 2, 0);
   await page.getByRole('button', { name: 'Продолжить', exact: true }).click();
-  await expect(page).toHaveURL(/\/register\?redirectTo=%2Fworks$/);
+  await expect(page).toHaveURL(registerFromWorksURL);
   await expect(
     page.getByText('Выберите имя пользователя', { exact: true }),
   ).toBeVisible();
@@ -627,7 +627,7 @@ async function expectAuthBrowserHistory(page: Page, navigationApi: boolean) {
   await expect(registerEmail).toHaveCount(0);
   await historyStep(page, -2);
   await page.getByRole('button', { name: 'Прервать', exact: true }).click();
-  await expect(page).toHaveURL(/\/works$/);
+  await expect(page).toHaveURL(worksCatalogURL);
   await expect(
     page.getByText('Выберите имя пользователя', { exact: true }),
   ).toHaveCount(0);
@@ -636,9 +636,9 @@ async function expectAuthBrowserHistory(page: Page, navigationApi: boolean) {
   await openWorksCatalog(page);
   await page.getByRole('link', { name: 'Профиль', exact: true }).click();
   await page.getByRole('link', { name: 'Регистрация', exact: true }).click();
-  await expect(page).toHaveURL(/\/register\?redirectTo=%2Fworks$/);
+  await expect(page).toHaveURL(registerFromWorksURL);
   await page.reload();
-  await expect(page).toHaveURL(/\/register\?redirectTo=%2Fworks$/);
+  await expect(page).toHaveURL(registerFromWorksURL);
   await expect(
     page.getByText('Введите вашу почту', { exact: true }),
   ).toBeVisible();
@@ -649,23 +649,23 @@ async function expectAuthBrowserHistory(page: Page, navigationApi: boolean) {
   await expect(
     page.getByText('Прервать регистрацию', { exact: true }),
   ).toBeVisible();
-  await expect(page).toHaveURL(/\/register\?redirectTo=%2Fworks$/);
+  await expect(page).toHaveURL(registerFromWorksURL);
   await expect(
     page.getByText('Введите вашу почту', { exact: true }),
   ).toBeVisible();
   await expect(reloadedEmail).toHaveValue('reloaded@example.com');
   await page.getByRole('button', { name: 'Продолжить', exact: true }).click();
-  await expect(page).toHaveURL(/\/register\?redirectTo=%2Fworks$/);
+  await expect(page).toHaveURL(registerFromWorksURL);
   await expect(reloadedEmail).toHaveValue('reloaded@example.com');
   await expect(reloadedEmail).toBeFocused();
   await historyStep(page, -2);
   await page.getByRole('button', { name: 'Прервать', exact: true }).click();
-  await expect(page).toHaveURL(/\/works$/);
+  await expect(page).toHaveURL(worksCatalogURL);
 
   await page.goto('/');
   await openWorksCatalog(page);
   await page.getByRole('link', { name: 'Профиль', exact: true }).click();
-  await expect(page).toHaveURL(/\/login\?redirectTo=%2Fworks$/);
+  await expect(page).toHaveURL(loginFromWorksURL);
   await expect(loginTitle).toBeVisible();
   await email.fill('b');
   await password.fill('visual-password-123');
@@ -680,9 +680,9 @@ async function expectAuthBrowserHistory(page: Page, navigationApi: boolean) {
   await expect(page).toHaveURL(/\/login$/);
   await expect(loginTitle).toBeVisible();
   await pushWorksFromBackground(page);
-  await expect(page).toHaveURL(/\/works$/);
+  await expect(page).toHaveURL(worksCatalogURL);
   await expect(
-    page.getByText('Каталог работ на Bidplace', { exact: true }),
+    page.getByRole('tab', { name: 'Работы', exact: true, selected: true }),
   ).toBeVisible();
   await expect(loginTitle).not.toBeVisible();
   await historyStep(page, -1);
@@ -694,10 +694,10 @@ async function expectAuthBrowserHistory(page: Page, navigationApi: boolean) {
   await historyStep(page, 1);
   await expect(page.getByText('Прервать вход', { exact: true })).toHaveCount(0);
   await expect(page.locator('#auth-exit-confirm')).toHaveCount(0);
-  await expect(page).toHaveURL(/\/works$/);
+  await expect(page).toHaveURL(worksCatalogURL);
   await expect(loginTitle).not.toBeVisible();
   await expect(
-    page.getByText('Каталог работ на Bidplace', { exact: true }),
+    page.getByRole('tab', { name: 'Работы', exact: true, selected: true }),
   ).toBeVisible();
 
   await page.goto('/register');
@@ -1372,6 +1372,12 @@ async function historyStep(page: Page, delta: number) {
   }, delta);
 }
 
+// The public catalog opens the works tab of Explore; auth must round-trip its
+// query string, not replace it with a bare Explore route or retired /works.
+const worksCatalogURL = /\/explore\?section=works$/;
+const loginFromWorksURL = /\/login\?redirectTo=%2Fexplore%3Fsection%3Dworks$/;
+const registerFromWorksURL = /\/register\?redirectTo=%2Fexplore%3Fsection%3Dworks$/;
+
 async function worksCatalogButton(page: Page) {
   // Feed may still load: either the populated-state or the empty-state button wins.
   const populated = page.getByRole('button', { name: 'Смотреть все' });
@@ -1384,7 +1390,7 @@ async function openWorksCatalog(page: Page) {
   const catalog = await worksCatalogButton(page);
   await catalog.scrollIntoViewIfNeeded();
   await catalog.click();
-  await expect(page).toHaveURL(/\/works$/);
+  await expect(page).toHaveURL(worksCatalogURL);
 }
 
 async function pushWorksFromBackground(page: Page) {
@@ -1412,7 +1418,7 @@ async function pushWorksFromBackground(page: Page) {
       }),
     )
     .toBe(true);
-  await expect(page).toHaveURL(/\/works$/);
+  await expect(page).toHaveURL(worksCatalogURL);
   expect(
     await page.evaluate(
       () => document.documentElement.dataset.bidplaceLayoutNonce,

@@ -6,9 +6,12 @@ import { designTokens } from '@bidplace/design-tokens';
 
 import { AppDialog } from '../../components/ui/AppDialog';
 import { AppText } from '../../components/ui/AppText';
-import { PrimaryButton, SecondaryButton, TextButton } from '../../components/ui/Button';
+import {
+  PrimaryButton,
+  SecondaryButton,
+  TextButton,
+} from '../../components/ui/Button';
 import { getSupportEmail, getSupportTelegramUrl } from '../../lib/environment';
-import { formatMoney } from '../../lib/money';
 import { commerceActionError } from './use-lot-actions';
 import {
   FAIL_REASON_LABEL,
@@ -17,9 +20,6 @@ import {
 } from './order-view';
 import { ReportSheet } from './ReportSheet';
 import type { useOrderCommands } from './use-order-actions';
-
-const STRIKE_WARNING =
-  'Вы получите страйк. После 2 страйков ставки и покупки блокируются';
 
 export function OrderActions({
   order,
@@ -35,52 +35,26 @@ export function OrderActions({
   const [confirm, setConfirm] = useState<
     | null
     | { kind: 'refuse' }
-    | { kind: 'decline' }
     | { kind: 'complete' }
-    | { kind: 'offer-next' }
     | { kind: 'fail'; reason: SellerFailReason }
   >(null);
   const [reportOpen, setReportOpen] = useState(false);
-  const pending =
-    commands.accept.pending ||
-    commands.decline.pending ||
-    commands.complete.pending ||
-    commands.fail.pending ||
-    commands.offerNext.pending;
-  const error =
-    commands.accept.error ??
-    commands.decline.error ??
-    commands.complete.error ??
-    commands.fail.error ??
-    commands.offerNext.error;
+  const pending = commands.complete.pending || commands.fail.pending;
+  const error = commands.complete.error ?? commands.fail.error;
   const telegram = getSupportTelegramUrl();
   const email = getSupportEmail();
   return (
     <View style={{ gap: designTokens.space.x2 }}>
-      {model.paymentWarning ? (
+      {order.reviewRequired && order.status === 'ACTIVE' ? (
         <AppText role="bodySmall">
-          bidplace не принимает оплату. Не переводите деньги, пока не договорились с автором.
+          Сделку проверяет модератор. До решения изменить результат нельзя.
         </AppText>
       ) : null}
-      {model.resaleNote ? (
-        <AppText role="bodySmall">Работа снова в продаже</AppText>
-      ) : null}
-      {model.accept ? (
-        <PrimaryButton
-          label={`Принять за ${formatMoney(order.amountMinor, order.currency)}`}
-          width="full"
-          loading={commands.accept.pending}
-          disabled={pending}
-          onPress={() => void run(commands.accept.submit(undefined), order.publicId)}
-        />
-      ) : null}
-      {model.declineOffer ? (
-        <SecondaryButton
-          label="Отказаться"
-          width="full"
-          disabled={pending}
-          onPress={() => setConfirm({ kind: 'decline' })}
-        />
+      {model.paymentWarning ? (
+        <AppText role="bodySmall">
+          bidplace не принимает оплату. Не переводите деньги, пока не
+          договорились с автором.
+        </AppText>
       ) : null}
       {model.buyerRefuse ? (
         <SecondaryButton
@@ -107,20 +81,14 @@ export function OrderActions({
                 label={FAIL_REASON_LABEL[item.reason]}
                 width="full"
                 disabled={!item.enabled || pending}
-                onPress={() => setConfirm({ kind: 'fail', reason: item.reason })}
+                onPress={() =>
+                  setConfirm({ kind: 'fail', reason: item.reason })
+                }
               />
               {item.hint ? <AppText role="caption">{item.hint}</AppText> : null}
             </View>
           ))}
         </View>
-      ) : null}
-      {model.offerNext ? (
-        <PrimaryButton
-          label="Предложить следующему"
-          width="full"
-          disabled={pending}
-          onPress={() => setConfirm({ kind: 'offer-next' })}
-        />
       ) : null}
       {model.relist ? (
         <SecondaryButton
@@ -135,7 +103,10 @@ export function OrderActions({
         <TextButton label="Пожаловаться" onPress={() => setReportOpen(true)} />
       ) : null}
       {telegram ? (
-        <TextButton label="Поддержка в Telegram" onPress={() => void Linking.openURL(telegram)} />
+        <TextButton
+          label="Поддержка в Telegram"
+          onPress={() => void Linking.openURL(telegram)}
+        />
       ) : null}
       {email ? (
         <TextButton
@@ -149,9 +120,10 @@ export function OrderActions({
         </AppText>
       ) : null}
       <Confirm
-        confirm={confirm}
+        confirm={
+          order.reviewRequired || order.status !== 'ACTIVE' ? null : confirm
+        }
         pending={pending}
-        buyerFault={confirm?.kind === 'fail' && confirm.reason !== 'SELLER_REFUSED'}
         onClose={() => setConfirm(null)}
         onConfirm={() => void apply()}
       />
@@ -164,46 +136,32 @@ export function OrderActions({
   );
 
   async function apply() {
-    if (!confirm || pending) return;
+    if (
+      !confirm ||
+      pending ||
+      order.reviewRequired ||
+      order.status !== 'ACTIVE'
+    )
+      return;
     if (confirm.kind === 'refuse') {
-      await run(
-        commands.fail.submit({ reason: 'BUYER_REFUSED', confirm: true }),
-        order.publicId,
-      );
-    } else if (confirm.kind === 'decline') {
-      await run(commands.decline.submit(undefined), order.publicId);
+      await commands.fail.submit({ reason: 'BUYER_REFUSED', confirm: true });
     } else if (confirm.kind === 'complete') {
-      await run(commands.complete.submit(undefined), order.publicId);
-    } else if (confirm.kind === 'offer-next') {
-      await run(commands.offerNext.submit(undefined), order.publicId);
+      await commands.complete.submit(undefined);
     } else if (confirm.kind === 'fail') {
-      await run(commands.fail.submit({ reason: confirm.reason }), order.publicId);
+      await commands.fail.submit({ reason: confirm.reason });
     }
     setConfirm(null);
-  }
-
-  async function run(
-    pendingResult: Promise<{ status: string; value?: { publicId?: string } | null }>,
-    currentId: string,
-  ) {
-    const result = await pendingResult;
-    if (result.status !== 'accepted' || !result.value || !('publicId' in result.value)) return;
-    if (result.value.publicId && result.value.publicId !== currentId) {
-      router.replace(`/account/orders/${result.value.publicId}` as Href);
-    }
   }
 }
 
 function Confirm({
   confirm,
   pending,
-  buyerFault,
   onClose,
   onConfirm,
 }: {
   confirm: { kind: string } | null;
   pending: boolean;
-  buyerFault: boolean;
   onClose: () => void;
   onConfirm: () => void;
 }) {
@@ -212,15 +170,11 @@ function Confirm({
       ? 'Отказаться от покупки'
       : confirm?.kind === 'complete'
         ? 'Сделка состоялась'
-        : confirm?.kind === 'offer-next'
-          ? 'Предложить следующему'
-          : 'Подтвердите действие';
+        : 'Подтвердите действие';
   const body =
     confirm?.kind === 'refuse'
-      ? STRIKE_WARNING
-      : buyerFault
-        ? 'Это отметка в истории покупателя.'
-        : 'Это действие записывается в заказ.';
+      ? 'Бронь будет снята. Автор сможет сам выставить работу снова.'
+      : 'Это действие записывается в заказ.';
   return (
     <AppDialog open={confirm !== null} title={title} onClose={onClose}>
       <View style={{ gap: designTokens.space.x3 }}>

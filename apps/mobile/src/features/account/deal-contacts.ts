@@ -116,6 +116,16 @@ export async function submitDealContacts(input: {
     if (error instanceof ApiClientError && error.status === 401) {
       return { kind: 'stale-session' };
     }
+    if (
+      error instanceof ApiClientError &&
+      error.status === 409 &&
+      error.code === 'BUYER_CONTACTS_REQUIRED'
+    )
+      return {
+        kind: 'failed',
+        message:
+          'Пока есть действующая ставка или открытая сделка, оставьте хотя бы один контакт для связи.',
+      };
     return { kind: 'failed', message: 'Не удалось сохранить контакты' };
   }
 }

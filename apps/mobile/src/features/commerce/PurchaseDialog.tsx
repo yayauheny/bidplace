@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { Image } from 'expo-image';
 import type { PublicLot } from '@bidplace/contracts';
@@ -19,6 +19,7 @@ export function PurchaseDialog({
   title,
   imageUrl,
   pending,
+  recovery,
   error,
   onClose,
   onSubmit,
@@ -29,9 +30,11 @@ export function PurchaseDialog({
   title: string;
   imageUrl: string | null;
   pending: boolean;
+  recovery?: ReactNode;
   error: unknown;
   onClose: () => void;
   onSubmit: (
+    amountMinor: number,
     comment: string,
   ) => Promise<
     AttemptResult<{ publicId: string; dealCode: string; applied: boolean }>
@@ -45,7 +48,9 @@ export function PurchaseDialog({
       title="Купить работу"
       onClose={onClose}
     >
-      {open && lot?.priceMinor != null ? (
+      {open && recovery ? (
+        recovery
+      ) : open && lot?.priceMinor != null ? (
         <PurchaseForm
           key={lot.id}
           lot={lot}
@@ -79,6 +84,7 @@ function PurchaseForm({
   pending: boolean;
   error: unknown;
   onSubmit: (
+    amountMinor: number,
     comment: string,
   ) => Promise<
     AttemptResult<{ publicId: string; dealCode: string; applied: boolean }>
@@ -86,7 +92,10 @@ function PurchaseForm({
   onPurchased?: (order: { publicId: string }) => void;
 }) {
   const [comment, setComment] = useState('');
-  const message = commerceActionError(error, 'Не удалось забронировать работу.');
+  const message = commerceActionError(
+    error,
+    'Не удалось забронировать работу.',
+  );
   return (
     <View style={{ gap: designTokens.space.x3 }}>
       <View
@@ -111,7 +120,9 @@ function PurchaseForm({
         <View style={{ flex: 1, gap: designTokens.space.x1 }}>
           <AppText role="body">{title}</AppText>
           <AppText role="caption">Актуальная цена</AppText>
-          <AppText role="workTitle">{formatMoney(priceMinor, lot.currency)}</AppText>
+          <AppText role="workTitle">
+            {formatMoney(priceMinor, lot.currency)}
+          </AppText>
         </View>
       </View>
       <AppText role="bodySmall">
@@ -126,7 +137,7 @@ function PurchaseForm({
         onChangeText={setComment}
       />
       <AppText role="caption">
-        {`Автор свяжется с вами в течение ${contactHoursPhrase(lot.contactWindowHours)}.`}
+        {`Срок для связи: ${contactHoursPhrase(lot.contactWindowHours)}.`}
       </AppText>
       {message ? (
         <AppText role="bodySmall" tone="danger">
@@ -134,18 +145,18 @@ function PurchaseForm({
         </AppText>
       ) : null}
       <PrimaryButton
-        label="Купить"
+        label={`Купить за ${formatMoney(priceMinor, lot.currency)}`}
         width="full"
         loading={pending}
-        disabled={pending}
+        disabled={pending || lot.priceMinor === null}
         onPress={() => void submit()}
       />
     </View>
   );
 
   async function submit() {
-    if (pending) return;
-    const result = await onSubmit(comment.trim());
+    if (pending || lot.priceMinor === null) return;
+    const result = await onSubmit(priceMinor, comment.trim());
     if (result.status === 'accepted' && result.value.applied) {
       onPurchased?.({ publicId: result.value.publicId });
     }

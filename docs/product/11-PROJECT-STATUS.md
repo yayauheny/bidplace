@@ -5,6 +5,60 @@
 [план запуска](../launch/README.md). Прежние записи о реализации и проверках ниже
 сохранены как история до DB-first, не подтверждение новой схемы или green сборки.
 
+## 2026-12-29 — Wave 3: commerce cutover and independent corrective review
+
+**Implemented and verified locally for the active MVP journeys; release remains
+Partial.** The current `CommerceModule` owns listing create/cancel, frozen
+pricing, bid admission and replay, fixed purchase, bounded auction closure,
+orders, participant reports and admin review. No new table, migration or
+package is needed. The admission switches default off and require the published
+commerce legal pack. Existing commitments remain visible during a pause and
+settle without automatic offers, strikes or notification delivery. Ban and
+publication moderation cancel or rerank under the shared mutation gate; active
+reservations are retained and appear in a bounded admin review list. Exact
+private receipt covers and current party contacts use the installed-session
+binding. See [commerce workflow](../../apps/api/src/commerce/README.md).
+
+Independent review found and fixed actual regressions: RUB 500-to-525 quote,
+owner cancellation after historical void bids, paused-rule renewal, exact
+request replay after an accepted but lost response, stale report/order page
+cursors, current contact retention and recovery of a previously mounted draft
+on transient capability errors. Browser Back now restores the exact entry
+before the existing draft save, retries the same draft on failure, and replays
+only an owned, clean traversal; both browser engines passed the actual PG16
+failed-save/retry/Forward/clean Back case. The final focused history/ownership
+regressions passed 28/28, including delayed traversal and revoked actor.
+
+On isolated PostgreSQL 16.15, all four baseline migrations and checks, empty
+rollback and fresh reapplication passed. Three sets of 50 real concurrent
+HTTP bid requests gave p95 933/878/932ms (existing 1500ms gate), with the exact
+winning fact and at most one order; local numbers are not a production SLA.
+
+`pnpm verify` exited 0 on the frozen W3 implementation before the final Back
+correction: all 13 typecheck tasks, both lint tasks, API 43 suites/268 tests,
+mobile 149/1036, config5/contracts56/client53/database13, ops27, E2E fence,
+23 real PostgreSQL integration suites/135 tests and Web/iOS/Android Expo
+exports. After the Back correction, full mobile typecheck/lint and targeted
+unit + real PG16 Back tests passed. Current real browser suite: 8/8 identity,
+portfolio and guest/admin paths +4/4 commerce paths in Chromium/WebKit,
+including lost purchase response/replay, bid, close, refusal, relist, report,
+private receipt and actual PNG; default representative guest/admin/public
+JPEG export 6/6. Cloudflare 82, documentation 108, native packaged Prisma SQL
+probe green. Code generation is dotenv-free, local and independent of a real DB.
+
+Remaining Wave 4: final exact-tree rerun after remaining test separation;
+legacy default-browser fixture/route migration and broad visual verification.
+The earlier default ancillary pass was 56/64; it exposed the now-fixed Back
+bug, obsolete `/works` expectations, empty-catalog fixture assumptions and the
+previously accepted +7px settings header geometry discrepancy. Do not equate
+these with a fully green all-visual gate. Separate release gates still require
+actual legal publication, live SMTP/OIDC/R2/CDN revoke/heartbeat and cost,
+verified backup/restore and real device authentication; no production action.
+
+## 2026-12-29 — Draft recovery during author-profile outages
+
+An open draft retains its text read-only while the author profile is unavailable. A failed initial check, a denied profile, or a retired session cannot use that cached approval. Background saves and submission check the live profile, including between saving and submitting. Verified the outage and retry in local Chromium and WebKit.
+
 ## 2026-12-28 — Corrective pass after independent Wave 1–2 review
 
 **Verified locally for the active identity/catalog/media flows; whole release

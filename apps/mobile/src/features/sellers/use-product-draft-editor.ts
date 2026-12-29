@@ -6,7 +6,7 @@ import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { readOrCreateWorkIntent, clearWorkIntent } from './new-work-intent';
 import * as ImagePicker from 'expo-image-picker';
-import type { Product } from '@bidplace/contracts';
+import type { Product, SellerProfileResponse } from '@bidplace/contracts';
 import { STORY_LIMITS, storyWriteRequestSchema } from '@bidplace/contracts';
 import {
   getUserFacingErrorMessage,
@@ -15,7 +15,8 @@ import {
 } from '../../errors';
 import { getImageUploadErrorMessage } from '../../errors/image-upload-error';
 import { useApiClient } from '../../providers/api-provider';
-import { useSellerCapability } from '../../hooks/use-seller-capability';
+import { sellerProfileQueryKey } from './seller-profile-data';
+import type { useSellerCapability } from '../../hooks/use-seller-capability';
 import {
   canWritePrivateCache,
   authKeys,
@@ -85,10 +86,15 @@ export function useProductDraftEditor({
   productId: routeProductId,
   draftId,
   stepParam,
+  capability,
 }: {
   productId?: string;
   draftId?: string;
   flow?: string;
+  capability: Pick<
+    ReturnType<typeof useSellerCapability>,
+    'status' | 'isError'
+  >;
   stepParam?: ProductWizardStepParam;
 }) {
   const productId = routeProductId ?? draftId;
@@ -96,7 +102,6 @@ export function useProductDraftEditor({
   const router = useRouter();
   const queryClient = useQueryClient();
   const guard = useProfileOperationGuard(queryClient);
-  const capability = useSellerCapability();
   const detail = useQuery({
     queryKey: ownerWorkQueryKeys.detail(productId ?? 'new'),
     enabled: Boolean(productId),
@@ -150,7 +155,7 @@ export function useProductDraftEditor({
   const content = product ?? base;
   const editable =
     canEditCurrentContent(content?.status) && capability.status === 'APPROVED';
-  const busy = guard.inputsLocked;
+  const busy = guard.inputsLocked || capability.isError;
   const wizard = editable;
   const draft = createProductWizardDraft(content);
   const requested = parseProductWizardStepParam(stepParam);
@@ -225,9 +230,20 @@ export function useProductDraftEditor({
     });
   }
   async function run(action: (owns: () => boolean) => Promise<void>) {
-    if (!guard.beginLockedTransition()) return false;
+    // Check the live query, not the render that queued an autosave or upload.
+    const mayWrite = () => {
+      const current = queryClient.getQueryState<SellerProfileResponse | null>(
+        sellerProfileQueryKey,
+      );
+      return (
+        canWritePrivateCache(queryClient, guard.authEpoch) &&
+        current?.status === 'success' &&
+        current.data?.sellerProfile.status === 'APPROVED'
+      );
+    };
+    if (!mayWrite() || !guard.beginLockedTransition()) return false;
     const attempt = guard.captureAttempt();
-    const owns = attempt.stillOwnsScreen;
+    const owns = () => attempt.stillOwnsScreen() && mayWrite();
     setError(null);
     try {
       if (productId)
@@ -354,10 +370,10 @@ export function useProductDraftEditor({
   async function saveBeforeLeave() {
     if (!editable || !dirty) return true;
     let saved = false;
-    await run(async (owns) => {
+    const completed = await run(async (owns) => {
       saved = Boolean(await persist(owns));
     });
-    return saved;
+    return completed && saved;
   }
   const navigationGuard = useProductDraftNavigationGuard({
     dirty,
@@ -671,7 +687,6 @@ export function useProductDraftEditor({
     navigationGuard.replace('cabinet');
   }
   return {
-    capability,
     categories,
     detail,
     product,

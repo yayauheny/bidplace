@@ -25,12 +25,17 @@ import { useAppTheme } from '../../providers/theme-provider';
 import { resolvePublicWorkPageState } from './public-work-page-state';
 import { resolveWorkTab, workFacts, workTabs } from './work-content';
 import { navigateWorkPageBack } from './work-page-back';
+import { useWorkSale } from '../commerce/WorkSale';
+import { DEAL_STEPS } from '../commerce/LotPanel';
 import { WorkHeader } from './WorkHeader';
 
 export function ProductScreen({ publicId }: { publicId: string }) {
   const api = useApiClient();
   const router = useRouter();
-  const { tab: requestedTab } = useLocalSearchParams<{ tab?: string }>();
+  const { tab: requestedTab, sell } = useLocalSearchParams<{
+    tab?: string;
+    sell?: string;
+  }>();
   const panelId = useId();
   const palette = useAppTheme();
   const [shareOpen, setShareOpen] = useState(false);
@@ -43,17 +48,23 @@ export function ProductScreen({ publicId }: { publicId: string }) {
     refetchOnWindowFocus: 'always',
     refetchInterval: 60_000,
   });
+  const trade = useWorkSale(publicId, query.data, sell);
   useEffect(() => {
-    if (!query.data || !requestedTab) return;
+    if (
+      !query.data ||
+      !requestedTab ||
+      (trade.loading && requestedTab === 'delivery')
+    )
+      return;
     if (
       resolveWorkTab(
         query.data.work.creationStory.blocks,
         requestedTab,
-        false,
+        trade.sale,
       ) !== requestedTab
     )
       router.setParams({ tab: undefined });
-  }, [query.data, requestedTab, router]);
+  }, [query.data, requestedTab, router, trade.sale, trade.loading]);
   const pageState = resolvePublicWorkPageState(query);
   if (pageState === 'not_found') {
     return (
@@ -79,7 +90,11 @@ export function ProductScreen({ publicId }: { publicId: string }) {
       </AppShell>
     );
   const { work, author, relatedWorks } = query.data;
-  const tab = resolveWorkTab(work.creationStory.blocks, requestedTab, false);
+  const tab = resolveWorkTab(
+    work.creationStory.blocks,
+    requestedTab,
+    trade.sale,
+  );
   const gallery = work.images.map((image) => ({
     id: image.id,
     url: image.previewUrl,
@@ -130,17 +145,13 @@ export function ProductScreen({ publicId }: { publicId: string }) {
             } as Href
           }
           chips={chips}
-          tabs={workTabs(work.creationStory.blocks, false)}
+          tabs={workTabs(work.creationStory.blocks, trade.sale)}
           tab={tab}
           onTabChange={(value) => router.setParams({ tab: value })}
           panelId={panelId}
           onBack={() => navigateWorkPageBack(router)}
           onShare={() => setShareOpen(true)}
-          summary={
-            <AppText role="bodySmall" tone="secondary">
-              Продажа пока недоступна.
-            </AppText>
-          }
+          summary={trade.panel}
         >
           <View
             style={{
@@ -184,6 +195,17 @@ export function ProductScreen({ publicId }: { publicId: string }) {
                       </AppText>
                     ),
                   )}
+                </View>
+              ) : tab === 'delivery' && trade.sale ? (
+                <View testID="work-deal" style={{ gap: designTokens.space.x3 }}>
+                  {DEAL_STEPS.map((step) => (
+                    <AppText key={step} role="bodySmall">
+                      {step}
+                    </AppText>
+                  ))}
+                  {trade.view?.contactLine ? (
+                    <AppText role="bodySmall">{trade.view.contactLine}</AppText>
+                  ) : null}
                 </View>
               ) : (
                 <WorkFactsList facts={facts} />
@@ -241,6 +263,7 @@ export function ProductScreen({ publicId }: { publicId: string }) {
           </View>
         </WorkHeader>
       </PageScrollView>
+      {trade.dialogs}
       <ShareSheet
         open={shareOpen}
         onClose={() => setShareOpen(false)}
@@ -251,9 +274,9 @@ export function ProductScreen({ publicId }: { publicId: string }) {
           card: {
             title: work.title,
             handle: author.slug,
-            price: null,
-            timer: null,
-            status: null,
+            price: trade.view?.priceLabel ?? null,
+            timer: trade.view?.timerLabel ?? null,
+            status: trade.view?.statusLabel ?? null,
             description: work.story,
           },
         }}

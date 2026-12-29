@@ -3,21 +3,22 @@ import { resolve } from 'node:path';
 
 import { expect, test, type Page } from '@playwright/test';
 import {
-  portfolioAuthorApplicationResponseSchema,
   sellerProfileResponseSchema,
+  portfolioHomeResponseSchema,
   type SellerStatus,
 } from '@bidplace/contracts';
 
 import { authenticatedPage } from './support/auth-session';
+import { e2eApiBaseURL as apiBaseURL } from './support/e2e-env';
+import { e2eEvidenceDir } from './support/evidence-dir';
 import { mockSessionHeaders } from './support/mock-session';
 import {
   createAdminModerationFixture,
   createSellerFixture,
 } from './support/e2e-fixtures';
 
-const w2EvidenceDir = '/tmp/w2-shots';
+const w2EvidenceDir = resolve(e2eEvidenceDir, 'navigation');
 mkdirSync(w2EvidenceDir, { recursive: true });
-const apiBaseURL = `http://localhost:${process.env.E2E_API_PORT ?? '3001'}`;
 
 const dockLabels = ['Главная', 'Поиск', 'Добавить', 'Профиль'] as const;
 
@@ -110,7 +111,7 @@ test('approved seller plus opens the existing create-work flow', async ({
   }
 });
 
-test('admin dock separates moderation analytics and account without exposing create', async ({
+test('admin dock separates moderation and account without exposing seller creation', async ({
   browser,
 }) => {
   const { admin } = await createAdminModerationFixture();
@@ -126,11 +127,7 @@ test('admin dock separates moderation analytics and account without exposing cre
     await expect(dock.getByLabel('Добавить')).toHaveCount(0);
     await dock.getByLabel('Модерация').click();
     await expect(page).toHaveURL(/\/admin/);
-    await page
-      .getByTestId('figma-floating-dock')
-      .getByLabel('Аналитика')
-      .click();
-    await expect(page).toHaveURL(/\/analytics/);
+    await expect(dock.getByLabel('Аналитика')).toHaveCount(0);
     await page.getByTestId('figma-floating-dock').getByLabel('Профиль').click();
     await expect(page).toHaveURL(/\/account/);
     await page.getByRole('button', { name: 'Настройки', exact: true }).click();
@@ -267,150 +264,22 @@ async function expectSearchOverlay(page: Page, expectedViewportWidth: number) {
   await expect(page.getByTestId('explore-query')).toBeEditable();
 }
 
-for (const locksAvailable of [true, false]) {
-  test(`public web analytics respects opt-in and navigation with Web Locks available=${locksAvailable}`, async ({
-    browser,
-    request,
-  }) => {
-    const context = await browser.newContext();
-    if (!locksAvailable)
-      await context.addInitScript(() => {
-        Object.defineProperty(navigator, 'locks', { value: undefined });
-      });
-    const requests: Array<{
-      events: Array<{ eventId: string; page: { page: string } }>;
-      attribution?: {
-        source?: string;
-        medium?: string;
-        campaign?: string;
-        content?: string;
-      };
-    }> = [];
-    const responses: Array<{ accepted: number; sessionId: string | null }> = [];
-    context.on('request', (request) => {
-      if (request.url().endsWith('/api/analytics/web-events'))
-        requests.push(request.postDataJSON());
-    });
-    context.on('response', async (response) => {
-      if (response.url().endsWith('/api/analytics/web-events'))
-        responses.push(await response.json());
-    });
-    try {
-      const first = await context.newPage();
-      if (process.env.EXPO_PUBLIC_ANALYTICS_WEB_ENABLED !== 'true') {
-        await first.goto('/', { waitUntil: 'networkidle' });
-        expect(requests).toHaveLength(0);
-        return;
-      }
-      const second = await context.newPage();
-      if (locksAvailable) {
-        await Promise.all([first.goto('/'), second.goto('/')]);
-      } else {
-        await first.goto('/');
-        await expect.poll(() => responses.length).toBe(1);
-        await second.goto('/');
-      }
-      await expect.poll(() => responses.length).toBe(2);
-      if (process.env.ANALYTICS_WEB_ENABLED !== 'true') {
-        expect(
-          responses.every(
-            (response) =>
-              response.accepted === 0 && response.sessionId === null,
-          ),
-        ).toBe(true);
-        expect(
-          (await context.cookies()).some(
-            (cookie) => cookie.name === 'bp_web_analytics',
-          ),
-        ).toBe(false);
-        return;
-      }
-      expect(responses[0]!.sessionId).toBeTruthy();
-      expect(responses[0]!.sessionId).toBe(responses[1]!.sessionId);
-      const cookie = (await context.cookies()).filter(
-        (item) => item.name === 'bp_web_analytics',
-      );
-      expect(cookie).toHaveLength(1);
-      expect(cookie[0]!.httpOnly).toBe(true);
-      expect(
-        await first.evaluate(() =>
-          document.cookie.includes('bp_web_analytics'),
-        ),
-      ).toBe(false);
-      await first.reload();
-      await expect.poll(() => responses.length).toBe(3);
-      await first
-        .getByRole('link', { name: 'Работы', exact: true })
-        .first()
-        .click();
-      await expect(first).toHaveURL(/\/explore\?section=works/);
-      await expect.poll(() => responses.length).toBe(4);
-      await first.evaluate(() => {
-        history.replaceState({}, '', `${location.pathname}?q=private#secret`);
-        dispatchEvent(new PopStateEvent('popstate'));
-      });
-      await first.goto('/login', { waitUntil: 'networkidle' });
-      await first.goto('/product/daliEstate1?preview=1', {
-        waitUntil: 'networkidle',
-      });
-      expect(requests).toHaveLength(4);
-      const authorsResponse = await request.get(
-        `${apiBaseURL}/api/authors?limit=1`,
-      );
-      const authors = (await authorsResponse.json()) as {
-        authors: Array<{ author: { slug: string } }>;
-      };
-      const slug = authors.authors[0]!.author.slug;
-      await first.goto(`/seller/${slug}`);
-      await expect.poll(() => responses.length).toBe(5);
-      await first.goto(
-        `/authors/${slug}?utm_source=review&utm_medium=share&utm_campaign=launch&utm_content=card&q=private`,
-        { waitUntil: 'networkidle' },
-      );
-      await expect
-        .poll(() => new URL(first.url()).pathname)
-        .toBe(`/seller/${slug}`);
-      await expect.poll(() => responses.length).toBe(6);
-      expect(requests).toHaveLength(6);
-      expect(requests.at(-1)?.attribution).toMatchObject({
-        source: 'review',
-        medium: 'share',
-        campaign: 'launch',
-        content: 'card',
-      });
-      for (const preview of ['1', '']) {
-        await first.goto(`/authors/${slug}?preview=${preview}`, {
-          waitUntil: 'networkidle',
-        });
-        await expect
-          .poll(() => new URL(first.url()).pathname)
-          .toBe(`/seller/${slug}`);
-        expect(new URL(first.url()).searchParams.has('preview')).toBe(true);
-        expect(requests).toHaveLength(6);
-      }
-      expect(
-        requests.slice(-2).map(({ events }) => events.map(({ page }) => page)),
-      ).toEqual([[{ page: 'author', slug }], [{ page: 'author', slug }]]);
-      expect(
-        new Set(
-          requests.flatMap((request) =>
-            request.events.map((event) => event.eventId),
-          ),
-        ).size,
-      ).toBe(6);
-      expect(
-        responses.every(
-          (response) => response.sessionId === responses[0]!.sessionId,
-        ),
-      ).toBe(true);
-      expect(JSON.stringify(requests)).not.toMatch(
-        /private|secret|clientCapturedAt|anonymousId/,
-      );
-    } finally {
-      await context.close();
-    }
+test('public navigation does not write retired analytics cookies or send browsing history', async ({
+  page,
+  context,
+}) => {
+  const writes: string[] = [];
+  page.on('request', (req) => {
+    if (new URL(req.url()).pathname.startsWith('/api/analytics/'))
+      writes.push(req.url());
   });
-}
+  await page.goto('/', { waitUntil: 'networkidle' });
+  await page.goto('/works', { waitUntil: 'networkidle' });
+  expect(writes).toEqual([]);
+  expect(
+    (await context.cookies()).find((c) => c.name === 'bp_web_analytics'),
+  ).toBeUndefined();
+});
 
 const onboardingUser = {
   id: '11111111-1111-4111-8111-111111111111',
@@ -444,8 +313,15 @@ async function mockOnboarding(
       );
     } else if (path === '/api/auth/login') {
       authenticated = true;
-      await route.fulfill({ status: 201, headers: mockSessionHeaders, json: { user: onboardingUser } });
-    } else if (path === '/api/seller/profile') {
+      await route.fulfill({
+        status: 201,
+        headers: mockSessionHeaders,
+        json: { user: onboardingUser },
+      });
+    } else if (
+      path === '/api/seller/profile' ||
+      path === '/api/author/application'
+    ) {
       if (state === 'loading') await gate.promise;
       if (state === 'error')
         await route.fulfill({ status: 503, json: { message: 'Unavailable' } });
@@ -458,72 +334,33 @@ async function mockOnboarding(
               id: '22222222-2222-4222-8222-222222222222',
               userId: onboardingUser.id,
               slug: 'navigation',
-              sellerType: 'creator',
               discipline: 'Живопись',
               fullName: 'Navigation',
               country: 'BY',
               city: null,
-              practice: null,
               biography: null,
-              profilePhotoUrl: '/api/sellers/navigation/photo',
-              socialLink: null,
               telegramUrl: null,
               instagramUrl: null,
               websiteUrl: null,
               publicEmail: null,
-              shortDescription: null,
               status: state,
-              applicationStage: 'CONTACTS',
+              contentVersion: 1,
+              avatar: null,
+              profilePhotoUrl: null,
+              lastModerationReason: null,
+              showContactsToBuyer: false,
+              publicationReady: false,
               createdAt: onboardingUser.createdAt,
               updatedAt: onboardingUser.updatedAt,
             },
-            editingRevision: [
-              'DRAFT',
-              'REJECTED',
-              'CHANGES_REQUESTED',
-            ].includes(state)
-              ? {
-                  id: '33333333-3333-4333-8333-333333333333',
-                  version: 1,
-                  status: 'DRAFT',
-                  updatedAt: onboardingUser.updatedAt,
-                }
-              : null,
           }),
         });
-    } else if (
-      path === '/api/author/application' &&
-      !['absent', 'loading', 'error'].includes(state)
-    ) {
-      await route.fulfill({
-        json: portfolioAuthorApplicationResponseSchema.parse({
-          application: {
-            slug: 'navigation',
-            fullName: 'Navigation',
-            country: 'BY',
-            city: null,
-            discipline: 'Живопись',
-            practice: null,
-            shortDescription: null,
-            status: state,
-            applicationStage: 'CONTACTS',
-          },
-          editingRevision: ['DRAFT', 'REJECTED', 'CHANGES_REQUESTED'].includes(
-            state,
-          )
-            ? {
-                id: '33333333-3333-4333-8333-333333333333',
-                version: 1,
-                status: 'DRAFT',
-                updatedAt: onboardingUser.updatedAt,
-              }
-            : null,
-          achievements: [],
-        }),
-      });
     } else if (path === '/api/portfolio/home') {
       await route.fulfill({
-        json: { curatorSelection: null, newWorks: [], newAuthors: [] },
+        json: portfolioHomeResponseSchema.parse({
+          newWorks: [],
+          newAuthors: [],
+        }),
       });
     } else if (path === '/api/categories') {
       await route.fulfill({ json: { categories: [] } });
@@ -576,8 +413,6 @@ test.describe('author onboarding navigation', () => {
   for (const [status, destination] of [
     ['DRAFT', '/profile'],
     ['PENDING_REVIEW', '/profile'],
-    ['CHANGES_REQUESTED', '/profile'],
-    ['REJECTED', '/profile'],
     ['APPROVED', '/products/new'],
     ['SUSPENDED', '/cabinet'],
   ] as const) {
@@ -599,13 +434,10 @@ test.describe('author onboarding navigation', () => {
         .getByLabel('Добавить')
         .click();
       await expect(page).toHaveURL(new RegExp(`${destination}$`));
-      if (['DRAFT', 'CHANGES_REQUESTED', 'REJECTED'].includes(status)) {
+      if (status === 'DRAFT') {
         await expect(
-          page.getByRole('textbox', {
-            name: status === 'DRAFT' ? 'Instagram' : 'Описание достижения',
-            exact: true,
-          }),
-        ).toBeEditable();
+          page.getByRole('button', { name: 'Загрузить фото', exact: true }),
+        ).toBeEnabled();
       }
       await expect(
         page.getByRole('dialog', { name: 'Стать автором', exact: true }),
@@ -682,7 +514,7 @@ test.describe('author onboarding navigation', () => {
     });
   }
 
-  test('keeps the approved editor mounted when a later profile refetch fails', async ({
+  test('preserves typed input across a capability outage without permitting edits until retry succeeds', async ({
     page,
   }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -704,32 +536,63 @@ test.describe('author onboarding navigation', () => {
       exact: true,
     });
     await title.fill('Несохранённая работа');
-    const editor = await title.elementHandle();
-    if (!editor) throw new Error('Expected mounted photo editor');
-    await page.route('**/api/seller/profile', (route) =>
-      route.fulfill({ status: 503, json: { message: 'Unavailable' } }),
+    const profileRoute = '**/api/seller/profile';
+    let profileStatus: number | null = 503;
+    await page.route(profileRoute, (route) =>
+      profileStatus === null
+        ? route.fallback()
+        : route.fulfill({
+            status: profileStatus,
+            json: { message: 'Unavailable' },
+          }),
     );
-    const response = page.waitForResponse(
-      (result) =>
-        new URL(result.url()).pathname === '/api/seller/profile' &&
-        result.status() === 503,
-    );
-    await page.evaluate(() => window.dispatchEvent(new Event('offline')));
-    await page.clock.fastForward(61_000);
-    await page.evaluate(() => window.dispatchEvent(new Event('online')));
-    await response;
+    let writes = 0;
+    page.on('request', (request) => {
+      if (
+        request.method() === 'POST' &&
+        new URL(request.url()).pathname === '/api/products'
+      )
+        writes++;
+    });
+    async function reconnect(expectedStatus: number) {
+      const response = page.waitForResponse(
+        (result) =>
+          new URL(result.url()).pathname === '/api/seller/profile' &&
+          result.status() === expectedStatus,
+      );
+      await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+      // Expire the cached profile without running the autosave timer before the outage.
+      await page.clock.setSystemTime(
+        new Date((await page.evaluate(() => Date.now())) + 61_000),
+      );
+      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await response;
+    }
+    await reconnect(503);
     await expect(title).toHaveValue('Несохранённая работа');
-    expect(await editor.evaluate((node) => node.isConnected)).toBe(true);
-    await page.unroute('**/api/seller/profile');
-    const restored = page.waitForResponse(
-      (result) =>
-        new URL(result.url()).pathname === '/api/seller/profile' &&
-        result.status() === 200,
-    );
-    await page.evaluate(() => window.dispatchEvent(new Event('offline')));
-    await page.evaluate(() => window.dispatchEvent(new Event('online')));
-    await restored;
-    expect(await editor.evaluate((node) => node.isConnected)).toBe(true);
+    await expect(title).not.toBeEditable();
+    await expect(
+      page.getByRole('button', { name: 'Сохранить и продолжить' }),
+    ).toHaveCount(0);
+    await page.clock.fastForward(2_000);
+    expect(writes).toBe(0);
+    profileStatus = null;
+    await page
+      .getByRole('button', { name: 'Повторить проверку профиля' })
+      .click();
+    await expect(title).toBeEditable();
+    await expect(title).toHaveValue('Несохранённая работа');
+
+    // A definite denial must not be presented as a recoverable offline edit.
+    profileStatus = 403;
+    await reconnect(403);
+    await expect(title).toHaveCount(0);
+    await expect(
+      page.getByTestId('infrastructure-error-state-page'),
+    ).toBeVisible();
+    profileStatus = 503;
+    await reconnect(503);
+    await expect(title).toHaveCount(0);
   });
 
   for (const status of ['absent', 'APPROVED'] as const) {

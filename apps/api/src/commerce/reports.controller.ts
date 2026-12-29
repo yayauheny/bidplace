@@ -1,10 +1,10 @@
-import type { AuthPrincipal } from '@bidplace/contracts';
 import {
   adminReportsQuerySchema,
   adminReportsResponseSchema,
   createReportRequestSchema,
   reportSchema,
   resolveReportRequestSchema,
+  type AuthPrincipal,
 } from '@bidplace/contracts';
 import {
   Body,
@@ -12,82 +12,68 @@ import {
   Get,
   Header,
   HttpCode,
-  HttpStatus,
-  NotFoundException,
   Param,
   ParseUUIDPipe,
   Post,
   Query,
   UseGuards,
 } from '@nestjs/common';
-
 import { AdminGuard } from '../admin/admin.guard';
 import { RateLimit, RateLimitGuard } from '../antifraud';
 import { CurrentUser, SessionAuthGuard, VerifiedEmailGuard } from '../auth';
 import { parseBody, parseQuery } from '../core/validation';
+import { validOrderPublicId } from './order-view';
 import { ReportsService } from './reports.service';
 
-const PUBLIC_ID = /^[A-Za-z0-9_-]{11}$/;
-const HOUR_MS = 60 * 60 * 1000;
-
 @Controller()
+@UseGuards(SessionAuthGuard, VerifiedEmailGuard)
 export class ReportsController {
   constructor(private readonly reports: ReportsService) {}
-
   @Post('orders/:publicId/reports')
-  @HttpCode(HttpStatus.CREATED)
-  @Header('Cache-Control', 'private, no-store')
-  @UseGuards(SessionAuthGuard, VerifiedEmailGuard, RateLimitGuard)
+  @UseGuards(RateLimitGuard)
   @RateLimit({
-    keyPrefix: 'commerce:report',
-    limit: 5,
-    windowMs: HOUR_MS,
+    keyPrefix: 'commerce:report-request',
+    limit: 60,
+    windowMs: 60_000,
     scope: 'user',
   })
+  @Header('Cache-Control', 'private, no-store')
   async create(
     @CurrentUser() auth: AuthPrincipal,
-    @Param('publicId') publicId: string,
+    @Param('publicId') id: string,
     @Body() body: unknown,
   ) {
     return reportSchema.parse(
       await this.reports.create(
-        auth.sub,
-        orderPublicId(publicId),
+        auth,
+        validOrderPublicId(id),
         parseBody(createReportRequestSchema, body),
       ),
     );
   }
-
   @Get('admin/reports')
+  @UseGuards(AdminGuard)
   @Header('Cache-Control', 'private, no-store')
-  @UseGuards(SessionAuthGuard, VerifiedEmailGuard, AdminGuard)
-  async list(@Query() query: unknown) {
-    const input = parseQuery(adminReportsQuerySchema, query);
+  async list(@CurrentUser() auth: AuthPrincipal, @Query() query: unknown) {
     return adminReportsResponseSchema.parse(
-      await this.reports.list(input.status),
+      await this.reports.list(auth, parseQuery(adminReportsQuerySchema, query)),
     );
   }
-
   @Post('admin/reports/:id/resolve')
-  @HttpCode(HttpStatus.OK)
+  @UseGuards(AdminGuard)
+  @HttpCode(200)
   @Header('Cache-Control', 'private, no-store')
-  @UseGuards(SessionAuthGuard, VerifiedEmailGuard, AdminGuard)
   async resolve(
     @CurrentUser() auth: AuthPrincipal,
-    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body() body: unknown,
   ) {
     return reportSchema.parse(
       await this.reports.resolve(
-        auth.sub,
+        auth,
         id,
         parseBody(resolveReportRequestSchema, body),
       ),
     );
   }
-}
-
-function orderPublicId(value: string): string {
-  if (!PUBLIC_ID.test(value)) throw new NotFoundException('Order not found');
-  return value;
 }

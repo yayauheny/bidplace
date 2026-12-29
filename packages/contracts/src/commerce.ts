@@ -1,17 +1,17 @@
 import { z } from 'zod';
 
 import { idempotencyKeySchema } from './auth';
+import { apiErrorCodeSchema } from './error';
 import {
+  listingStatusSchema,
   listingTypeSchema,
   orderStatusSchema,
 } from './enums';
 import { isoDateTimeSchema, uuidSchema } from './primitives';
-import { turnstileTokenSchema } from './user';
+import { bidStepMinor, COMMERCE_CURRENCIES } from './auction-rules';
+export * from './auction-rules';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-export const COMMERCE_CURRENCIES = ['BYN', 'RUB'] as const;
-export type Currency = (typeof COMMERCE_CURRENCIES)[number];
 
 export const COMMERCE_LIMITS = {
   maxAmountMinor: 100_000_000,
@@ -19,50 +19,20 @@ export const COMMERCE_LIMITS = {
   auctionMaxDays: 14,
   scheduleMaxDays: 30,
   buyerActiveOrders: 3,
-  buyerStrikesToBlock: 2,
   contactWindowHours: [1, 6, 24, 48, 72],
   defaultContactWindowHours: 24,
-  sellerReminderHours: [24, 48],
-  adminAttentionHours: 72,
-  strikeDelayHours: 72,
   reportWindowDays: 14,
 } as const;
 
-type BidStepRow = { belowMinor: number | null; stepMinor: number };
-
-export const BID_STEP_TABLES: Record<Currency, readonly BidStepRow[]> = {
-  BYN: [
-    { belowMinor: 2_500, stepMinor: 50 },
-    { belowMinor: 10_000, stepMinor: 100 },
-    { belowMinor: 50_000, stepMinor: 500 },
-    { belowMinor: 100_000, stepMinor: 1_000 },
-    { belowMinor: null, stepMinor: 2_500 },
-  ],
-  RUB: [
-    { belowMinor: 50_000, stepMinor: 1_000 },
-    { belowMinor: 250_000, stepMinor: 2_500 },
-    { belowMinor: 1_000_000, stepMinor: 10_000 },
-    { belowMinor: 2_500_000, stepMinor: 25_000 },
-    { belowMinor: null, stepMinor: 50_000 },
-  ],
-};
-
-export const ORDER_SOURCES = [
-  'AUCTION_WIN',
-  'SECOND_CHANCE',
-  'FIXED_PURCHASE',
-] as const;
+export const ORDER_SOURCES = ['AUCTION_WIN', 'FIXED_PURCHASE'] as const;
 export const ORDER_FAIL_REASONS = [
   'BUYER_REFUSED',
   'BUYER_NO_CONTACT',
   'BUYER_INVALID_CONTACTS',
   'SELLER_REFUSED',
-  'OFFER_DECLINED',
-  'OFFER_EXPIRED',
   'ADMIN_CANCELLED',
 ] as const;
 export const FAULT_SIDES = ['BUYER', 'SELLER', 'NONE'] as const;
-export const REPORT_TARGETS = ['ORDER', 'WORK', 'AUTHOR', 'USER'] as const;
 export const REPORT_STATUSES = ['OPEN', 'UPHELD', 'REJECTED'] as const;
 export const REPORT_REASONS = [
   'NO_CONTACT',
@@ -86,13 +56,8 @@ export const LOT_MARKS = [
   'RESERVED',
   'SOLD',
 ] as const;
-export const ATTENTION_KINDS = [
-  'OFFER',
-  'ACTIVE_ORDER',
-  'OPEN_REPORT',
-  'AUCTION_CHOICE',
-  'CONTACTS_REQUIRED',
-] as const;
+const publicIdSchema = z.string().regex(/^[A-Za-z0-9_-]{11}$/);
+const pageLimitSchema = z.coerce.number().int().min(1).max(50).optional();
 
 const currencySchema = z.enum(COMMERCE_CURRENCIES);
 
@@ -107,42 +72,21 @@ const contactWindowHoursSchema = z
   .int()
   .refine(
     (value): value is (typeof COMMERCE_LIMITS.contactWindowHours)[number] =>
-      (COMMERCE_LIMITS.contactWindowHours as readonly number[]).includes(
-        value,
-      ),
+      (COMMERCE_LIMITS.contactWindowHours as readonly number[]).includes(value),
     { message: 'Contact window must be 1, 6, 24, 48 or 72 hours' },
-  )
-  .default(COMMERCE_LIMITS.defaultContactWindowHours);
-
-export function bidStepMinor(currency: Currency, currentMinor: number): number {
-  const row = BID_STEP_TABLES[currency].find(
-    (entry) => entry.belowMinor === null || currentMinor < entry.belowMinor,
   );
-  if (!row) {
-    throw new Error(`no bid step for ${currency} ${currentMinor}`);
-  }
-  return row.stepMinor;
-}
 
 const listingFields = {
   currency: currencySchema,
-  contactWindowHours: contactWindowHoursSchema,
+  contactWindowHours: contactWindowHoursSchema.default(
+    COMMERCE_LIMITS.defaultContactWindowHours,
+  ),
 };
-
-const fixedListingSchema = z
-  .object({
-    type: z.literal('FIXED'),
-    startMode: z.never().optional(),
-    startsAt: isoDateTimeSchema,
-    priceMinor: amountMinorSchema,
-    ...listingFields,
-  })
-  .strict();
 
 const auctionListingSchema = z
   .object({
     type: z.literal('AUCTION'),
-    startMode: z.literal('scheduled').optional(),
+    startMode: z.literal('scheduled'),
     startsAt: isoDateTimeSchema,
     startPriceMinor: amountMinorSchema,
     endsAt: isoDateTimeSchema,
@@ -156,45 +100,57 @@ export const adminRemoveListingRequestSchema = z
   })
   .strict();
 
-const immediateFixedListingSchema = z.object({
-  type: z.literal('FIXED'),
-  startMode: z.literal('now'),
-  priceMinor: amountMinorSchema,
-  ...listingFields,
-}).strict();
+const immediateFixedListingSchema = z
+  .object({
+    type: z.literal('FIXED'),
+    startMode: z.literal('now'),
+    priceMinor: amountMinorSchema,
+    ...listingFields,
+  })
+  .strict();
 
-const immediateAuctionListingSchema = z.object({
-  type: z.literal('AUCTION'),
-  startMode: z.literal('now'),
-  durationDays: z.number().int().min(COMMERCE_LIMITS.auctionMinDays).max(COMMERCE_LIMITS.auctionMaxDays),
-  startPriceMinor: amountMinorSchema,
-  ...listingFields,
-}).strict();
+const immediateAuctionListingSchema = z
+  .object({
+    type: z.literal('AUCTION'),
+    startMode: z.literal('now'),
+    durationDays: z
+      .number()
+      .int()
+      .min(COMMERCE_LIMITS.auctionMinDays)
+      .max(COMMERCE_LIMITS.auctionMaxDays),
+    startPriceMinor: amountMinorSchema,
+    ...listingFields,
+  })
+  .strict();
 
 export const createListingRequestSchema = z
-  .union([fixedListingSchema, auctionListingSchema, immediateFixedListingSchema, immediateAuctionListingSchema])
+  .union([
+    auctionListingSchema,
+    immediateFixedListingSchema,
+    immediateAuctionListingSchema,
+  ])
   .superRefine((value, context) => {
-    if (value.startMode !== 'now') {
-      const start = Date.parse(value.startsAt);
-      if (start > Date.now() + COMMERCE_LIMITS.scheduleMaxDays * DAY_MS) {
+    if (value.startMode === 'scheduled') {
+      // Only a relative duration is knowable here. The server checks its scheduling
+      // window against the database clock after acquiring the trade gate.
+      const duration = Date.parse(value.endsAt) - Date.parse(value.startsAt);
+      if (
+        duration < COMMERCE_LIMITS.auctionMinDays * DAY_MS ||
+        duration > COMMERCE_LIMITS.auctionMaxDays * DAY_MS
+      ) {
         context.addIssue({
           code: z.ZodIssueCode.custom,
-          path: ['startsAt'],
-          message: 'startsAt is further than 30 days',
+          path: ['endsAt'],
+          message: 'Auction length must be from 1 to 14 days',
         });
       }
-      if (value.type === 'AUCTION') {
-        const span = Date.parse(value.endsAt) - start;
-        if (span < COMMERCE_LIMITS.auctionMinDays * DAY_MS || span > COMMERCE_LIMITS.auctionMaxDays * DAY_MS) {
-          context.addIssue({
-            code: z.ZodIssueCode.custom,
-            path: ['endsAt'],
-            message: 'Auction length must be from 1 to 14 days',
-          });
-        }
-      }
     }
-    if (value.type === 'AUCTION' && value.startPriceMinor % bidStepMinor(value.currency, value.startPriceMinor) !== 0) {
+    if (
+      value.type === 'AUCTION' &&
+      value.startPriceMinor %
+        bidStepMinor(value.currency, value.startPriceMinor) !==
+        0
+    ) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['startPriceMinor'],
@@ -203,26 +159,39 @@ export const createListingRequestSchema = z
     }
   });
 
-export const placeBidRequestSchema = z
-  .object({
-    amountMinor: z.number().int().positive(),
-    idempotencyKey: idempotencyKeySchema,
-    turnstileToken: z.string().max(2048).optional(),
-  })
-  .strict();
-
+const confirmedIntent = {
+  amountMinor: amountMinorSchema,
+  idempotencyKey: idempotencyKeySchema,
+  confirmed: z.literal(true),
+};
+export const placeBidRequestSchema = z.object(confirmedIntent).strict();
 export const purchaseRequestSchema = z
   .object({
-    idempotencyKey: idempotencyKeySchema,
+    ...confirmedIntent,
     comment: z.string().trim().max(500).optional(),
-    turnstileToken: turnstileTokenSchema.optional(),
   })
   .strict();
 
-export const failOrderRequestSchema = z
+// A buyer refusal is an explicit terminal decision, not a dismiss action.
+export const failOrderRequestSchema = z.union([
+  z
+    .object({ reason: z.literal('BUYER_REFUSED'), confirm: z.literal(true) })
+    .strict(),
+  z
+    .object({
+      reason: z.enum([
+        'BUYER_NO_CONTACT',
+        'BUYER_INVALID_CONTACTS',
+        'SELLER_REFUSED',
+      ]),
+    })
+    .strict(),
+]);
+
+export const commerceAvailabilitySchema = z
   .object({
-    reason: z.enum(ORDER_FAIL_REASONS),
-    confirm: z.literal(true).optional(),
+    auction: z.boolean(),
+    fixed: z.boolean(),
   })
   .strict();
 
@@ -230,6 +199,8 @@ export const ordersListQuerySchema = z
   .object({
     role: z.enum(['buyer', 'seller']),
     state: z.enum(['open', 'closed']),
+    cursor: publicIdSchema.optional(),
+    limit: pageLimitSchema,
   })
   .strict();
 
@@ -241,21 +212,45 @@ export const adminOrderReasonRequestSchema = z
 
 const adminOutcomeReason = z.string().trim().min(1).max(2000);
 
-export const adminOrderOutcomeRequestSchema = z.discriminatedUnion('to', [
-  z
+// Compare the previous outcome, not the whole order: unrelated note edits must not block moderation.
+const observedOutcome = {
+  expectedStatus: orderStatusSchema,
+  expectedFailure: z
     .object({
-      to: z.literal('COMPLETED'),
-      reason: adminOutcomeReason,
+      reason: z.enum(ORDER_FAIL_REASONS),
+      faultSide: z.enum(FAULT_SIDES).nullable(),
     })
-    .strict(),
-  z
-    .object({
-      to: z.literal('FAILED'),
-      failReason: z.enum(ORDER_FAIL_REASONS),
-      reason: adminOutcomeReason,
-    })
-    .strict(),
-]);
+    .strict()
+    .optional(),
+};
+export const adminOrderOutcomeRequestSchema = z
+  .discriminatedUnion('to', [
+    z
+      .object({
+        to: z.literal('COMPLETED'),
+        ...observedOutcome,
+        reason: adminOutcomeReason,
+      })
+      .strict(),
+    z
+      .object({
+        to: z.literal('FAILED'),
+        ...observedOutcome,
+        failReason: z.enum(ORDER_FAIL_REASONS),
+        faultSide: z.enum(FAULT_SIDES).optional(),
+        reason: adminOutcomeReason,
+      })
+      .strict(),
+  ])
+  .refine(
+    (request) =>
+      (request.expectedStatus === 'FAILED') ===
+      (request.expectedFailure !== undefined),
+    {
+      message: 'Supply the observed failure only for a previously failed order',
+      path: ['expectedFailure'],
+    },
+  );
 
 export const orderNoteRequestSchema = z
   .object({
@@ -270,44 +265,22 @@ export const createReportRequestSchema = z
   })
   .strict();
 
-const reportOrderActionSchema = z.discriminatedUnion('to', [
-  z.object({ to: z.literal('COMPLETED') }).strict(),
-  z
-    .object({
-      to: z.literal('FAILED'),
-      failReason: z.enum(ORDER_FAIL_REASONS),
-    })
-    .strict(),
-]);
-
 export const resolveReportRequestSchema = z
   .object({
     status: z.enum(['UPHELD', 'REJECTED']),
-    faultSide: z.enum(FAULT_SIDES).optional(),
     adminNote: z.string().trim().min(1).max(2000),
-    orderAction: reportOrderActionSchema.optional(),
   })
-  .strict()
-  .superRefine((value, context) => {
-    if (value.status === 'UPHELD' && value.faultSide === undefined) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['faultSide'],
-        message: 'An upheld report needs a fault side',
-      });
-    }
-    if (value.status === 'REJECTED' && value.faultSide !== undefined) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['faultSide'],
-        message: 'A rejected report has no fault side',
-      });
-    }
-  });
+  .strict();
+
+export const adminReviewOrdersQuerySchema = z
+  .object({ cursor: publicIdSchema.optional(), limit: pageLimitSchema })
+  .strict();
 
 export const adminReportsQuerySchema = z
   .object({
     status: z.enum(REPORT_STATUSES).optional(),
+    cursor: uuidSchema.optional(),
+    limit: pageLimitSchema,
   })
   .strict();
 
@@ -315,9 +288,13 @@ const viewerSchema = z
   .object({
     role: z.enum(['visitor', 'seller', 'buyer', 'admin']),
     isLeading: z.boolean(),
-    blockedReason: z.string().min(1).nullable(),
+    canCancel: z.boolean(),
+    blockedReason: apiErrorCodeSchema.nullable(),
   })
-  .strict();
+  .strict()
+  .refine((row) => row.role === 'seller' || !row.canCancel, {
+    message: 'Only the seller can withdraw this lot',
+  });
 
 export const publicLotSchema = z
   .object({
@@ -325,17 +302,28 @@ export const publicLotSchema = z
     type: listingTypeSchema,
     effectiveStatus: z.enum(EFFECTIVE_LISTING_STATES),
     currency: currencySchema,
-    priceMinor: z.number().int().nonnegative().nullable(),
-    minimumBidMinor: z.number().int().positive().nullable(),
+    priceMinor: amountMinorSchema,
+    minimumBidMinor: amountMinorSchema.nullable(),
+    bidStepMinor: amountMinorSchema.nullable(),
     bidCount: z.number().int().nonnegative(),
     startsAt: isoDateTimeSchema,
     endsAt: isoDateTimeSchema.nullable(),
-    contactWindowHours: z.number().int(),
+    contactWindowHours: contactWindowHoursSchema,
     mark: z.enum(LOT_MARKS).nullable(),
     serverNow: isoDateTimeSchema,
     viewer: viewerSchema.nullable(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (lot) =>
+      lot.type === 'FIXED'
+        ? lot.bidStepMinor === null &&
+          lot.minimumBidMinor === null &&
+          lot.endsAt === null &&
+          lot.bidCount === 0
+        : lot.bidStepMinor !== null && lot.endsAt !== null,
+    { message: 'Inconsistent bid fields for listing type' },
+  );
 
 export const bidHistoryResponseSchema = z
   .object({
@@ -343,7 +331,7 @@ export const bidHistoryResponseSchema = z
       .array(
         z
           .object({
-            amountMinor: z.number().int().positive(),
+            amountMinor: amountMinorSchema,
             createdAt: isoDateTimeSchema,
             participantLabel: z.string().regex(/^Участник \d+$/),
           })
@@ -353,8 +341,16 @@ export const bidHistoryResponseSchema = z
   })
   .strict();
 
+// A receipt cover is a snapshot asset, not a public CDN URL or a source download.
+const orderCoverSchema = z
+  .string()
+  .regex(
+    /^\/api\/images\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+  )
+  .nullable();
+
 const orderSummaryFields = {
-  publicId: z.string().regex(/^[A-Za-z0-9_-]{11}$/),
+  publicId: publicIdSchema,
   dealCode: z.string().regex(/^\d{6}$/),
   status: orderStatusSchema,
   source: z.enum(ORDER_SOURCES),
@@ -362,7 +358,7 @@ const orderSummaryFields = {
   currency: currencySchema,
   workTitle: z.string().trim().min(1).max(200),
   workPublicId: z.string().trim().min(1).max(16),
-  coverImageUrl: z.string().nullable(),
+  coverImageUrl: orderCoverSchema,
   role: z.enum(['buyer', 'seller', 'admin']),
   createdAt: isoDateTimeSchema,
 };
@@ -371,7 +367,6 @@ export const orderSummarySchema = z.object(orderSummaryFields).strict();
 
 const orderContactsSchema = z
   .object({
-    email: z.string().email(),
     phone: z.string().nullable(),
     telegram: z.string().nullable(),
     instagram: z.string().nullable(),
@@ -381,8 +376,9 @@ const orderContactsSchema = z
 
 export const orderDetailSchema = orderSummarySchema
   .extend({
-    contactDeadlineAt: isoDateTimeSchema.nullable(),
-    offerExpiresAt: isoDateTimeSchema.nullable(),
+    reviewRequired: z.boolean(),
+    adminReviewReason: z.string().max(2000).nullable().optional(),
+    contactDeadlineAt: isoDateTimeSchema,
     buyerComment: z.string().max(500).nullable(),
     sellerNote: z.string().max(1000).nullable(),
     failReason: z.enum(ORDER_FAIL_REASONS).nullable(),
@@ -393,51 +389,64 @@ export const orderDetailSchema = orderSummarySchema
     sellerContacts: orderContactsSchema.nullable(),
     sellerContactHint: z.string().nullable(),
   })
-  .strict();
+  .strict()
+  .refine((order) => order.role !== 'buyer' || order.sellerNote === null, {
+    message: 'A buyer cannot receive the private seller note',
+  })
+  .refine(
+    (order) =>
+      (order.status === 'COMPLETED') === (order.completedAt !== null) &&
+      (order.status === 'FAILED') === (order.failedAt !== null) &&
+      (order.status === 'FAILED') === (order.failReason !== null) &&
+      (order.status === 'FAILED' || order.faultSide === null) &&
+      (order.status === 'ACTIVE' || !order.reviewRequired) &&
+      (order.adminReviewReason == null ||
+        (order.role === 'admin' && order.reviewRequired)),
+    { message: 'Inconsistent order outcome' },
+  );
 
-export const orderReceiptDataSchema = z.object({
-  publicId: orderSummaryFields.publicId,
-  dealCode: orderSummaryFields.dealCode,
-  workTitle: orderSummaryFields.workTitle,
-  sellerNameSnapshot: z.string().min(1).max(160),
-  amountMinor: amountMinorSchema,
-  currency: currencySchema,
-  source: z.enum(ORDER_SOURCES),
-  completedAt: isoDateTimeSchema,
-  coverImageUrl: z.string().regex(/^\/api\/images\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i).nullable(),
-}).strict();
+export const orderReceiptDataSchema = z
+  .object({
+    publicId: orderSummaryFields.publicId,
+    dealCode: orderSummaryFields.dealCode,
+    workTitle: orderSummaryFields.workTitle,
+    sellerNameSnapshot: z.string().min(1).max(160),
+    amountMinor: amountMinorSchema,
+    currency: currencySchema,
+    source: z.enum(ORDER_SOURCES),
+    completedAt: isoDateTimeSchema,
+    coverImageUrl: orderCoverSchema,
+  })
+  .strict();
 export type OrderReceiptData = z.infer<typeof orderReceiptDataSchema>;
 
 export const ordersListResponseSchema = z
   .object({
-    orders: z.array(orderSummarySchema),
+    orders: z.array(orderSummarySchema).max(50),
+    nextCursor: publicIdSchema.nullable(),
   })
   .strict();
 
-export const attentionResponseSchema = z
-  .object({
-    items: z.array(
-      z
-        .object({
-          kind: z.enum(ATTENTION_KINDS),
-          orderPublicId: z.string().nullable(),
-          listingId: uuidSchema.nullable(),
-          productId: uuidSchema.nullable(),
-        })
-        .strict(),
-    ),
+export const adminReviewOrdersResponseSchema = ordersListResponseSchema
+  .extend({
+    orders: z
+      .array(
+        orderSummarySchema.extend({
+          role: z.literal('admin'),
+          status: z.literal('ACTIVE'),
+        }),
+      )
+      .max(50),
   })
   .strict();
 
 export const reportSchema = z
   .object({
     id: uuidSchema,
-    targetType: z.enum(REPORT_TARGETS),
-    targetId: uuidSchema,
+    orderPublicId: publicIdSchema,
     reason: z.enum(REPORT_REASONS),
     text: z.string().max(1000).nullable(),
     status: z.enum(REPORT_STATUSES),
-    faultSide: z.enum(FAULT_SIDES).nullable(),
     createdAt: isoDateTimeSchema,
     resolvedAt: isoDateTimeSchema.nullable(),
   })
@@ -445,31 +454,87 @@ export const reportSchema = z
 
 export const adminReportSchema = reportSchema
   .extend({
-    orderPublicId: z.string().regex(/^[A-Za-z0-9_-]{11}$/),
-    reporterUserId: uuidSchema,
-    buyerUserId: uuidSchema,
-    sellerUserId: uuidSchema,
+    reporterRole: z.enum(['buyer', 'seller']),
     adminNote: z.string().max(2000).nullable(),
   })
   .strict();
 
 export const adminReportsResponseSchema = z
   .object({
-    reports: z.array(adminReportSchema),
+    reports: z.array(adminReportSchema).max(50),
+    nextCursor: uuidSchema.nullable(),
   })
   .strict();
 
-export const trustSignalsSchema = z
+export const createdListingSchema = z
   .object({
-    completedAsSeller: z.number().int().nonnegative(),
-    completedAsBuyer: z.number().int().nonnegative(),
-    buyerStrikes: z.number().int().nonnegative(),
-    sellerFaultFailures: z.number().int().nonnegative(),
-    upheldReportsAgainst: z.number().int().nonnegative(),
-    memberSince: isoDateTimeSchema,
-    emailVerified: z.boolean(),
+    id: uuidSchema,
+    status: listingStatusSchema,
+    type: listingTypeSchema,
+    contactWindowHours: contactWindowHoursSchema,
+    startsAt: isoDateTimeSchema,
+    endsAt: isoDateTimeSchema.nullable(),
   })
   .strict();
+
+export const authorCancelledListingSchema = z
+  .object({
+    id: uuidSchema,
+    status: z.literal('CANCELLED'),
+    cancelReason: z.literal('AUTHOR_WITHDREW'),
+  })
+  .strict();
+
+export const adminRemovedListingSchema = z
+  .object({
+    id: uuidSchema,
+    status: z.literal('CANCELLED'),
+    cancelReason: z.literal('ADMIN_REMOVED'),
+  })
+  .strict();
+
+export const placeBidResponseSchema = z
+  .object({
+    bid: z
+      .object({
+        id: uuidSchema,
+        amountMinor: amountMinorSchema,
+        createdAt: isoDateTimeSchema,
+        participantLabel: z.string().regex(/^Участник \d+$/),
+      })
+      .strict(),
+    lot: publicLotSchema,
+  })
+  .strict()
+  .refine((response) => response.lot.type === 'AUCTION', {
+    message: 'A bid requires an auction lot',
+  });
+
+export const purchaseResponseSchema = z
+  .object({
+    order: z
+      .object({
+        publicId: publicIdSchema,
+        dealCode: z.string().regex(/^\d{6}$/),
+        status: orderStatusSchema,
+        source: z.literal('FIXED_PURCHASE'),
+        amountMinor: amountMinorSchema,
+        currency: currencySchema,
+        activatedAt: isoDateTimeSchema,
+        contactDeadlineAt: isoDateTimeSchema,
+        buyerComment: z.string().max(500).nullable(),
+      })
+      .strict(),
+    lot: publicLotSchema,
+  })
+  .strict()
+  .refine(
+    ({ order, lot }) =>
+      lot.type === 'FIXED' &&
+      lot.currency === order.currency &&
+      lot.priceMinor === order.amountMinor,
+    { message: 'Fixed purchase must match the confirmed listing price' },
+  );
 
 export type AdminRemoveListingRequest = z.infer<
   typeof adminRemoveListingRequestSchema
@@ -489,4 +554,3 @@ export type CreateReportRequest = z.infer<typeof createReportRequestSchema>;
 export type ResolveReportRequest = z.infer<typeof resolveReportRequestSchema>;
 export type Report = z.infer<typeof reportSchema>;
 export type AdminReport = z.infer<typeof adminReportSchema>;
-export type TrustSignals = z.infer<typeof trustSignalsSchema>;

@@ -9,14 +9,17 @@ export function assertDisposableTarget(target) {
   if (!['127.0.0.1', 'localhost'].includes(database.hostname)) {
     throw new Error('Refusing a non-loopback database URL');
   }
-  if (database.port === '5432') {
-    throw new Error('Refusing database port 5432');
-  }
-  if (database.port !== '55434' || database.pathname !== '/bidplace_integration') {
+  if (!database.port || database.port === '5432')
+    throw new Error('Refusing default database port 5432');
+  const socket = database.searchParams.get('host');
+  if (
+    !['postgres:', 'postgresql:'].includes(database.protocol) ||
+    (socket !== null && !socket.startsWith('/')) ||
+    !/^\/bidplace_(?:[a-z0-9_]+_)?(?:test|integration)$/.test(database.pathname)
+  )
     throw new Error(
-      'Refusing a database other than 127.0.0.1:55434/bidplace_integration',
+      'Refusing database other than an explicitly named disposable Bidplace test database',
     );
-  }
 }
 
 export function bidLoadProblems(input) {
@@ -36,7 +39,8 @@ export function bidLoadProblems(input) {
   }
   if (accepted === 0) problems.push('no accepted bid');
   if (input.tickStatus !== 200) problems.push(`tick ${input.tickStatus}`);
-  if (accepted > 0 && input.orders !== 1) problems.push(`orders ${input.orders}`);
+  if (accepted > 0 && input.orders !== 1)
+    problems.push(`orders ${input.orders}`);
   const listing = input.listing;
   if (
     !listing ||
@@ -50,5 +54,9 @@ export function bidLoadProblems(input) {
 }
 
 export function bidLatency(p95Ms) {
-  return { p95Ms, thresholdMs: 1500, pass: Number.isFinite(p95Ms) && p95Ms <= 1500 };
+  return {
+    p95Ms,
+    thresholdMs: 1500,
+    pass: Number.isFinite(p95Ms) && p95Ms <= 1500,
+  };
 }

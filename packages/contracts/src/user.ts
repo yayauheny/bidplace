@@ -36,7 +36,9 @@ export const userSchema = z
 
 export const emailAddressSchema = z.string().email('Введите корректный email');
 
-export const passwordSchema = z.string().min(8, 'Используйте пароль от 8 символов');
+export const passwordSchema = z
+  .string()
+  .min(8, 'Используйте пароль от 8 символов');
 
 export const turnstileTokenSchema = z.string().min(1).max(2048);
 
@@ -67,7 +69,9 @@ export const slugAvailabilityResponseSchema = z
   })
   .strict();
 
-export type SlugAvailabilityResponse = z.infer<typeof slugAvailabilityResponseSchema>;
+export type SlugAvailabilityResponse = z.infer<
+  typeof slugAvailabilityResponseSchema
+>;
 
 export const loginRequestSchema = z
   .object({
@@ -115,16 +119,9 @@ export const userContactsResponseSchema = z
   })
   .strict();
 
-export const notificationSettingsSchema = z
-  .object({
-    outbidEmail: z.boolean(),
-  })
-  .strict();
-
 export type User = z.infer<typeof userSchema>;
 export type UserContactsRequest = z.infer<typeof userContactsRequestSchema>;
 export type UserContactsResponse = z.infer<typeof userContactsResponseSchema>;
-export type NotificationSettings = z.infer<typeof notificationSettingsSchema>;
 export type RegisterRequest = z.infer<typeof registerRequestSchema>;
 export type ClaimSlugRequest = z.infer<typeof claimSlugRequestSchema>;
 export type ClaimSlugResponse = z.infer<typeof claimSlugResponseSchema>;

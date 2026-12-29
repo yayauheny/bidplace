@@ -21,12 +21,7 @@ export const LISTING_STATUSES = [
   'ENDED',
   'CANCELLED',
 ] as const;
-export const ORDER_STATUSES = [
-  'OFFERED',
-  'ACTIVE',
-  'COMPLETED',
-  'FAILED',
-] as const;
+export const ORDER_STATUSES = ['ACTIVE', 'COMPLETED', 'FAILED'] as const;
 export const AUDIT_TARGET_TYPES = [
   'SELLER_PROFILE',
   'PRODUCT',

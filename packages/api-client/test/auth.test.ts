@@ -10,7 +10,7 @@ const user = {
   phone: '+375291234567',
   emailVerifiedAt: null,
   phoneVerifiedAt: null,
-  acceptedRulesVersion: 'MVP_RULES_V1',
+  acceptedRulesVersion: 'synthetic-commerce-legal-fixture',
   displayName: 'Seller',
   slug: null,
   role: 'user',
@@ -26,31 +26,59 @@ describe('auth client', () => {
     const fetchImpl: typeof fetch = async (_url, init) => {
       seen.push(new Headers(init?.headers).get('x-bidplace-session'));
       return new Response(JSON.stringify({ user }), {
-        headers: { 'content-type': 'application/json', 'x-bidplace-session': binding },
+        headers: {
+          'content-type': 'application/json',
+          'x-bidplace-session': binding,
+        },
       });
     };
     const base = { baseUrl: 'https://api.example.test', fetchImpl };
     const discovery = createApiClient(base);
     const bound = createApiClient({ ...base, sessionBinding: binding });
-    await expect(discovery.auth.me()).resolves.toMatchObject({ sessionBinding: binding });
-    await expect(bound.auth.me()).resolves.toMatchObject({ sessionBinding: binding });
-    await bound.auth.acceptRules({ rulesVersion: 'MVP_RULES_V1' });
+    await expect(discovery.auth.me()).resolves.toMatchObject({
+      sessionBinding: binding,
+    });
+    await expect(bound.auth.me()).resolves.toMatchObject({
+      sessionBinding: binding,
+    });
+    await bound.auth.acceptRules({
+      rulesVersion: 'synthetic-commerce-legal-fixture',
+    });
     expect(seen).toEqual([null, binding, binding]);
-    const missing = createApiClient({ ...base, fetchImpl: async () => new Response(JSON.stringify({ user }), { headers: { 'content-type': 'application/json' } }) });
-    await expect(missing.auth.me()).rejects.toMatchObject({ kind: 'unexpected_response' });
+    const missing = createApiClient({
+      ...base,
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ user }), {
+          headers: { 'content-type': 'application/json' },
+        }),
+    });
+    await expect(missing.auth.me()).rejects.toMatchObject({
+      kind: 'unexpected_response',
+    });
   });
   it('requires the session marker only when onboarding installs an authenticated session', async () => {
     const binding = '11111111-1111-4111-8111-111111111111';
-    const make = (data: unknown, marker?: string) => createApiClient({
-      baseUrl: 'https://api.example.test',
-      fetchImpl: async () => new Response(JSON.stringify(data), {
-        headers: { 'content-type': 'application/json', ...(marker ? { 'x-bidplace-session': marker } : {}) },
-      }),
-    });
+    const make = (data: unknown, marker?: string) =>
+      createApiClient({
+        baseUrl: 'https://api.example.test',
+        fetchImpl: async () =>
+          new Response(JSON.stringify(data), {
+            headers: {
+              'content-type': 'application/json',
+              ...(marker ? { 'x-bidplace-session': marker } : {}),
+            },
+          }),
+      });
     const authenticated = { next: 'authenticated', user, returnPath: '/' };
-    await expect(make(authenticated, binding).auth.resumeOnboarding()).resolves.toMatchObject({ sessionBinding: binding });
-    await expect(make(authenticated).auth.resumeOnboarding()).rejects.toMatchObject({ kind: 'unexpected_response' });
-    await expect(make({ next: 'email' }).auth.resumeOnboarding()).resolves.toEqual({ next: 'email' });
+    await expect(
+      make(authenticated, binding).auth.resumeOnboarding(),
+    ).resolves.toMatchObject({ sessionBinding: binding });
+    await expect(
+      make(authenticated).auth.resumeOnboarding(),
+    ).rejects.toMatchObject({ kind: 'unexpected_response' });
+    await expect(
+      make({ next: 'email' }).auth.resumeOnboarding(),
+    ).resolves.toEqual({ next: 'email' });
   });
   it('parses rules acceptance as the canonical authenticated user response', async () => {
     const client = createApiClient({
@@ -64,7 +92,7 @@ describe('auth client', () => {
               phone: '+375291234567',
               emailVerifiedAt: null,
               phoneVerifiedAt: null,
-              acceptedRulesVersion: 'MVP_RULES_V1',
+              acceptedRulesVersion: 'synthetic-commerce-legal-fixture',
               displayName: 'Seller',
               slug: null,
               role: 'user',
@@ -78,9 +106,11 @@ describe('auth client', () => {
     });
 
     await expect(
-      client.auth.acceptRules({ rulesVersion: 'MVP_RULES_V1' }),
+      client.auth.acceptRules({
+        rulesVersion: 'synthetic-commerce-legal-fixture',
+      }),
     ).resolves.toMatchObject({
-      user: { acceptedRulesVersion: 'MVP_RULES_V1' },
+      user: { acceptedRulesVersion: 'synthetic-commerce-legal-fixture' },
     });
   });
 
@@ -103,7 +133,9 @@ describe('auth client', () => {
       'https://api.example.test/api/auth/slug-availability?slug=author',
     ]);
     for (const slug of ['Niko 631', 'ab', 'a'.repeat(21)]) {
-      await expect(client.auth.slugAvailability(slug)).rejects.toMatchObject({ kind: 'validation' });
+      await expect(client.auth.slugAvailability(slug)).rejects.toMatchObject({
+        kind: 'validation',
+      });
     }
     expect(calls).toHaveLength(1);
   });
@@ -124,13 +156,17 @@ describe('auth client', () => {
       },
     });
 
-    await expect(client.auth.logout({ signal: controller.signal })).resolves.toEqual({
+    await expect(
+      client.auth.logout({ signal: controller.signal }),
+    ).resolves.toEqual({
       ok: true,
     });
     expect(seen).toBe(controller.signal);
 
     controller.abort();
-    await expect(client.auth.logout({ signal: controller.signal })).rejects.toMatchObject({
+    await expect(
+      client.auth.logout({ signal: controller.signal }),
+    ).rejects.toMatchObject({
       name: 'AbortError',
     });
   });
@@ -141,20 +177,32 @@ describe('auth client', () => {
       baseUrl: 'https://api.example.test',
       fetchImpl: async (input) => {
         calls.push(String(input));
-        return new Response(JSON.stringify({ ok: true, delivery: 'accepted' }), {
-          headers: { 'content-type': 'application/json' },
-        });
+        return new Response(
+          JSON.stringify({ ok: true, delivery: 'accepted' }),
+          {
+            headers: { 'content-type': 'application/json' },
+          },
+        );
       },
     });
 
     expect(() =>
-      client.auth.requestEmailVerification({ idempotencyKey: key, turnstileToken: '' }),
+      client.auth.requestEmailVerification({
+        idempotencyKey: key,
+        turnstileToken: '',
+      }),
     ).toThrow(expect.objectContaining({ kind: 'validation' }));
     expect(() =>
-      client.auth.requestEmailVerification({ idempotencyKey: 'short', turnstileToken: proof }),
+      client.auth.requestEmailVerification({
+        idempotencyKey: 'short',
+        turnstileToken: proof,
+      }),
     ).toThrow(expect.objectContaining({ kind: 'validation' }));
     expect(() =>
-      client.auth.verifyEmailVerification({ code: '123456', idempotencyKey: 'short' }),
+      client.auth.verifyEmailVerification({
+        code: '123456',
+        idempotencyKey: 'short',
+      }),
     ).toThrow(expect.objectContaining({ kind: 'validation' }));
     expect(() =>
       client.auth.forgotPassword({
@@ -180,19 +228,28 @@ describe('auth client', () => {
       fetchImpl: async (_input, init) => {
         bodies.push(JSON.parse(String(init?.body)));
         return new Response(JSON.stringify({ user }), {
-          headers: { 'content-type': 'application/json', 'x-bidplace-session': '11111111-1111-4111-8111-111111111111' },
+          headers: {
+            'content-type': 'application/json',
+            'x-bidplace-session': '11111111-1111-4111-8111-111111111111',
+          },
         });
       },
     });
 
-    const credentials = { email: 'author@example.com', password: 'password123' };
+    const credentials = {
+      email: 'author@example.com',
+      password: 'password123',
+    };
     await expect(client.auth.login(credentials)).resolves.toMatchObject({
       user: { email: user.email },
     });
     await expect(
       client.auth.login({ ...credentials, turnstileToken: proof }),
     ).resolves.toMatchObject({ user: { email: user.email } });
-    expect(bodies).toEqual([credentials, { ...credentials, turnstileToken: proof }]);
+    expect(bodies).toEqual([
+      credentials,
+      { ...credentials, turnstileToken: proof },
+    ]);
   });
 
   it('keeps OTP delivery on the parsed send response', async () => {
@@ -205,7 +262,10 @@ describe('auth client', () => {
     });
 
     await expect(
-      client.auth.requestEmailVerification({ idempotencyKey: key, turnstileToken: proof }),
+      client.auth.requestEmailVerification({
+        idempotencyKey: key,
+        turnstileToken: proof,
+      }),
     ).resolves.toEqual({ ok: true, delivery: 'unknown' });
   });
 });

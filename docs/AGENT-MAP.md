@@ -1,6 +1,6 @@
 # Agent map
 
-**Scope:** new DB-first MVP: author portfolio + sales, orders and order reports. [MVP baseline](launch/MVP-BASELINE.md) is the target data model; [COMMERCE](launch/COMMERCE.md) owns sales rules. Existing application is not compatible with the new clean schema until migration of API/UI/jobs. Old waves are historical. Root `AGENTS.md` owns workflow/security/verification rules.
+**Scope:** new DB-first MVP: author portfolio + sales, orders and order reports. [MVP baseline](launch/MVP-BASELINE.md) is the target data model; [COMMERCE](launch/COMMERCE.md) owns sales rules. The migrated application targets the new clean schema; the previous runtime is incompatible. See [current project status](product/11-PROJECT-STATUS.md) for verified scope and release blockers. Old waves are historical. Root `AGENTS.md` owns workflow/security/verification rules.
 
 Read this map, choose one row, then open only relevant headings in its owner. Do not load the product index, full RFC, architecture, status or decision history for every task. Before product-changing code also read product foundation and the relevant RFC sections.
 

@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, rm } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { cp, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { resolve, join } from 'node:path';
 
 import { PrismaClient } from '../../../packages/database/dist/index.js';
 
@@ -47,40 +48,41 @@ try {
   await adminClient.$disconnect();
 }
 
-execFileSync(
-  process.execPath,
-  [
-    resolve(root, 'packages/database/node_modules/prisma/build/index.js'),
-    'migrate',
-    'reset',
-    '--force',
-    '--skip-seed',
-    '--schema=prisma/schema.prisma',
-  ],
-  {
-    cwd: resolve(root, 'packages/database'),
-    env: { ...process.env, DATABASE_URL: databaseUrl },
-    stdio: 'inherit',
-  },
-);
-
-execFileSync(
-  process.execPath,
-  [resolve(root, 'packages/database/prisma/seed.js')],
-  {
-    cwd: resolve(root, 'packages/database'),
-    env: {
-      ...process.env,
-      NODE_ENV: 'test',
-      DATABASE_URL: databaseUrl,
-      ALLOW_DESTRUCTIVE_DEMO_SEED: 'true',
-      APP_ENV: 'local',
-      SEED_ADMIN_EMAIL: 'admin@bidplace.test',
-      SEED_ADMIN_PASSWORD: 'password123',
+// Keep Prisma away from any developer env files. The explicit local URL above
+// is the only database target and no generated client is needed during migration.
+const stage = await mkdtemp(join(tmpdir(), 'bidplace-e2e-migrate-'));
+const schema = resolve(root, 'packages/database/prisma');
+try {
+  await cp(join(schema, 'schema.prisma'), join(stage, 'schema.prisma'));
+  await cp(join(schema, 'migrations'), join(stage, 'migrations'), {
+    recursive: true,
+  });
+  execFileSync(
+    process.execPath,
+    [
+      resolve(root, 'packages/database/node_modules/prisma/build/index.js'),
+      'migrate',
+      'reset',
+      '--force',
+      '--skip-seed',
+      '--skip-generate',
+      '--schema=schema.prisma',
+    ],
+    {
+      cwd: stage,
+      env: {
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+        TMPDIR: process.env.TMPDIR,
+        DATABASE_URL: databaseUrl,
+        NODE_ENV: 'test',
+      },
+      stdio: 'inherit',
     },
-    stdio: 'inherit',
-  },
-);
+  );
+} finally {
+  await rm(stage, { recursive: true, force: true });
+}
 
 await mkdir(e2e, { recursive: true });
 await rm(resolve(e2e, '.email.jsonl'), { force: true });
@@ -95,7 +97,6 @@ await prisma.category.create({
   data: {
     slug: 'e2e-art',
     name: 'E2E art',
-    normalizedName: 'E2E art'.normalize('NFKC').replace(/\s+/g, ' ').trim().toLocaleLowerCase('ru'),
   },
 });
 await prisma.$disconnect();

@@ -6,16 +6,23 @@ const imagePath =
 
 export async function loadCover(
   path: string,
-  access: 'public' | 'participant',
+  access: 'public' | ((id: string) => Promise<Blob>),
 ): Promise<Blob> {
-  if (
-    !(access === 'public'
-      ? mediaUrlSchema.safeParse(path).success
-      : imagePath.test(path))
-  )
+  if (typeof access === 'function') {
+    const id = retainedCoverId(path);
+    if (!id) throw new Error('Обложка недоступна для экспорта.');
+    const blob = await access(id);
+    if (
+      !blob.size ||
+      !['image/jpeg', 'image/webp', 'image/png'].includes(blob.type)
+    )
+      throw new Error('Некорректная обложка.');
+    return blob;
+  }
+  if (!mediaUrlSchema.safeParse(path).success)
     throw new Error('Обложка недоступна для экспорта.');
   const response = await fetch(new URL(path, getApiUrl()).toString(), {
-    credentials: access === 'public' ? 'omit' : 'include',
+    credentials: 'omit',
     mode: 'cors',
     redirect: 'error',
   });
@@ -31,4 +38,10 @@ export async function loadCover(
   const blob = await response.blob();
   if (!blob.size) throw new Error('Обложка пуста.');
   return blob;
+}
+
+export function retainedCoverId(path: string | null) {
+  return path && imagePath.test(path)
+    ? path.slice('/api/images/'.length)
+    : null;
 }

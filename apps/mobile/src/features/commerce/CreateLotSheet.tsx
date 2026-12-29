@@ -29,6 +29,7 @@ import {
 export function CreateLotSheet({
   open,
   productId,
+  modes,
   publicId,
   title,
   imageUrl,
@@ -36,6 +37,7 @@ export function CreateLotSheet({
 }: {
   open: boolean;
   productId: string;
+  modes: { auction: boolean; fixed: boolean };
   publicId: string;
   title: string;
   imageUrl: string | null;
@@ -51,14 +53,18 @@ export function CreateLotSheet({
     >
       {open ? (
         <CreateLotForm
-          key={productId}
+          key={productId + String(modes.fixed) + String(modes.auction)}
+          modes={modes}
           title={title}
           imageUrl={imageUrl}
           pending={listing.pending}
           error={listing.error}
           recovery={listing.recovery}
           onCheckAgain={listing.checkAgain}
-          onOpenSale={() => { onClose(); router.push(`/product/${publicId}`); }}
+          onOpenSale={() => {
+            onClose();
+            router.push(`/product/${publicId}`);
+          }}
           onSubmit={listing.submit}
           onDone={onClose}
         />
@@ -68,6 +74,7 @@ export function CreateLotSheet({
 }
 
 function CreateLotForm({
+  modes,
   title,
   imageUrl,
   pending,
@@ -80,6 +87,7 @@ function CreateLotForm({
 }: {
   title: string;
   imageUrl: string | null;
+  modes: { auction: boolean; fixed: boolean };
   pending: boolean;
   error: unknown;
   onSubmit: ReturnType<typeof useCreateListing>['submit'];
@@ -88,7 +96,10 @@ function CreateLotForm({
   onOpenSale: () => void;
   onDone: () => void;
 }) {
-  const [draft, setDraft] = useState<CreateLotDraft>(initialCreateLotDraft);
+  const [draft, setDraft] = useState<CreateLotDraft>(() => ({
+    ...initialCreateLotDraft(),
+    type: modes.fixed ? 'FIXED' : 'AUCTION',
+  }));
   const [localError, setLocalError] = useState<string | null>(null);
   const preview = createLotRequest(draft, Date.now());
   const amount = !preview.ok
@@ -99,13 +110,23 @@ function CreateLotForm({
   const serverError = commerceActionError(error, 'Не удалось выставить лот.');
   return (
     <View style={{ gap: designTokens.space.x3 }}>
-      <View style={{ flexDirection: 'row', gap: designTokens.space.x3, alignItems: 'center' }}>
+      <View
+        style={{
+          flexDirection: 'row',
+          gap: designTokens.space.x3,
+          alignItems: 'center',
+        }}
+      >
         {imageUrl ? (
           <Image
             source={{ uri: imageUrl }}
             accessibilityLabel={title}
             contentFit="cover"
-            style={{ width: 72, height: 96, borderRadius: designTokens.radius.image }}
+            style={{
+              width: 72,
+              height: 96,
+              borderRadius: designTokens.radius.image,
+            }}
           />
         ) : null}
         <View style={{ flex: 1, gap: designTokens.space.x1 }}>
@@ -114,7 +135,9 @@ function CreateLotForm({
             {draft.type === 'AUCTION' ? 'Стартовая цена' : 'Цена'}
           </AppText>
           <AppText role="workTitle">
-            {amount === null ? 'Укажите цену' : formatMoney(amount, draft.currency)}
+            {amount === null
+              ? 'Укажите цену'
+              : formatMoney(amount, draft.currency)}
           </AppText>
         </View>
       </View>
@@ -128,7 +151,9 @@ function CreateLotForm({
         tabs={[
           { value: 'FIXED', label: 'Фиксированная цена' },
           { value: 'AUCTION', label: 'Аукцион' },
-        ]}
+        ].filter((tab) =>
+          tab.value === 'FIXED' ? modes.fixed : modes.auction,
+        )}
         onChange={(value) =>
           setDraft((current) => ({
             ...current,
@@ -151,7 +176,8 @@ function CreateLotForm({
         ))}
       </ChipRow>
       <AppText role="caption">
-        Покупатель увидит этот срок. До его конца нельзя отметить «не вышел на связь».
+        Покупатель увидит этот срок. До его конца нельзя отметить «не вышел на
+        связь».
       </AppText>
       <AppText role="caption">Валюта</AppText>
       <ChipRow>
@@ -184,9 +210,14 @@ function CreateLotForm({
         />
       ) : null}
       <AppText role="caption">
-        Лот нельзя изменить. Чтобы поменять цену — снимите и выставьте заново. Аукцион со ставками снять нельзя.
+        Лот нельзя изменить. Чтобы поменять цену — снимите и выставьте заново.
+        Аукцион со ставками снять нельзя.
       </AppText>
-      {recovery?.notice ? <AppText role="bodySmall" accessibilityLiveRegion="polite">{recovery.notice}</AppText> : null}
+      {recovery?.notice ? (
+        <AppText role="bodySmall" accessibilityLiveRegion="polite">
+          {recovery.notice}
+        </AppText>
+      ) : null}
       {!recovery && (localError || serverError) ? (
         <AppText role="bodySmall" tone="danger">
           {localError ?? serverError}
@@ -199,8 +230,22 @@ function CreateLotForm({
         disabled={pending || recovery !== null}
         onPress={() => void send()}
       />
-      {recovery?.outcome === 'open' ? <SecondaryButton label="Открыть продажу" width="full" onPress={onOpenSale} /> : null}
-      {recovery ? <SecondaryButton label="Проверить снова" width="full" loading={pending} disabled={pending} onPress={() => void onCheckAgain()} /> : null}
+      {recovery?.outcome === 'open' ? (
+        <SecondaryButton
+          label="Открыть продажу"
+          width="full"
+          onPress={onOpenSale}
+        />
+      ) : null}
+      {recovery ? (
+        <SecondaryButton
+          label="Проверить снова"
+          width="full"
+          loading={pending}
+          disabled={pending}
+          onPress={() => void onCheckAgain()}
+        />
+      ) : null}
     </View>
   );
 
@@ -213,7 +258,12 @@ function CreateLotForm({
     }
     setLocalError(null);
     const result = await onSubmit(next.value);
-    if (result.status === 'accepted' && result.value.applied && result.value.outcome === 'created') onDone();
+    if (
+      result.status === 'accepted' &&
+      result.value.applied &&
+      result.value.outcome === 'created'
+    )
+      onDone();
   }
 }
 
@@ -238,7 +288,9 @@ function AuctionFields({
           label="Сейчас"
           selected={draft.startMode === 'now'}
           disabled={pending}
-          onPress={() => onChange((current) => ({ ...current, startMode: 'now' }))}
+          onPress={() =>
+            onChange((current) => ({ ...current, startMode: 'now' }))
+          }
         />
         <FigmaChoiceChip
           label="Дата и время"
@@ -302,17 +354,23 @@ function AuctionFields({
           }
         />
       ) : null}
-      {durationLabel ? <AppText role="bodySmall">{durationLabel}</AppText> : null}
-      {endsLabel ? (
-        <AppText role="bodySmall">{endsLabel}</AppText>
+      {durationLabel ? (
+        <AppText role="bodySmall">{durationLabel}</AppText>
       ) : null}
+      {endsLabel ? <AppText role="bodySmall">{endsLabel}</AppText> : null}
     </View>
   );
 }
 
 function ChipRow({ children }: { children: ReactNode }) {
   return (
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: designTokens.space.x2 }}>
+    <View
+      style={{
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: designTokens.space.x2,
+      }}
+    >
       {children}
     </View>
   );

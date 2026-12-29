@@ -1,6 +1,9 @@
-import type { AuthPrincipal } from '@bidplace/contracts';
 import {
+  ApiErrorCode,
   userContactsRequestSchema,
+  type AuthPrincipal,
+  type UserContactsRequest,
+  type UserContactsResponse,
   userContactsResponseSchema,
 } from '@bidplace/contracts';
 import type { Prisma } from '@bidplace/database';
@@ -17,6 +20,7 @@ import {
 } from '@nestjs/common';
 import { RateLimit, RateLimitGuard } from '../antifraud';
 import { PrismaService, runTradeMutation } from '../core/database';
+import { AppException } from '../core/errors';
 import { parseBody } from '../core/validation';
 import { CurrentUser } from './current-user.decorator';
 import { SessionAuthGuard } from './session-auth.guard';
@@ -56,6 +60,47 @@ async function readOwnContacts(
     vk: user.contactVk,
     showToBuyer: user.author?.showContactsToBuyer ?? null,
   };
+}
+
+async function assertReachableBuyer(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  previous: UserContactsResponse,
+  input: UserContactsRequest,
+): Promise<void> {
+  const fields = ['phone', 'telegram', 'instagram', 'vk'] as const;
+  if (
+    !fields.some((field) => previous[field]?.trim()) ||
+    fields.some((field) =>
+      (input[field] === undefined ? previous[field] : input[field])?.trim(),
+    )
+  )
+    return;
+
+  // A prior valid bid can become the winner after another bidder is banned.
+  const outstanding = await tx.user.findFirst({
+    where: {
+      id: userId,
+      OR: [
+        { buyerOrders: { some: { status: 'ACTIVE' } } },
+        {
+          bids: {
+            some: {
+              voidedAt: null,
+              listing: { status: { in: ['SCHEDULED', 'LIVE'] } },
+            },
+          },
+        },
+      ],
+    },
+    select: { id: true },
+  });
+  if (outstanding)
+    throw new AppException({
+      status: 409,
+      code: ApiErrorCode.BUYER_CONTACTS_REQUIRED,
+      message: 'Keep at least one contact while a bid or order is outstanding',
+    });
 }
 
 function assertFreshSession(
@@ -118,6 +163,7 @@ export class ContactsController {
       assertFreshSession(request, auth);
       // Re-check the account even if only the author visibility flag is changed.
       const previous = await readOwnContacts(tx, auth);
+      await assertReachableBuyer(tx, auth.sub, previous, input);
       if (input.showToBuyer !== undefined && previous.showToBuyer === null)
         throw new BadRequestException('Seller profile is required');
       const data: Prisma.UserUpdateInput = {};

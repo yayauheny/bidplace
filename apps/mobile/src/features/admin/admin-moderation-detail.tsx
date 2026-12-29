@@ -276,7 +276,9 @@ function AdminModerationRecord({
               label={labels[action]}
               disabled={
                 decision.isPending ||
-                (data.data.hasBlockingSale && action !== 'SUSPENDED')
+                (data.data.hasBlockingSale &&
+                  action !== 'SUSPENDED' &&
+                  action !== 'ARCHIVED')
               }
               onPress={() => open(action)}
             />
@@ -331,7 +333,12 @@ function AdminModerationRecord({
       <AppDialog
         open={Boolean(intent)}
         title={intent ? labels[intent.action] : 'Решение'}
-        description="Решение применяется к версии, которую вы проверили."
+        description={
+          data.data.hasBlockingSale &&
+          (intent?.action === 'SUSPENDED' || intent?.action === 'ARCHIVED')
+            ? 'Открытые продажи будут сняты, в том числе аукционы со ставками. Действующие сделки останутся открытыми для ручной проверки.'
+            : 'Решение применяется к версии, которую вы проверили.'
+        }
         onClose={() => {
           if (!decision.isPending) setIntent(null);
         }}

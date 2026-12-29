@@ -122,7 +122,7 @@ test('manual release gate verifies before preparing a separate E2E database', as
   );
   assert.match(
     workflow,
-    /E2E_DATABASE_URL: postgresql:\/\/auction:auction@localhost:5432\/bidplace_e2e\?schema=public/,
+    /E2E_DATABASE_URL: postgresql:\/\/auction:auction@localhost:55434\/bidplace_e2e\?schema=public/,
   );
   assert.ok(
     workflow.indexOf('run: pnpm verify') < workflow.indexOf('test:e2e-fence'),
@@ -142,12 +142,11 @@ test('all database-backed Playwright configs build before prepare', async () => 
   const configPaths = [
     'apps/mobile/playwright.config.ts',
     'apps/mobile/playwright.stabilization.config.ts',
-    'apps/mobile/playwright.config.reuse.ts',
   ];
   for (const configPath of configPaths) {
     const config = await readFile(resolve(root, configPath), 'utf8');
     const buildIndex = config.indexOf(
-      'corepack pnpm --filter @bidplace/api... build',
+      'corepack pnpm build:api',
     );
     const prepareIndex = config.indexOf('node apps/mobile/e2e/prepare.mjs');
     assert.ok(
@@ -165,7 +164,6 @@ test('all database-backed Playwright configs build design tokens before Expo', a
   const configPaths = [
     'apps/mobile/playwright.config.ts',
     'apps/mobile/playwright.stabilization.config.ts',
-    'apps/mobile/playwright.config.reuse.ts',
   ];
   for (const configPath of configPaths) {
     const config = await readFile(resolve(root, configPath), 'utf8');

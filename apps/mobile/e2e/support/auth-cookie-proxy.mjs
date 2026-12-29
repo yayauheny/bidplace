@@ -70,8 +70,14 @@ function watchDownstream(clientResponse, slot) {
     slot.gone = true;
     if (slot.held?.response === clientResponse) noteAbandoned(slot.held);
   };
-  clientResponse.on('close', abandon);
-  clientResponse.socket?.on('close', abandon);
+  const socket = clientResponse.socket;
+  const onClose = () => {
+    abandon();
+    socket?.off('close', onClose);
+  };
+  clientResponse.once('close', onClose);
+  socket?.once('close', onClose);
+  clientResponse.once('finish', () => socket?.off('close', onClose));
 }
 
 function discardOwned(state) {

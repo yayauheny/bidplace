@@ -1,79 +1,39 @@
-const expectedDatabaseName = 'bidplace_e2e';
-const expectedPort = '5432';
-const localHostnames = new Set(['127.0.0.1', 'localhost', '::1']);
+const localHosts = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
-function normalizeNodeEnv(nodeEnv) {
-  return (nodeEnv ?? process.env.NODE_ENV ?? '').trim();
-}
-
-function normalizeBoolean(value) {
-  return value === true || value === 'true';
-}
-
-function normalizeDatabaseUrl(databaseUrl) {
-  if (typeof databaseUrl !== 'string' || !databaseUrl.trim()) {
-    throw new Error('E2E_DATABASE_URL is required');
-  }
-
-  return new URL(databaseUrl);
-}
-
-function isLocalHost(hostname) {
-  return localHostnames.has(hostname);
-}
-
-function getDatabaseName(url) {
-  return url.pathname.replace(/^\//, '');
-}
-
-export function assertDisposableDatabase(databaseUrl, options = {}) {
-  const nodeEnv = normalizeNodeEnv(options.nodeEnv);
-  const allowNonLocalReset = normalizeBoolean(
-    options.allowNonLocalReset ?? process.env.E2E_ALLOW_DESTRUCTIVE_RESET,
-  );
-
-  if (nodeEnv !== 'test') {
-    throw new Error('NODE_ENV must be test for Playwright E2E preparation');
-  }
-
-  const url = normalizeDatabaseUrl(databaseUrl);
-
-  if (!['postgresql:', 'postgres:'].includes(url.protocol)) {
-    throw new Error('E2E_DATABASE_URL must use a PostgreSQL protocol');
-  }
-
-  const databaseName = getDatabaseName(url);
-
-  if (databaseName !== expectedDatabaseName) {
+export function assertDisposableDatabase(
+  databaseUrl,
+  { nodeEnv = process.env.NODE_ENV } = {},
+) {
+  if (nodeEnv !== 'test')
+    throw new Error('NODE_ENV must be test for E2E preparation');
+  if (!databaseUrl) throw new Error('E2E_DATABASE_URL is required');
+  const url = new URL(databaseUrl);
+  if (!['postgresql:', 'postgres:'].includes(url.protocol))
+    throw new Error('PostgreSQL URL required');
+  if (url.pathname !== '/bidplace_e2e')
+    throw new Error('E2E reset requires the bidplace_e2e database');
+  if (!localHosts.has(url.hostname) || !url.port || url.port === '5432') {
     throw new Error(
-      `E2E_DATABASE_URL must target ${expectedDatabaseName}, got ${databaseName}`,
+      'E2E reset requires an isolated, explicit non-default loopback port',
     );
   }
-
-  if (url.port !== expectedPort) {
-    throw new Error(
-      `E2E_DATABASE_URL must use port ${expectedPort}, got ${url.port || 'default'}`,
-    );
+  // Reject connection overrides as well as schema overrides before destructive preparation.
+  const options = [...url.searchParams];
+  if (
+    options.length &&
+    !(
+      options.length === 1 &&
+      options[0][0] === 'schema' &&
+      options[0][1] === 'public'
+    )
+  ) {
+    throw new Error('E2E reset permits only schema=public');
   }
-
-  if (!allowNonLocalReset && !isLocalHost(url.hostname)) {
-    throw new Error(
-      `E2E_DATABASE_URL must point to a local host unless E2E_ALLOW_DESTRUCTIVE_RESET=true`,
-    );
-  }
-
-  return {
-    url,
-    databaseName,
-    hostname: url.hostname,
-    port: url.port,
-    isLocalHost: isLocalHost(url.hostname),
-    allowNonLocalReset,
-  };
+  return { databaseName: 'bidplace_e2e' };
 }
 
 export function createMaintenanceDatabaseUrl(databaseUrl) {
-  const url = normalizeDatabaseUrl(databaseUrl);
+  const url = new URL(databaseUrl);
   url.pathname = '/postgres';
   return url.toString();
 }

@@ -27,7 +27,12 @@ export function ReportSheet({
   onClose: () => void;
 }) {
   return (
-    <AppDialog presentation="sheet" open={open} title="Пожаловаться" onClose={onClose}>
+    <AppDialog
+      presentation="sheet"
+      open={open}
+      title="Пожаловаться"
+      onClose={onClose}
+    >
       {open ? <ReportForm report={report} onClose={onClose} /> : null}
     </AppDialog>
   );
@@ -40,7 +45,8 @@ function ReportForm({
   report: ReturnType<typeof useOrderCommands>['report'];
   onClose: () => void;
 }) {
-  const [reason, setReason] = useState<(typeof REPORT_REASONS)[number]>('NO_CONTACT');
+  const [reason, setReason] =
+    useState<(typeof REPORT_REASONS)[number]>('NO_CONTACT');
   const [text, setText] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
@@ -52,14 +58,18 @@ function ReportForm({
     : commerceActionError(report.error, 'Не удалось отправить жалобу.');
   if (sent) {
     return (
-      <AppText role="bodySmall">
-        Жалоба отправлена. Ответим в течение 2 рабочих дней. Срочно — в поддержку.
-      </AppText>
+      <AppText role="bodySmall">Жалоба отправлена на рассмотрение.</AppText>
     );
   }
   return (
     <View style={{ gap: designTokens.space.x3 }}>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: designTokens.space.x2 }}>
+      <View
+        style={{
+          flexDirection: 'row',
+          flexWrap: 'wrap',
+          gap: designTokens.space.x2,
+        }}
+      >
         {REPORT_REASONS.map((item) => (
           <FigmaChoiceChip
             key={item}

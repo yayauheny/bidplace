@@ -8,7 +8,7 @@ import {
   HttpTestClient,
   type HttpTestApp,
 } from './http-test-app';
-import { fixturePasswordHash, permissionImage } from './permission-fixtures';
+import { PasswordHasherService } from '../../src/auth/password-hasher.service';
 import {
   createIntegrationDatabaseContext,
   type IntegrationDatabaseContext,
@@ -16,8 +16,10 @@ import {
 
 let database: IntegrationDatabaseContext;
 let http: HttpTestApp;
+let fixturePasswordHash: string;
 
 beforeAll(async () => {
+  fixturePasswordHash = await new PasswordHasherService().hash('password123');
   database = await createIntegrationDatabaseContext();
   http = await createHttpTestApp(database.databaseUrl);
 }, 120_000);
@@ -34,10 +36,11 @@ function phone(): string {
 async function createUser(verified: boolean) {
   return database.prisma.user.create({
     data: {
+      slug: `contacts-${randomUUID().slice(0, 8)}`,
       email: `contacts.${randomUUID()}@wave-contacts.test`,
       passwordHash: fixturePasswordHash,
       displayName: 'Contacts user',
-      role: 'user',
+      role: 'USER',
       emailVerifiedAt: verified ? new Date('2026-10-01T00:00:00.000Z') : null,
     },
   });
@@ -83,7 +86,7 @@ async function ageAuthentication(actor: HttpTestClient) {
 }
 
 describe('own deal contacts', () => {
-  it('reads only the signed-in verified user and ignores the account phone', async () => {
+  it('exposes only the signed-in verified user’s declared deal contacts', async () => {
     const guest = new HttpTestClient(http.baseUrl);
     expect((await guest.get('/me/contacts')).status).toBe(401);
 
@@ -93,30 +96,25 @@ describe('own deal contacts', () => {
     expect((await unverifiedClient.get('/me/contacts')).status).toBe(403);
 
     const owner = await createUser(true);
-    const accountPhone = phone();
     const dealPhone = phone();
     await database.prisma.user.update({
       where: { id: owner.id },
       data: {
-        phone: accountPhone,
         contactPhone: dealPhone,
         contactTelegram: '@deal_owner',
       },
     });
-    await database.prisma.sellerProfile.create({
+    await database.prisma.author.create({
       data: {
         userId: owner.id,
-        slug: `contacts-${owner.id.slice(0, 8)}`,
-        sellerType: 'creator',
         fullName: 'Contacts owner',
         country: 'BY',
-        profilePhotoMimeType: 'image/png',
-        profilePhotoByteLength: permissionImage.byteLength,
-        profilePhotoChecksum: '0'.repeat(64),
-        profilePhotoData: permissionImage,
         telegramUrl: 'https://t.me/public_only',
         showContactsToBuyer: true,
         status: 'APPROVED',
+        bio: 'Synthetic author',
+        discipline: 'Painting',
+        publishedAt: new Date(),
       },
     });
 
@@ -137,7 +135,6 @@ describe('own deal contacts', () => {
     const me = await client.get('/auth/me');
     expect(me.status).toBe(200);
     const meText = JSON.stringify(await me.json());
-    expect(meText).toContain(accountPhone);
     expect(meText).not.toContain(dealPhone);
     expect(meText).not.toContain('@deal_owner');
     expect(meText).not.toContain('public_only');
@@ -153,12 +150,12 @@ describe('own deal contacts', () => {
       showToBuyer: null,
     });
     const lettersBefore = await database.prisma.notificationOutbox.count({
-      where: { userId: owner.id, kind: 'CONTACTS_CHANGED' },
+      where: {},
     });
     expect((await client.get('/me/contacts')).status).toBe(200);
     expect(
       await database.prisma.notificationOutbox.count({
-        where: { userId: owner.id, kind: 'CONTACTS_CHANGED' },
+        where: {},
       }),
     ).toBe(lettersBefore);
   });
@@ -186,10 +183,12 @@ describe('own deal contacts', () => {
     const staleRead = await client.get('/me/contacts');
     expect(staleRead.status).toBe(200);
     expect(await staleRead.json()).toMatchObject({ phone: '+375291112233' });
-    expect((await client.put('/me/contacts', { phone: '+375291119900' })).status).toBe(
-      401,
-    );
-    expect((await (await client.get('/me/contacts')).json()) as { phone: string }).toMatchObject({
+    expect(
+      (await client.put('/me/contacts', { phone: '+375291119900' })).status,
+    ).toBe(401);
+    expect(
+      (await (await client.get('/me/contacts')).json()) as { phone: string },
+    ).toMatchObject({
       phone: '+375291112233',
       telegram: '@bidplace_buyer',
     });
@@ -222,29 +221,32 @@ describe('own deal contacts', () => {
     });
 
     const author = await createUser(true);
-    await database.prisma.sellerProfile.create({
+    await database.prisma.author.create({
       data: {
         userId: author.id,
-        slug: `author-${author.id.slice(0, 8)}`,
-        sellerType: 'creator',
         fullName: 'Contacts author',
         country: 'BY',
-        profilePhotoMimeType: 'image/png',
-        profilePhotoByteLength: permissionImage.byteLength,
-        profilePhotoChecksum: '0'.repeat(64),
-        profilePhotoData: permissionImage,
         status: 'APPROVED',
+        bio: 'Synthetic author',
+        discipline: 'Painting',
+        publishedAt: new Date(),
       },
     });
     const authorClient = new HttpTestClient(http.baseUrl);
     await login(authorClient, author.email);
-    expect(await (await authorClient.get('/me/contacts')).json()).toMatchObject({
-      showToBuyer: true,
-    });
-    const hidden = await authorClient.put('/me/contacts', { showToBuyer: false });
-    expect(hidden.status).toBe(200);
-    expect(await (await authorClient.get('/me/contacts')).json()).toMatchObject({
+    expect(await (await authorClient.get('/me/contacts')).json()).toMatchObject(
+      {
+        showToBuyer: true,
+      },
+    );
+    const hidden = await authorClient.put('/me/contacts', {
       showToBuyer: false,
     });
+    expect(hidden.status).toBe(200);
+    expect(await (await authorClient.get('/me/contacts')).json()).toMatchObject(
+      {
+        showToBuyer: false,
+      },
+    );
   });
 });

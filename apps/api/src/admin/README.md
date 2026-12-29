@@ -47,12 +47,18 @@ an older revision.
   author via the Author owner and schedules exact-public-generation revocation.
   Unban restores account access only, never old public media/sale visibility.
   Re-publication requires a deliberate fresh moderation decision.
-- Wave 2 trading endpoints/workers are not registered. If outstanding listing,
-  bid or active order facts exist during a ban, keep them and write an explicit
-  `COMMERCE_REVIEW_REQUIRED` audit event. Wave 3 must atomically implement actual
-  bid void/re-rank, sale cancellation/closure and order-review policy under the
-  same gate before enabling trade. There is no fake fraud scoring/offer fallback
-  or pretend trade-side effect in the admin module.
+- A trade hold prevents new buyer commitments; it never withdraws accepted
+  bids or existing orders. An account ban also cancels the seller's open
+  listings and voids that user's bids on unfinished auctions. Each affected
+  auction is repriced from the best remaining valid bid (or its starting
+  price). If reinstating a valid leader takes them over the cap, staff receive
+  an audit marker; the valid bid is not silently discarded.
+- Staff archive/suspension cancels open sales of the affected work/author.
+  Existing active orders remain unchanged, with a reasoned audit marker for
+  staff review. Closed auctions, orders and their private receipt evidence are
+  never rewritten. Unban or reapproval does not resurrect cancelled sales.
+  These set-based writes happen in the same transaction as the moderation
+  decision, serialized with bids, purchases and settlement.
 
 Tests use disposable PostgreSQL schemas and actual HTTP sessions. Cover stale
 admin/author review, literal search and stable bounded cursors, authorization,

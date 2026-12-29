@@ -8,6 +8,7 @@ import {
   vi,
 } from 'vitest';
 import sharp from 'sharp';
+import type { PrismaClient } from '@bidplace/database';
 import { randomUUID } from 'node:crypto';
 import {
   mediaMutationSchema,
@@ -773,6 +774,21 @@ describe('MVP media with real PostgreSQL and local object storage', () => {
     const buyer = await testUser();
     const stranger = await testUser();
     const admin = await testUser('ADMIN');
+    // A ready owner/admin read and a forbidden source request never consult
+    // purchase history. Capture only the table name, never query parameters.
+    let orderLookups = 0;
+    (prisma as unknown as PrismaClient<'query'>).$on('query', ({ query }) => {
+      if (/FROM "(?:[^"]+)"\."orders"/.test(query)) orderLookups++;
+    });
+    for (const privileged of [actor, actorFor(admin)])
+      expect((await images.get(cover, privileged, {})).mimeType).toBe(
+        'image/webp',
+      );
+    await rejectsStatus(
+      images.get(cover, actorFor(stranger), { source: true }),
+      404,
+    );
+    expect(orderLookups).toBe(0);
     const now = new Date();
     const listing = await prisma.listing.create({
       data: {
@@ -810,8 +826,11 @@ describe('MVP media with real PostgreSQL and local object storage', () => {
     await images.removeWorkImage(actor, work.id, cover, 2);
     await drain();
     const buyerActor = actorFor(buyer);
+    const beforeReceiptRead = orderLookups;
     for (const viewer of [buyerActor, actorFor(admin)])
       expect((await images.get(cover, viewer, {})).mimeType).toBe('image/webp');
+    // Each successful read checks again after storage I/O.
+    expect(orderLookups - beforeReceiptRead).toBe(4);
     await rejectsStatus(images.get(other, buyerActor, {}), 404);
     await rejectsStatus(images.get(cover, buyerActor, { source: true }), 404);
     await rejectsStatus(images.get(cover, actorFor(stranger), {}), 404);

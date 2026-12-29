@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { View } from 'react-native';
-import { bidStepMinor, type PublicLot } from '@bidplace/contracts';
+import { COMMERCE_LIMITS, type PublicLot } from '@bidplace/contracts';
 
 import { designTokens } from '@bidplace/design-tokens';
 
@@ -19,6 +19,7 @@ export function BidSheet({
   open,
   lot,
   pending,
+  recovery,
   error,
   onClose,
   onSubmit,
@@ -26,6 +27,7 @@ export function BidSheet({
   open: boolean;
   lot: PublicLot | null;
   pending: boolean;
+  recovery?: ReactNode;
   error: unknown;
   onClose: () => void;
   onSubmit: (amountMinor: number) => Promise<AttemptResult<null>>;
@@ -37,11 +39,14 @@ export function BidSheet({
       title="Участие в торгах"
       onClose={onClose}
     >
-      {open && lot?.minimumBidMinor != null ? (
+      {open && recovery ? (
+        recovery
+      ) : open && lot?.minimumBidMinor != null && lot.bidStepMinor != null ? (
         <BidForm
           key={lot.id}
           lot={lot}
           minimum={lot.minimumBidMinor}
+          step={lot.bidStepMinor}
           pending={pending}
           error={error}
           onClose={onClose}
@@ -55,6 +60,7 @@ export function BidSheet({
 function BidForm({
   lot,
   minimum,
+  step,
   pending,
   error,
   onClose,
@@ -62,6 +68,7 @@ function BidForm({
 }: {
   lot: PublicLot;
   minimum: number;
+  step: number;
   pending: boolean;
   error: unknown;
   onClose: () => void;
@@ -70,15 +77,10 @@ function BidForm({
   const [amountMinor, setAmountMinor] = useState(minimum);
   const [draft, setDraft] = useState(majorText(minimum));
   const [confirming, setConfirming] = useState(false);
-  useEffect(() => {
-    if (amountMinor >= minimum) return;
-    setAmountMinor(minimum);
-    setDraft(majorText(minimum));
-    setConfirming(false);
-  }, [amountMinor, minimum]);
-  const step = bidStepMinor(lot.currency, amountMinor);
+  // A higher live quote never changes the amount the buyer actually typed.
   const parsed = parseMoneyInput(draft, lot.currency);
   const amount = parsed ?? amountMinor;
+  const overLimit = parsed !== null && parsed > COMMERCE_LIMITS.maxAmountMinor;
   const message = commerceActionError(error, 'Не удалось отправить ставку.');
   const stepText = majorText(step);
   return (
@@ -123,7 +125,7 @@ function BidForm({
         <SecondaryButton
           label={`+${stepText}`}
           accessibilityHint="Увеличить ставку на шаг"
-          disabled={pending}
+          disabled={pending || amountMinor >= COMMERCE_LIMITS.maxAmountMinor}
           onPress={() =>
             setAmount(
               steppedAmount({
@@ -139,6 +141,12 @@ function BidForm({
       <AppText role="caption">
         {`Минимум ${formatMoney(minimum, lot.currency)}, шаг ${formatMoney(step, lot.currency)}`}
       </AppText>
+      {overLimit ? (
+        <AppText role="caption" tone="danger">
+          Максимальная ставка:{' '}
+          {formatMoney(COMMERCE_LIMITS.maxAmountMinor, lot.currency)}.
+        </AppText>
+      ) : null}
       {message ? (
         <AppText role="bodySmall" tone="danger">
           {message}
@@ -148,11 +156,11 @@ function BidForm({
         label={
           confirming
             ? `Подтвердите ставку ${formatMoney(amount, lot.currency)}`
-            : 'Сделать ставку'
+            : `Сделать ставку ${formatMoney(amount, lot.currency)}`
         }
         width="full"
         loading={pending}
-        disabled={pending || parsed == null || parsed < minimum}
+        disabled={pending || parsed == null || parsed < minimum || overLimit}
         onPress={() => void submit()}
       />
       <AppText role="caption">{OBLIGATION}</AppText>
@@ -166,7 +174,7 @@ function BidForm({
   }
 
   async function submit() {
-    if (parsed == null || parsed < minimum || pending) return;
+    if (parsed == null || parsed < minimum || overLimit || pending) return;
     const decision = bidPress({
       amountMinor: parsed,
       minimumMinor: minimum,
@@ -181,5 +189,7 @@ function BidForm({
 
 function majorText(minor: number): string {
   const major = minor / 100;
-  return Number.isInteger(major) ? String(major) : major.toFixed(2).replace('.', ',');
+  return Number.isInteger(major)
+    ? String(major)
+    : major.toFixed(2).replace('.', ',');
 }

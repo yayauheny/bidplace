@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import type { z } from 'zod';
 
 import {
   type AdminOrderOutcomeRequest,
@@ -6,175 +6,66 @@ import {
   type CreateListingRequest,
   type CreateReportRequest,
   type FailOrderRequest,
-  type NotificationSettings,
   type OrdersListQuery,
-  type PaginationQueryInput,
   type PlaceBidRequest,
   type PurchaseRequest,
   type ResolveReportRequest,
   type UserContactsRequest,
-  COMMERCE_CURRENCIES,
-  COMMERCE_LIMITS,
-  ORDER_SOURCES,
-  adminAttentionResponseSchema,
   adminOrderOutcomeRequestSchema,
-  adminOrderReasonRequestSchema,
+  adminRemovedListingSchema,
+  authorCancelledListingSchema,
+  commerceAvailabilitySchema,
+  createdListingSchema,
+  placeBidResponseSchema,
+  purchaseResponseSchema,
   adminRemoveListingRequestSchema,
+  adminReviewOrdersQuerySchema,
+  adminReviewOrdersResponseSchema,
   adminReportsQuerySchema,
   adminReportsResponseSchema,
-  adminUserStatusResponseSchema,
-  attentionResponseSchema,
   bidHistoryResponseSchema,
   createListingRequestSchema,
   createReportRequestSchema,
   failOrderRequestSchema,
-  isoDateTimeSchema,
-  listingStatusSchema,
-  listingTypeSchema,
-  notificationSettingsSchema,
   orderDetailSchema,
   orderReceiptDataSchema,
   orderNoteRequestSchema,
-  orderStatusSchema,
   ordersListQuerySchema,
   ordersListResponseSchema,
-  paginationQuerySchema,
   placeBidRequestSchema,
-  portfolioWorksResponseSchema,
   publicLotSchema,
   purchaseRequestSchema,
   reportSchema,
   resolveReportRequestSchema,
   userContactsRequestSchema,
   userContactsResponseSchema,
-  uuidSchema,
 } from '@bidplace/contracts';
 
 import { parseRequest } from './errors/parse-request';
 import {
-  requestEmpty,
   requestJson,
   signalRequestOptions,
   type ReadCallOptions,
   type RequestContext,
 } from './request';
 
-const currencySchema = z.enum(COMMERCE_CURRENCIES);
-const amountMinorSchema = z
-  .number()
-  .int()
-  .positive()
-  .max(COMMERCE_LIMITS.maxAmountMinor);
-const publicIdSchema = z.string().regex(/^[A-Za-z0-9_-]{11}$/);
-const contactWindowHoursSchema = z
-  .number()
-  .int()
-  .refine((value): value is (typeof COMMERCE_LIMITS.contactWindowHours)[number] =>
-    (COMMERCE_LIMITS.contactWindowHours as readonly number[]).includes(value),
-  );
-
-const createdListingSchema = z
-  .object({
-    id: uuidSchema,
-    status: listingStatusSchema,
-    type: listingTypeSchema,
-    contactWindowHours: contactWindowHoursSchema,
-    startsAt: isoDateTimeSchema,
-    endsAt: isoDateTimeSchema.nullable(),
-  })
-  .strict();
-
-const authorCancelledListingSchema = z
-  .object({
-    id: uuidSchema,
-    status: z.literal('CANCELLED'),
-    cancelReason: z.literal('AUTHOR_WITHDREW'),
-  })
-  .strict();
-
-const adminRemovedListingSchema = z
-  .object({
-    id: uuidSchema,
-    status: z.literal('CANCELLED'),
-    cancelReason: z.literal('ADMIN_REMOVED'),
-  })
-  .strict();
-
-const placeBidResponseSchema = z
-  .object({
-    bid: z
-      .object({
-        id: uuidSchema,
-        amountMinor: z.number().int().positive(),
-        createdAt: isoDateTimeSchema,
-        participantLabel: z.string().regex(/^Участник \d+$/),
-      })
-      .strict(),
-    lot: publicLotSchema,
-  })
-  .strict();
-
-const purchaseResponseSchema = z
-  .object({
-    order: z
-      .object({
-        publicId: publicIdSchema,
-        dealCode: z.string().regex(/^\d{6}$/),
-        status: orderStatusSchema,
-        source: z.enum(ORDER_SOURCES),
-        amountMinor: amountMinorSchema,
-        currency: currencySchema,
-        activatedAt: isoDateTimeSchema,
-        contactDeadlineAt: isoDateTimeSchema,
-        buyerComment: z.string().max(500).nullable(),
-      })
-      .strict(),
-    lot: publicLotSchema,
-  })
-  .strict();
-
-const adminHealthSchema = z
-  .object({
-    lastTickAt: isoDateTimeSchema.nullable(),
-    cronConfigured: z.boolean(),
-    liveAuctions: z.number().int().nonnegative(),
-    failedNotifications: z.number().int().nonnegative(),
-    openReports: z.number().int().nonnegative(),
-    oldestOpenReportAt: isoDateTimeSchema.nullable(),
-  })
-  .strict();
-
-const tickResultSchema = z
-  .object({
-    skipped: z.boolean(),
-    jobs: z.array(
-      z
-        .object({
-          name: z.string(),
-          processed: z.number().int().nonnegative(),
-          failed: z.boolean(),
-        })
-        .strict(),
-    ),
-  })
-  .strict();
-
-const notificationRetryResponseSchema = z
-  .object({
-    retried: z.number().int().nonnegative(),
-  })
-  .strict();
-
 type OrderNoteRequest = z.infer<typeof orderNoteRequestSchema>;
-type AdminReasonRequest = z.infer<typeof adminOrderReasonRequestSchema>;
 type AdminReportsQuery = z.input<typeof adminReportsQuerySchema>;
 
 export function createCommerceClient(context: RequestContext) {
   return {
-    createListing(productId: string, input: CreateListingRequest) {
+    getAvailability(options?: ReadCallOptions) {
       return requestJson(
         context,
-        `/api/works/${productId}/listings`,
+        '/api/commerce/availability',
+        commerceAvailabilitySchema,
+        signalRequestOptions(options),
+      );
+    },
+    createListing(workId: string, input: CreateListingRequest) {
+      return requestJson(
+        context,
+        `/api/works/${workId}/listings`,
         createdListingSchema,
         {
           method: 'POST',
@@ -240,15 +131,10 @@ export function createCommerceClient(context: RequestContext) {
       );
     },
     listOrders(query: OrdersListQuery, options?: ReadCallOptions) {
-      return requestJson(
-        context,
-        '/api/me/orders',
-        ordersListResponseSchema,
-        {
-          query: parseRequest(ordersListQuerySchema, query),
-          ...signalRequestOptions(options),
-        },
-      );
+      return requestJson(context, '/api/me/orders', ordersListResponseSchema, {
+        query: parseRequest(ordersListQuerySchema, query),
+        ...signalRequestOptions(options),
+      });
     },
     getOrder(publicId: string, options?: ReadCallOptions) {
       return requestJson(
@@ -259,22 +145,11 @@ export function createCommerceClient(context: RequestContext) {
       );
     },
     getOrderReceiptData(publicId: string, options?: ReadCallOptions) {
-      return requestJson(context, `/api/orders/${publicId}/receipt-data`, orderReceiptDataSchema, signalRequestOptions(options));
-    },
-    acceptOrder(publicId: string) {
       return requestJson(
         context,
-        `/api/orders/${publicId}/accept`,
-        orderDetailSchema,
-        { method: 'POST' },
-      );
-    },
-    declineOrder(publicId: string) {
-      return requestJson(
-        context,
-        `/api/orders/${publicId}/decline`,
-        orderDetailSchema,
-        { method: 'POST' },
+        `/api/orders/${publicId}/receipt-data`,
+        orderReceiptDataSchema,
+        signalRequestOptions(options),
       );
     },
     completeOrder(publicId: string) {
@@ -307,25 +182,6 @@ export function createCommerceClient(context: RequestContext) {
         },
       );
     },
-    offerNextOrder(publicId: string) {
-      return requestJson(
-        context,
-        `/api/orders/${publicId}/offer-next`,
-        orderDetailSchema,
-        { method: 'POST' },
-      );
-    },
-    voidOrderStrike(publicId: string, input: AdminReasonRequest) {
-      return requestJson(
-        context,
-        `/api/admin/orders/${publicId}/void-strike`,
-        orderDetailSchema,
-        {
-          method: 'POST',
-          body: parseRequest(adminOrderReasonRequestSchema, input),
-        },
-      );
-    },
     setOrderOutcome(publicId: string, input: AdminOrderOutcomeRequest) {
       return requestJson(
         context,
@@ -345,6 +201,20 @@ export function createCommerceClient(context: RequestContext) {
         {
           method: 'POST',
           body: parseRequest(createReportRequestSchema, input),
+        },
+      );
+    },
+    listReviewOrders(
+      query: z.input<typeof adminReviewOrdersQuerySchema> = {},
+      options?: ReadCallOptions,
+    ) {
+      return requestJson(
+        context,
+        '/api/admin/orders/review',
+        adminReviewOrdersResponseSchema,
+        {
+          query: parseRequest(adminReviewOrdersQuerySchema, query),
+          ...signalRequestOptions(options),
         },
       );
     },
@@ -370,45 +240,6 @@ export function createCommerceClient(context: RequestContext) {
         },
       );
     },
-    getAttention(options?: ReadCallOptions) {
-      return requestJson(
-        context,
-        '/api/me/attention',
-        attentionResponseSchema,
-        signalRequestOptions(options),
-      );
-    },
-    getAdminAttention(options?: ReadCallOptions) {
-      return requestJson(
-        context,
-        '/api/admin/attention',
-        adminAttentionResponseSchema,
-        signalRequestOptions(options),
-      );
-    },
-    getNotificationSettings(options?: ReadCallOptions) {
-      return requestJson(
-        context,
-        '/api/me/notification-settings',
-        notificationSettingsSchema,
-        signalRequestOptions(options),
-      );
-    },
-    updateNotificationSettings(
-      input: NotificationSettings,
-      options?: ReadCallOptions,
-    ) {
-      return requestJson(
-        context,
-        '/api/me/notification-settings',
-        notificationSettingsSchema,
-        {
-          method: 'PUT',
-          body: parseRequest(notificationSettingsSchema, input),
-          ...signalRequestOptions(options),
-        },
-      );
-    },
     getContacts(options?: ReadCallOptions) {
       return requestJson(
         context,
@@ -428,59 +259,6 @@ export function createCommerceClient(context: RequestContext) {
           ...signalRequestOptions(options),
         },
       );
-    },
-    listFavorites(query: PaginationQueryInput = {}, options?: ReadCallOptions) {
-      return requestJson(
-        context,
-        '/api/me/favorites',
-        portfolioWorksResponseSchema,
-        {
-          query: parseRequest(paginationQuerySchema, query),
-          ...signalRequestOptions(options),
-        },
-      );
-    },
-    addFavorite(productId: string) {
-      return requestEmpty(context, `/api/works/${productId}/favorite`, {
-        method: 'PUT',
-      });
-    },
-    removeFavorite(productId: string) {
-      return requestEmpty(context, `/api/works/${productId}/favorite`, {
-        method: 'DELETE',
-      });
-    },
-    banUser(id: string, input: AdminReasonRequest) {
-      return requestJson(
-        context,
-        `/api/admin/users/${id}/ban`,
-        adminUserStatusResponseSchema,
-        {
-          method: 'POST',
-          body: parseRequest(adminOrderReasonRequestSchema, input),
-        },
-      );
-    },
-    getAdminHealth(options?: ReadCallOptions) {
-      return requestJson(
-        context,
-        '/api/admin/health',
-        adminHealthSchema,
-        signalRequestOptions(options),
-      );
-    },
-    retryFailedNotifications() {
-      return requestJson(
-        context,
-        '/api/admin/notifications/retry-failed',
-        notificationRetryResponseSchema,
-        { method: 'POST' },
-      );
-    },
-    runTick() {
-      return requestJson(context, '/api/internal/tick', tickResultSchema, {
-        method: 'POST',
-      });
     },
   };
 }

@@ -16,38 +16,38 @@ import type { AttemptResult } from './use-lot-actions';
 const REFRESH_ORDER = new Set([
   'ORDER_TRANSITION_NOT_ALLOWED',
   'LISTING_CHANGED',
-  'NO_NEXT_BIDDER',
   'PRODUCT_IN_SALE',
   'conflict',
 ]);
 
 export function useOrderCommands(publicId: string, workPublicId: string) {
   const api = useApiClient();
-  const accept = useOrderWrite(publicId, workPublicId, () =>
-    api.commerce.acceptOrder(publicId),
-  );
-  const decline = useOrderWrite(publicId, workPublicId, () =>
-    api.commerce.declineOrder(publicId),
-  );
   const complete = useOrderWrite(publicId, workPublicId, () =>
     api.commerce.completeOrder(publicId),
   );
-  const fail = useOrderWrite(publicId, workPublicId, (input: FailOrderRequest) =>
-    api.commerce.failOrder(publicId, input),
+  const fail = useOrderWrite(
+    publicId,
+    workPublicId,
+    (input: FailOrderRequest) => api.commerce.failOrder(publicId, input),
   );
   const note = useOrderWrite(publicId, workPublicId, (text: string) =>
     api.commerce.updateOrderNote(publicId, { note: text }),
   );
-  const offerNext = useOrderWrite(publicId, workPublicId, () =>
-    api.commerce.offerNextOrder(publicId),
-  );
   const report = useOrderWrite(
     publicId,
     workPublicId,
-    (input: { reason: 'NO_CONTACT' | 'TERMS_CHANGED' | 'NOT_AS_DESCRIBED' | 'NOT_HANDED_OVER' | 'FRAUD' | 'OTHER'; text?: string }) =>
-      api.commerce.createOrderReport(publicId, input),
+    (input: {
+      reason:
+        | 'NO_CONTACT'
+        | 'TERMS_CHANGED'
+        | 'NOT_AS_DESCRIBED'
+        | 'NOT_HANDED_OVER'
+        | 'FRAUD'
+        | 'OTHER';
+      text?: string;
+    }) => api.commerce.createOrderReport(publicId, input),
   );
-  return { accept, decline, complete, fail, note, offerNext, report };
+  return { complete, fail, note, report };
 }
 
 function useOrderWrite<TInput, TValue extends OrderDetail | { id: string }>(
@@ -62,7 +62,9 @@ function useOrderWrite<TInput, TValue extends OrderDetail | { id: string }>(
   const generation = useRef(0);
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; };
+    return () => {
+      mounted.current = false;
+    };
   }, []);
   const viewerId = useRef<string | null>(null);
   const orderId = useRef(publicId);
@@ -75,19 +77,34 @@ function useOrderWrite<TInput, TValue extends OrderDetail | { id: string }>(
     generation: number;
   } | null>(null);
   const nextViewer = auth.user?.id ?? null;
-  if (viewerId.current !== nextViewer || orderId.current !== publicId || workId.current !== workPublicId) generation.current += 1;
+  if (
+    viewerId.current !== nextViewer ||
+    orderId.current !== publicId ||
+    workId.current !== workPublicId
+  )
+    generation.current += 1;
   viewerId.current = nextViewer;
   orderId.current = publicId;
   workId.current = workPublicId;
   function owned(captured: NonNullable<typeof inflight.current>) {
-    return mounted.current && captured.generation === generation.current &&
+    return (
+      mounted.current &&
+      captured.generation === generation.current &&
       owns(captured, viewerId.current, orderId.current, workId.current) &&
-      canWritePrivateCache(queryClient, captured.epoch);
+      canWritePrivateCache(queryClient, captured.epoch)
+    );
   }
   const mutation = useMutation({
-    mutationFn: async ({ input, captured }: { input: TInput; captured: NonNullable<typeof inflight.current> }) => {
+    mutationFn: async ({
+      input,
+      captured,
+    }: {
+      input: TInput;
+      captured: NonNullable<typeof inflight.current>;
+    }) => {
       inflight.current = captured;
-      if (!owned(captured)) throw new Error('Order operation is no longer current');
+      if (!owned(captured))
+        throw new Error('Order operation is no longer current');
       const value = await run(input);
       return { value, captured };
     },
@@ -98,18 +115,19 @@ function useOrderWrite<TInput, TValue extends OrderDetail | { id: string }>(
       void queryClient.invalidateQueries({
         queryKey: commerceKeys.order(captured.publicId),
       });
-      void queryClient.invalidateQueries({ queryKey: commerceKeys.attention() });
     },
     onSuccess: (data) => {
       if (!owned(data.captured)) return;
       if ('status' in data.value && 'publicId' in data.value) {
-        queryClient.setQueryData(commerceKeys.order(data.value.publicId), data.value);
+        queryClient.setQueryData(
+          commerceKeys.order(data.value.publicId),
+          data.value,
+        );
       }
       void queryClient.invalidateQueries({
         queryKey: commerceKeys.order(data.captured.publicId),
       });
       void queryClient.invalidateQueries({ queryKey: ['user', 'orders'] });
-      void queryClient.invalidateQueries({ queryKey: commerceKeys.attention() });
       void invalidateWorkSurfaces(queryClient, {
         publicId: data.captured.workPublicId,
       });
@@ -120,13 +138,16 @@ function useOrderWrite<TInput, TValue extends OrderDetail | { id: string }>(
     error: mutation.error,
     submit: (input: TInput): Promise<AttemptResult<TValue | null>> =>
       send(gate, Boolean(publicId), async () => {
-        const data = await mutation.mutateAsync({ input, captured: {
-          epoch: currentAuthEpoch(queryClient),
-          generation: generation.current,
-          viewerId: viewerId.current,
-          publicId: orderId.current,
-          workPublicId: workId.current,
-        } });
+        const data = await mutation.mutateAsync({
+          input,
+          captured: {
+            epoch: currentAuthEpoch(queryClient),
+            generation: generation.current,
+            viewerId: viewerId.current,
+            publicId: orderId.current,
+            workPublicId: workId.current,
+          },
+        });
         const applied = owned(data.captured);
         return applied ? data.value : null;
       }),

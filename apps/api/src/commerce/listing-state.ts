@@ -1,63 +1,62 @@
 import {
-  EFFECTIVE_LISTING_STATES,
+  ApiErrorCode,
+  COMMERCE_LIMITS,
+  type CreateListingRequest,
   type ListingStatus,
-  type ListingType,
 } from '@bidplace/contracts';
-
-export type EffectiveListingState = (typeof EFFECTIVE_LISTING_STATES)[number];
+import { AppException } from '../core/errors';
 
 export const OPEN_LISTING_STATUSES = ['SCHEDULED', 'LIVE'] as const;
-
-export function authorCancelWhere(listing: { type: ListingType }): {
-  statuses: typeof OPEN_LISTING_STATUSES;
-  bidCount: 0 | null;
-} {
-  return {
-    statuses: OPEN_LISTING_STATUSES,
-    bidCount: listing.type === 'AUCTION' ? 0 : null,
-  };
+// A delayed tick has not created a buyer obligation on a zero-bid lot. Once
+// any bid exists (even if later voided), withdrawal instead requires moderation.
+export function authorMayWithdraw(
+  status: ListingStatus,
+  hasBidHistory: boolean,
+) {
+  return (status === 'SCHEDULED' || status === 'LIVE') && !hasBidHistory;
 }
-
+export type EffectiveListingState = ListingStatus | 'AWAITING_CLOSE';
+type ClockFields = {
+  status: ListingStatus;
+  startsAt: Date;
+  endsAt: Date | null;
+};
 export function effectiveListingState(
-  listing: { status: ListingStatus; startsAt: Date; endsAt: Date | null },
+  listing: ClockFields,
   now: Date,
 ): EffectiveListingState {
-  if (listing.status === 'CANCELLED') return 'CANCELLED';
-  if (listing.status === 'ENDED') return 'ENDED';
-  const started = listing.startsAt.getTime() <= now.getTime();
-  const due =
-    listing.endsAt !== null && listing.endsAt.getTime() <= now.getTime();
-  if (started && due) return 'AWAITING_CLOSE';
-  if (started) return 'LIVE';
-  return 'SCHEDULED';
+  if (listing.status === 'CANCELLED' || listing.status === 'ENDED')
+    return listing.status;
+  if (listing.startsAt > now) return 'SCHEDULED';
+  if (listing.endsAt && listing.endsAt <= now) return 'AWAITING_CLOSE';
+  return 'LIVE';
 }
 
-export function canPurchaseFixed(
-  listing: {
-    type: ListingType;
-    status: ListingStatus;
-    startsAt: Date;
-    endsAt: Date | null;
-  },
-  now: Date,
-): boolean {
-  return (
-    listing.type === 'FIXED' && effectiveListingState(listing, now) === 'LIVE'
-  );
-}
-
-export function canAuthorCancel(
-  listing: { type: ListingType; status: ListingStatus; bidCount: number },
-  now: Date,
-): boolean {
-  if (!Number.isFinite(now.getTime())) return false;
+const DAY_MS = 86_400_000;
+export function listingSchedule(input: CreateListingRequest, now: Date) {
+  if (input.type === 'FIXED')
+    return { status: 'LIVE', startsAt: now, endsAt: null } as const;
+  if (input.startMode === 'now')
+    return {
+      status: 'LIVE',
+      startsAt: now,
+      endsAt: new Date(+now + input.durationDays * DAY_MS),
+    } as const;
+  const start = new Date(input.startsAt);
+  const end = new Date(input.endsAt);
+  const duration = +end - +start;
   if (
-    !(OPEN_LISTING_STATUSES as readonly ListingStatus[]).includes(
-      listing.status,
+    +start <= +now ||
+    +start > +now + COMMERCE_LIMITS.scheduleMaxDays * DAY_MS ||
+    !(
+      duration >= COMMERCE_LIMITS.auctionMinDays * DAY_MS &&
+      duration <= COMMERCE_LIMITS.auctionMaxDays * DAY_MS
     )
-  ) {
-    return false;
-  }
-  if (listing.type === 'AUCTION' && listing.bidCount > 0) return false;
-  return true;
+  )
+    throw new AppException({
+      status: 400,
+      code: ApiErrorCode.VALIDATION_ERROR,
+      message: 'Invalid auction schedule',
+    });
+  return { status: 'SCHEDULED', startsAt: start, endsAt: end } as const;
 }
