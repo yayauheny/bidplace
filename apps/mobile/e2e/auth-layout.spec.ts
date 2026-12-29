@@ -1120,7 +1120,11 @@ test('nickname suggestions check availability only on explicit Next', async ({
       iconSlot: rect(iconSlot),
       iconColor: icon ? getComputedStyle(icon).color : null,
       pathStroke: path ? getComputedStyle(path).stroke : null,
-      pathStrokeWidth: path ? getComputedStyle(path).strokeWidth : null,
+      // Computed stroke-width uses viewBox units, not rendered CSS pixels.
+      pathStrokeWidthPx: path && icon
+        ? Number.parseFloat(getComputedStyle(path).strokeWidth) *
+          (icon.getBoundingClientRect().width / icon.viewBox.baseVal.width)
+        : null,
     };
   });
   expect(fieldGeometry.shell).not.toBeNull();
@@ -1136,10 +1140,7 @@ test('nickname suggestions check availability only on explicit Next', async ({
   expect(fieldGeometry.input!.x - fieldGeometry.shell!.x).toBeCloseTo(39, 1);
   expect(fieldGeometry.iconColor).toBe('rgb(133, 133, 133)');
   expect(fieldGeometry.pathStroke).toBe('rgb(133, 133, 133)');
-  expect(Number.parseFloat(fieldGeometry.pathStrokeWidth ?? '')).toBeCloseTo(
-    1.13,
-    2,
-  );
+  expect(fieldGeometry.pathStrokeWidthPx).toBeCloseTo(1.3, 2);
   const mappedGeometry = {
     title: await page
       .getByText('Выберите имя пользователя', { exact: true })
