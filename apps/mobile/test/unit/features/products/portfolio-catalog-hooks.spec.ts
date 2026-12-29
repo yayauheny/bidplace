@@ -12,7 +12,11 @@ import { usePortfolioWorks } from '../../../../src/features/products/use-portfol
 import { type PortfolioWorksRouteState } from '../../../../src/features/products/portfolio-works-query';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-const transport = vi.hoisted(() => ({ fetch: vi.fn<typeof fetch>() }));
+type CatalogFetch = (
+  input: RequestInfo | URL,
+  init?: RequestInit,
+) => Promise<Response>;
+const transport = vi.hoisted(() => ({ fetch: vi.fn<CatalogFetch>() }));
 vi.mock('../../../../src/lib/api', () => ({
   createMobileApiClient: () =>
     createApiClient({
