@@ -477,6 +477,13 @@ test('current author and work: save, resume, return, publish and safely withdraw
       );
     });
     await test.step('Only a moderator can find the pending work; a decision survives a mobile-to-desktop resize', async () => {
+      await page.goto(`/products/${workId}?flow=creation&step=1`);
+      await expect(
+        page.getByText('Статус предмета', { exact: true }),
+      ).toBeVisible();
+      await expect(button(page, 'Обновить')).toBeVisible();
+      await expect(button(page, 'Отправить на модерацию')).toHaveCount(0);
+      await expect(button(page, '1. О работе')).toHaveCount(0);
       // Navigation exercises the real queue, not a pre-computed detail URL.
       const detailPath = `/api/admin/products/${workId}`;
       expect([401, 403]).toContain(
