@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { ApiErrorCode } from '@bidplace/contracts';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthAbuseService, AuthAbuseStore, DisposableEmailList, RateLimitService } from '../../src/antifraud';
-import { syntheticServerEnv } from '../../src/core/config/synthetic-server-env';
+import { syntheticServerEnv } from '../support/synthetic-server-env';
 import type { PrismaService } from '../../src/core/database';
 import { TickService } from '../../src/core/tick/tick.service';
 import { SystemClock } from '../../src/core/time';

@@ -9,7 +9,7 @@ import {
 import { PasswordHasherService } from '../../src/auth/password-hasher.service';
 import { AuthService } from '../../src/auth/auth.service';
 import type { ServerEnv } from '../../src/core/config';
-import { syntheticServerEnv } from '../../src/core/config/synthetic-server-env';
+import { syntheticServerEnv } from '../support/synthetic-server-env';
 import type { PrismaService } from '../../src/core/database';
 import { MailTransport, type MailMessage } from '../../src/core/mail';
 import { OtpService } from '../../src/otp/otp.service';

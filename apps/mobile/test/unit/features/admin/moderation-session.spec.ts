@@ -7,7 +7,7 @@ import {
   authKeys,
   replaceAuthenticatedSession,
 } from '../../../../src/lib/query-cache';
-import { flush, setInput, waitFor } from '../../../../src/testing/dom';
+import { flush, setInput, waitFor } from '../../../support/dom';
 import { AdminModerationScreen } from '../../../../src/features/admin/admin-moderation-screen';
 import { AdminModerationDetail } from '../../../../src/features/admin/admin-moderation-detail';
 

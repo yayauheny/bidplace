@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApiClient } from '@bidplace/api-client';
 import { ApiProvider } from '../../../../src/providers/api-provider';
-import { flush, waitFor } from '../../../../src/testing/dom';
+import { flush, waitFor } from '../../../support/dom';
 import { usePortfolioAuthors } from '../../../../src/features/sellers/use-portfolio-authors';
 import { type PortfolioAuthorsRouteState } from '../../../../src/features/sellers/portfolio-authors-query';
 import { usePortfolioWorks } from '../../../../src/features/products/use-portfolio-works';

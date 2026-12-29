@@ -9,14 +9,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SellerProfile } from '@bidplace/contracts';
 import { ApiClientError } from '@bidplace/api-client';
 
-import '../../../../src/testing/author-application-mocks';
+import '../../../support/author-application-mocks';
 
 import {
   flush,
   inputValue,
   setInput,
   waitFor,
-} from '../../../../src/testing/dom';
+} from '../../../support/dom';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 

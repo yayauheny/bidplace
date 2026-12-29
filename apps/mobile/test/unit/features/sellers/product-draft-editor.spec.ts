@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Product } from '@bidplace/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { flush, waitFor } from '../../../../src/testing/dom';
+import { flush, waitFor } from '../../../support/dom';
 import {
   authKeys,
   ownerWorkKeys,

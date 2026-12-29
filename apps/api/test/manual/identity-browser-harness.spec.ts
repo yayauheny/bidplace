@@ -13,7 +13,7 @@ import { PasswordResetModule } from '../../src/password-reset/password-reset.mod
 import { configureHttpApp } from '../../src/bootstrap';
 import { PasswordHasherService } from '../../src/auth/password-hasher.service';
 import { ServerEnvModule } from '../../src/core/config';
-import { syntheticServerEnv } from '../../src/core/config/synthetic-server-env';
+import { syntheticServerEnv } from '../support/synthetic-server-env';
 import { ApiExceptionFilter } from '../../src/core/errors';
 import { TickService } from '../../src/core/tick/tick.service';
 import { createIntegrationDatabaseContext } from '../integration/test-database';

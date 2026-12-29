@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UnauthorizedException } from '@nestjs/common';
-import { syntheticServerEnv } from '../../../src/core/config/synthetic-server-env';
+import { syntheticServerEnv } from '../../support/synthetic-server-env';
 import {
   SessionService,
   type SessionRequest,

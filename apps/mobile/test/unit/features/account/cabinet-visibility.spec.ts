@@ -12,7 +12,7 @@ import {
   ownerWorkKeys,
   replaceAuthenticatedSession,
 } from '../../../../src/lib/query-cache';
-import { flush, waitFor } from '../../../../src/testing/dom';
+import { flush, waitFor } from '../../../support/dom';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const api = vi.hoisted(() => ({

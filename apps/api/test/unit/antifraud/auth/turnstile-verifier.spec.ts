@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   syntheticProductionServerEnv,
   syntheticServerEnv,
-} from '../../../../src/core/config/synthetic-server-env';
+} from '../../../support/synthetic-server-env';
 import {
   CloudflareTurnstileVerifier,
   ScriptedTurnstileVerifier,

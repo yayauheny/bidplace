@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useTradeRulesGate } from '../../../../src/features/commerce/use-trade-rules-gate';
 import { authKeys, advanceAuthEpoch } from '../../../../src/lib/query-cache';
-import { waitFor } from '../../../../src/testing/dom';
+import { waitFor } from '../../../support/dom';
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const state = vi.hoisted(() => ({
   get: vi.fn(),

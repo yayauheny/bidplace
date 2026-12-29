@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { authAbuseConfig, delayAfter, normalizeEmail, utcDayEnd, utcMonthEnd } from '../../../../src/antifraud';
-import { syntheticServerEnv } from '../../../../src/core/config/synthetic-server-env';
+import { syntheticServerEnv } from '../../../support/synthetic-server-env';
 
 describe('auth abuse policy', () => {
   it('uses configured delays and saturates rather than overflowing', () => {

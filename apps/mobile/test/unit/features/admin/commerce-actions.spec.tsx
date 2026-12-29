@@ -7,7 +7,7 @@ import {
   commerceKeys,
   replaceAuthenticatedSession,
 } from '../../../../src/lib/query-cache';
-import { setInput, waitFor } from '../../../../src/testing/dom';
+import { setInput, waitFor } from '../../../support/dom';
 import { AdminCommerceScreen } from '../../../../src/features/admin/admin-commerce-screen';
 import { AdminRemoveListing } from '../../../../src/features/admin/AdminRemoveListing';
 

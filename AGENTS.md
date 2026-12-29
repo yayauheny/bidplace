@@ -57,6 +57,7 @@ The launch contract is the simplified [DB-first MVP baseline](docs/launch/MVP-BA
 
 ## Verification and completion
 
+- Keep unit specs in mirrored `apps/api/test/unit` and `apps/mobile/test/unit` directories and test-only helpers in `test/support`; do not place specs or fixtures in runtime `src`.
 - Verify behavior changes with meaningful checks, extending existing owner specs for uncovered contracts. Prefer unit checks; use integration/e2e for DB/network/permissions/transactions and rendered/manual checks for decorative geometry. No test file per bug or implementation-mirroring tests; use parameterization when clearer.
 - Preserve session, permission, concurrency, saving and integrity regressions. Remove obsolete diagnostics/duplicate cases only after checking consumers. Never relax assertions/goldens/thresholds/retries/timeouts for unexplained failures.
 - Run relevant typecheck, lint without auto-fix, tests and builds for the affected dependency graph (Turbo filters where possible). Broaden/repeat only for new changes/failures/unresolved concerns. Documentation-only work requires `pnpm docs:link-check` and `git diff --check`; unchanged runtime needs no full build.

@@ -48,7 +48,7 @@ vi.mock('../../../src/components/layout/PageScrollView', () => ({
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
-import { waitFor } from '../../../src/testing/dom';
+import { waitFor } from '../../support/dom';
 
 const categoryId = '3c03a90b-4e8e-4a3c-8f5f-7cf4f7f3d7d1';
 const productId = '11111111-1111-4111-8111-111111111111';

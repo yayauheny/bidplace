@@ -4,7 +4,7 @@ import { ApiErrorCode } from '@bidplace/contracts';
 import {
   syntheticProductionServerEnv,
   syntheticServerEnv,
-} from '../../../src/core/config/synthetic-server-env';
+} from '../../support/synthetic-server-env';
 import { AuthController } from '../../../src/auth/auth.controller';
 
 const sessions = {

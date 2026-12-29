@@ -70,11 +70,11 @@ module.exports = {
     {
       // Grandfathered debt: ratchet allowlist, removed wave by wave.
       files: [
-        'src/features/sellers/author-cabinet-work-cache.spec.ts',
+        'test/unit/features/sellers/author-cabinet-work-cache.spec.ts',
         'src/components/layout/AuthViewport.tsx',
-        'src/features/sellers/product-draft-submit-lifecycle.spec.ts',
-        'src/features/sellers/product-draft-save-race.spec.ts',
-        'src/features/sellers/product-draft-route-guard.spec.ts',
+        'test/unit/features/sellers/product-draft-submit-lifecycle.spec.ts',
+        'test/unit/features/sellers/product-draft-save-race.spec.ts',
+        'test/unit/features/sellers/product-draft-route-guard.spec.ts',
         'src/features/sellers/product-draft-screen.tsx',
         'src/features/search/search-overlay-surface.tsx',
       ],

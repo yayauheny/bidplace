@@ -48,8 +48,8 @@ test('auth CI selectors cover the migrated suites and use an explicit isolated d
   assert.ok(authStep);
   assert.match(authStep, /if: github\.event_name == 'pull_request' && github\.event\.pull_request\.draft == true\s*\n/);
   assert.doesNotMatch(authStep, /head_ref/);
-  for (const selector of ['test/unit/auth', 'test/unit/antifraud', 'test/unit/core/config', 'src/features/auth', 'test/unit/features/auth',
-    'auth-provider-logout.spec.ts', 'auth-provider-refresh.spec.ts', 'unauthorized-session-recovery.spec.ts'])
+  for (const selector of ['test/unit/auth', 'test/unit/antifraud', 'test/unit/core/config', 'test/unit/features/auth',
+    'auth-provider-logout.spec.ts', 'auth-provider-refresh.spec.ts', 'unauthorized-session-recovery.spec.ts', 'browser-history-guard.spec.ts'])
     assert.ok(authStep.includes(selector), `Missing auth regression selector: ${selector}`);
 });
 
@@ -83,6 +83,21 @@ test('work editor CI selects actual current API suites and the current mobile ed
     await readFile(resolve(root, 'apps/mobile', file));
   }
   assert.doesNotMatch(workflow, /src\/images\/images\.service\.spec\.ts|product-catalog-term-sheet\.spec\.ts|product-draft-save-race\.spec\.ts|AdminWorkCatalogProposals\.spec\.ts/);
+});
+
+test('draft CI exercises current commerce checks from the separate test tree', async () => {
+  const workflow = await readFile(resolve(root, '.github/workflows/verify.yml'), 'utf8');
+  const step = workflow.split('      - name: Commerce regression tests for draft PR')[1]?.split('      - name: ')[0];
+  assert.ok(step);
+  assert.match(step, /github\.event\.pull_request\.draft == true/);
+  assert.match(step, /test\/unit\/commerce/);
+  assert.match(step, /test\/unit\/features\/commerce/);
+  for (const file of ['commerce-bids', 'commerce-races', 'commerce-orders']) {
+    const selector = `test/integration/${file}.integration.spec.ts`;
+    assert.ok(step.includes(selector));
+    await readFile(resolve(root, 'apps/api', selector));
+  }
+  assert.doesNotMatch(workflow, /src\/features\/(?:auth|sellers|admin)\s/);
 });
 
 test('manual production deploy accepts main and configures the same Workers CI branch', async () => {

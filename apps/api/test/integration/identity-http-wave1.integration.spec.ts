@@ -28,7 +28,7 @@ import { assertCurrentTradeRules } from '../../src/auth/legal-acceptance';
 import { readPublishedTradeRules } from '../../src/auth/legal-documents';
 import { configureHttpApp } from '../../src/bootstrap';
 import { ServerEnvModule } from '../../src/core/config';
-import { syntheticServerEnv } from '../../src/core/config/synthetic-server-env';
+import { syntheticServerEnv } from '../support/synthetic-server-env';
 import { MailTransport } from '../../src/core/mail';
 import { ApiExceptionFilter } from '../../src/core/errors';
 import {

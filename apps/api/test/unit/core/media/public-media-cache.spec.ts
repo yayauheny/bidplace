@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { syntheticServerEnv } from '../../../../src/core/config/synthetic-server-env';
+import { syntheticServerEnv } from '../../../support/synthetic-server-env';
 import {
   CloudflarePublicMediaCache,
   publicMediaUrl,

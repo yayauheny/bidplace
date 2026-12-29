@@ -3,7 +3,7 @@ import { NestFactory } from '@nestjs/core';
 import type { INestApplication } from '@nestjs/common';
 
 import { configureHttpApp } from '../../src/bootstrap';
-import { syntheticServerEnv } from '../../src/core/config/synthetic-server-env';
+import { syntheticServerEnv } from '../support/synthetic-server-env';
 
 export type HttpTestApp = {
   app: INestApplication;

@@ -8,7 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PublicLot } from '@bidplace/contracts';
 
-import { flush, waitFor } from '../../../../src/testing/dom';
+import { flush, waitFor } from '../../../support/dom';
 import { commerceKeys } from '../../../../src/lib/query-cache';
 import { ThemeProvider } from '../../../../src/providers/theme-provider';
 import { LotPanel } from '../../../../src/features/commerce/LotPanel';

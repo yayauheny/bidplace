@@ -14,7 +14,7 @@ vi.mock('../../../src/antifraud', () => ({
 }));
 vi.mock('@bidplace/database', () => ({ Prisma: {}, PrismaClient: class {} }));
 import { PasswordResetService } from '../../../src/password-reset/password-reset.service';
-import { syntheticServerEnv } from '../../../src/core/config/synthetic-server-env';
+import { syntheticServerEnv } from '../../support/synthetic-server-env';
 
 const userId = 'account';
 const email = 'person@example.invalid';

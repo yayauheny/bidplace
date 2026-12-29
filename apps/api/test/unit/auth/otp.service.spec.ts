@@ -15,7 +15,7 @@ vi.mock('../../../src/antifraud', () => ({
 }));
 vi.mock('@bidplace/database', () => ({ Prisma: {}, PrismaClient: class {} }));
 import { OtpService } from '../../../src/otp/otp.service';
-import { syntheticServerEnv } from '../../../src/core/config/synthetic-server-env';
+import { syntheticServerEnv } from '../../support/synthetic-server-env';
 
 const auth = {
   sub: 'account',

@@ -26,7 +26,7 @@ import { SERVER_ENV, loadServerEnv } from '../../../../src/core/config/env';
 import {
   syntheticProductionServerEnv,
   syntheticServerEnv,
-} from '../../../../src/core/config/synthetic-server-env';
+} from '../../../support/synthetic-server-env';
 
 const directories: string[] = [];
 

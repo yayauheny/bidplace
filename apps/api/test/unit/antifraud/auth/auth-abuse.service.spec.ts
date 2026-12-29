@@ -1,7 +1,7 @@
 import { ApiErrorCode } from '@bidplace/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import { AuthAbuseService, type AuthAbuseStore, DisposableEmailList } from '../../../../src/antifraud';
-import { syntheticServerEnv } from '../../../../src/core/config/synthetic-server-env';
+import { syntheticServerEnv } from '../../../support/synthetic-server-env';
 
 function setup() {
   const verify = vi.fn().mockResolvedValue({ outcome: 'accepted' });
