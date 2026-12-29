@@ -136,16 +136,16 @@ afterEach(() => {
 });
 
 describe('AuthProvider initial protected destination', () => {
-  it('resumes the verification redirect when web history commits the protected destination after render', async () => {
+  it('resumes the verification redirect when web history commits the protected destination after render', () => {
     const queryClient = createAppQueryClient();
     const unverified = { ...user, emailVerifiedAt: null };
-    harness.me.mockResolvedValue({ user: unverified });
+    // This regression starts after sign-in. Only the history write may wake the gate.
+    queryClient.setQueryData(authKeys.session, unverified);
     harness.pathname = '/profile';
     harness.segments = ['(seller)', 'profile'];
     const view = mount(queryClient, '(seller)', '/login');
     try {
-      await flush();
-      expect(queryClient.getQueryData(authKeys.session)).toEqual(unverified);
+      expect(harness.me).not.toHaveBeenCalled();
       expect(view.container.querySelector('[data-redirect]')).toBeNull();
       expect(view.container.textContent).not.toContain('private-cabinet');
       // Expo commits its soft navigation to history after mounting the layout.
