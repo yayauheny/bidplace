@@ -4,7 +4,7 @@ import { ProtectedRoute } from '../../components/shared/protected-route';
 
 export default function AdminLayout() {
   return (
-    <ProtectedRoute requireAdmin>
+    <ProtectedRoute ownerSegment="(admin)" requireAdmin>
       <Stack screenOptions={{ headerShown: false }} />
     </ProtectedRoute>
   );

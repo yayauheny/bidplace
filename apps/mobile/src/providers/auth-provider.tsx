@@ -22,7 +22,7 @@ import {
   type QueryClient,
 } from '@tanstack/react-query';
 
-import { shouldClearSessionForError } from '../errors';
+import { logInfrastructureError, shouldClearSessionForError } from '../errors';
 import { useApiClient } from './api-provider';
 import { SessionBindingContext } from './session-binding-context';
 import { announceSessionChange, observeSessionChanges } from '../lib/auth-session-sync';
@@ -64,7 +64,7 @@ type AuthContextValue = {
     input: RegisterRequest,
     options?: AuthCallOptions,
   ) => Promise<AuthSessionResponse>;
-  readonly logout: () => Promise<void>;
+  readonly logout: (beforeRetirement?: () => void) => Promise<void>;
   readonly refreshSession: (options?: RefreshSessionOptions) => Promise<User | null>;
   readonly clearSession: () => void;
 };
@@ -458,7 +458,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           releaseAuthWrite(authWrite, flight);
         }
       },
-      logout: async () => {
+      logout: async (beforeRetirement) => {
         // Local draft writes belong to the session being left: retire their
         // lease before any network work so a write scheduled or executed
         // during the logout cannot land in storage. The next session issues
@@ -480,11 +480,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           } catch (error) {
             failure = error;
           }
+          const aborted =
+            typeof failure === 'object' &&
+            failure !== null &&
+            'name' in failure &&
+            failure.name === 'AbortError';
           if (!authWriteIsCurrent(authWrite, flight, queryClient)) {
-            if (failure instanceof Error && failure.name === 'AbortError')
-              throw failure;
+            if (aborted) throw failure;
             throw abortError();
           }
+          // Request the explicit account exit while its initiating screen still
+          // owns the current session. Publishing the anonymous session first
+          // lets a stale protected layout enqueue its own login redirect.
+          // The server attempt and flight check above have already completed;
+          // local retirement starts immediately afterwards in the same turn.
+          if (
+            !aborted &&
+            !(
+              failure instanceof ApiClientError &&
+              failure.code === ApiErrorCode.SESSION_CHANGED
+            )
+          ) {
+            try {
+              beforeRetirement?.();
+            } catch (error) {
+              // Navigation failure must never prevent session retirement.
+              logInfrastructureError(error, 'account-logout');
+            }
+          }
+          assertAuthWriteCurrent(authWrite, flight, queryClient);
           await trackInstall(flight, () =>
             clearAuthenticatedSession(queryClient),
           );

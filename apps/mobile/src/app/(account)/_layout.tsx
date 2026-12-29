@@ -6,7 +6,7 @@ import { ProtectedRoute } from '../../components/shared/protected-route';
 // требуется только у (seller) — редактор и work flows не переопределяются.
 export default function AccountLayout() {
   return (
-    <ProtectedRoute>
+    <ProtectedRoute ownerSegment="(account)">
       <Stack screenOptions={{ headerShown: false }} />
     </ProtectedRoute>
   );

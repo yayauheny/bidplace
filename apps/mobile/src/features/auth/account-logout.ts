@@ -5,29 +5,18 @@ import { logInfrastructureError } from '../../errors';
 import { clearAccountFormDrafts } from '../../lib/local-form-draft';
 import { useAuth } from '../../providers/auth-provider';
 
-function isAbortError(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'name' in error &&
-    error.name === 'AbortError'
-  );
-}
-
 export async function completeAccountLogout(input: {
-  logout: () => Promise<void>;
+  logout: (beforeRetirement: () => void) => Promise<void>;
   replaceHome: () => void;
   canLeave?: () => boolean;
 }): Promise<void> {
-  let aborted = false;
   try {
-    await input.logout();
+    await input.logout(() => {
+      if (!input.canLeave || input.canLeave()) input.replaceHome();
+    });
   } catch (error) {
     logInfrastructureError(error, 'account-logout');
-    aborted = isAbortError(error);
   }
-  if (aborted || (input.canLeave && !input.canLeave())) return;
-  input.replaceHome();
 }
 
 export function useAccountLogout() {
@@ -57,7 +46,7 @@ export function useAccountLogout() {
     if (auth.user?.id) clearAccountFormDrafts(auth.user.id);
     try {
       await completeAccountLogout({
-        logout: () => auth.logout(),
+        logout: auth.logout,
         replaceHome: () => {
           router.replace('/');
         },

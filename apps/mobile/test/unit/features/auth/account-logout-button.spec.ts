@@ -19,7 +19,8 @@ const harness = vi.hoisted(() => ({
 
 vi.mock('react-native', () => ({
   Platform: { OS: 'web' },
-  View: ({ children }: { children?: ReactNode }) => createElement('div', null, children),
+  View: ({ children }: { children?: ReactNode }) =>
+    createElement('div', null, children),
 }));
 
 vi.mock('../../../../src/components/ui', () => ({
@@ -48,10 +49,26 @@ vi.mock('../../../../src/components/ui', () => ({
 vi.mock('../../../../src/providers/auth-provider', () => ({
   useAuth: () => ({
     isAuthenticated: harness.isAuthenticated,
-    logout: harness.logout,
-    user: harness.isAuthenticated
-      ? { email: 'author@example.com' }
-      : null,
+    // AuthProvider calls the navigation callback immediately before retirement,
+    // not after its session update has unmounted the initiating screen.
+    logout: async (beforeRetirement: () => void) => {
+      try {
+        await harness.logout();
+      } catch (error) {
+        if (
+          !(
+            typeof error === 'object' &&
+            error !== null &&
+            'name' in error &&
+            error.name === 'AbortError'
+          )
+        )
+          beforeRetirement();
+        throw error;
+      }
+      beforeRetirement();
+    },
+    user: harness.isAuthenticated ? { email: 'author@example.com' } : null,
   }),
 }));
 
@@ -171,7 +188,9 @@ describe('AccountLogoutButton', () => {
 
   it('releases the account button after an aborted logout and allows the current one', async () => {
     harness.logout
-      .mockRejectedValueOnce(new DOMException('The operation was aborted', 'AbortError'))
+      .mockRejectedValueOnce(
+        new DOMException('The operation was aborted', 'AbortError'),
+      )
       .mockResolvedValueOnce(undefined);
     const view = mount(createElement(AccountLogoutButton));
     click(view.container, 'Выйти');
@@ -218,7 +237,9 @@ describe('AccountLogoutButton', () => {
           finish = resolve;
         }),
     );
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const errors = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
     const view = mount(createElement(AccountLogoutButton));
     click(view.container, 'Выйти');
     view.unmount();

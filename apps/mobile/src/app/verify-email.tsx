@@ -8,7 +8,9 @@ import { useAuth } from '../providers/auth-provider';
 
 function VerifyEmailScreen() {
   const auth = useAuth();
-  const { redirectTo } = useLocalSearchParams<{ redirectTo?: string | string[] }>();
+  const { redirectTo } = useLocalSearchParams<{
+    redirectTo?: string | string[];
+  }>();
   const safeRedirect = getSafeRedirect(redirectTo);
 
   if (auth.user?.emailVerifiedAt) {
@@ -29,7 +31,7 @@ function VerifyEmailScreen() {
 
 export default function VerifyEmailRoute() {
   return (
-    <ProtectedRoute>
+    <ProtectedRoute ownerSegment="verify-email">
       <VerifyEmailScreen />
     </ProtectedRoute>
   );

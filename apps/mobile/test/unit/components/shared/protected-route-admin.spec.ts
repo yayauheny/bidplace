@@ -31,7 +31,7 @@ vi.mock('expo-router', () => ({
     }),
   usePathname: () => '/admin/commerce',
   useGlobalSearchParams: () => ({}),
-  useSegments: () => ['admin', 'commerce'],
+  useSegments: () => ['(admin)', 'admin', 'commerce'],
 }));
 
 vi.mock('../../../../src/components/layout', () => ({
@@ -55,15 +55,18 @@ describe('admin route gate', () => {
     root = null;
     container = null;
     auth.canModerate = false;
+    window.history.replaceState(null, '', '/');
   });
 
   function mount() {
+    window.history.replaceState(null, '', '/admin/commerce');
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
     act(() => {
       root?.render(
         createElement(ProtectedRoute, {
+          ownerSegment: '(admin)',
           requireAdmin: true,
           children: createElement('div', null, 'commerce-admin'),
         }),
@@ -73,9 +76,11 @@ describe('admin route gate', () => {
 
   it('sends a signed-in non-admin away from the commerce screen', () => {
     mount();
-    expect(container?.querySelector('[data-redirect]')?.getAttribute('data-redirect')).toBe(
-      '/',
-    );
+    expect(
+      container
+        ?.querySelector('[data-redirect]')
+        ?.getAttribute('data-redirect'),
+    ).toBe('/');
     expect(container?.textContent).not.toContain('commerce-admin');
   });
 

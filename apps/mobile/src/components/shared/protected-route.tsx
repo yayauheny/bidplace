@@ -11,17 +11,43 @@ import { logInfrastructureError } from '../../errors';
 import { AppShell } from '../layout';
 import { InfrastructurePageStatus } from './InfrastructurePageStatus';
 import { useAuth } from '../../providers/auth-provider';
-import { getRouteSearchRedirect } from '../../features/auth/auth-redirect';
+import {
+  getRouteSearchRedirect,
+  getSafeRedirect,
+} from '../../features/auth/auth-redirect';
 import { resolveProtectedRouteAccess } from '../../features/auth/author-email-verification';
 
 type ProtectedRouteProps = {
   children: ReactNode;
+  ownerSegment: '(seller)' | '(account)' | '(admin)' | 'verify-email';
   requireAdmin?: boolean;
   requireVerifiedEmail?: boolean;
 };
 
+function ownsPath(
+  owner: ProtectedRouteProps['ownerSegment'],
+  pathname: string,
+) {
+  const path = pathname.replace(/\/+$/, '') || '/';
+  switch (owner) {
+    case '(seller)':
+      return (
+        path === '/cabinet' ||
+        path === '/profile' ||
+        path.startsWith('/products/')
+      );
+    case '(account)':
+      return path === '/account' || path.startsWith('/account/');
+    case '(admin)':
+      return path === '/admin' || path.startsWith('/admin/');
+    case 'verify-email':
+      return path === '/verify-email';
+  }
+}
+
 export function ProtectedRoute({
   children,
+  ownerSegment,
   requireAdmin = false,
   requireVerifiedEmail = false,
 }: ProtectedRouteProps) {
@@ -59,12 +85,36 @@ export function ProtectedRoute({
     );
   }
 
-  const redirectTo = getRouteSearchRedirect(pathname, segments, params);
+  // The protected layout itself owns the nested Stack. Expo can report '/'
+  // until that Stack mounts, even on a direct /admin browser visit.
+  const browserLocation =
+    typeof window !== 'undefined' &&
+    typeof window.history?.replaceState === 'function' &&
+    typeof window.location?.pathname === 'string'
+      ? window.location
+      : null;
+  const redirectTo = browserLocation
+    ? getSafeRedirect(
+        browserLocation.pathname +
+          browserLocation.search +
+          browserLocation.hash,
+      )
+    : getRouteSearchRedirect(pathname, segments, params);
   const access = resolveProtectedRouteAccess({
     isAuthenticated: auth.isAuthenticated,
     emailVerifiedAt: auth.user?.emailVerifiedAt,
     requireVerifiedEmail,
   });
+
+  const adminDenied = requireAdmin && !auth.canModerate;
+  // A stale outgoing layout must not redirect a different browser page.
+  // Native continues to use Expo's focus-aware Redirect.
+  if (
+    (access !== 'allow' || adminDenied) &&
+    browserLocation &&
+    !ownsPath(ownerSegment, browserLocation.pathname)
+  )
+    return null;
 
   if (access === 'login') {
     return <Redirect href={{ pathname: '/login', params: { redirectTo } }} />;
@@ -80,7 +130,7 @@ export function ProtectedRoute({
     );
   }
 
-  if (requireAdmin && !auth.canModerate) {
+  if (adminDenied) {
     return <Redirect href="/" />;
   }
 

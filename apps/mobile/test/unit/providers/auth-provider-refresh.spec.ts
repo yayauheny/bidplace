@@ -71,7 +71,7 @@ let register: ((
   input: { email: string; password: string; slug: string },
   options?: { signal?: AbortSignal },
 ) => Promise<unknown>) | null = null;
-let logout: (() => Promise<void>) | null = null;
+let logout: ReturnType<typeof useAuth>['logout'] | null = null;
 
 function Capture() {
   const auth = useAuth();
@@ -471,7 +471,8 @@ describe('AuthProvider auth-write owner', () => {
     await settleInitialSession(view);
     queryClient.setQueryData(['seller', 'profile'], { owner: 'A' });
 
-    const logoutA = logout?.();
+    const leaveHome = vi.fn();
+    const logoutA = logout?.(leaveHome);
     const rejectedLogout = expect(logoutA).rejects.toMatchObject({ name: 'AbortError' });
 
     await act(async () => {
@@ -479,6 +480,7 @@ describe('AuthProvider auth-write owner', () => {
     });
     queryClient.setQueryData(['seller', 'profile'], { owner: 'B' });
 
+    expect(leaveHome).not.toHaveBeenCalled();
     expect(logoutSignal?.aborted).toBe(true);
     await rejectedLogout;
     expect(queryClient.getQueryData(authKeys.session)).toMatchObject({ id: userB.id });
@@ -534,7 +536,8 @@ describe('AuthProvider auth-write owner', () => {
     const view = mount(queryClient);
     await settleInitialSession(view);
 
-    const logoutA = logout?.();
+    const leaveHome = vi.fn();
+    const logoutA = logout?.(leaveHome);
     const rejectedLogout = expect(logoutA).rejects.toMatchObject({ name: 'AbortError' });
 
     await act(async () => {
@@ -544,6 +547,7 @@ describe('AuthProvider auth-write owner', () => {
 
     resolveLogout({ ok: true });
     await rejectedLogout;
+    expect(leaveHome).not.toHaveBeenCalled();
     expect(logoutSignal?.aborted).toBe(true);
     expect(queryClient.getQueryData(authKeys.session)).toMatchObject({ id: userB.id });
     expect(queryClient.getQueryData(['seller', 'profile'])).toEqual({ owner: 'B' });

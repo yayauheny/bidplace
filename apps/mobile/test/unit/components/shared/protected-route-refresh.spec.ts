@@ -52,11 +52,12 @@ vi.mock('expo-router', () => ({
     }),
   usePathname: () => '/account',
   useGlobalSearchParams: () => ({}),
-  useSegments: () => ['account'],
+  useSegments: () => ['(account)', 'account'],
 }));
 
 vi.mock('../../../../src/components/layout', () => ({
-  AppShell: ({ children }: { children?: ReactNode }) => createElement('div', null, children),
+  AppShell: ({ children }: { children?: ReactNode }) =>
+    createElement('div', null, children),
 }));
 
 vi.mock('../../../../src/components/shared/InfrastructurePageStatus', () => ({
@@ -71,11 +72,19 @@ vi.mock('../../../../src/components/shared/InfrastructurePageStatus', () => ({
       'div',
       null,
       createElement('span', { 'data-status': status }, status),
-      createElement('button', { type: 'button', onClick: onRetry }, 'Повторить'),
+      createElement(
+        'button',
+        { type: 'button', onClick: onRetry },
+        'Повторить',
+      ),
     ),
 }));
 
-function SessionProbe({ onRefreshFailure }: { onRefreshFailure: (error: unknown) => void }) {
+function SessionProbe({
+  onRefreshFailure,
+}: {
+  onRefreshFailure: (error: unknown) => void;
+}) {
   const auth = useAuth();
   return createElement(
     'button',
@@ -95,7 +104,11 @@ function SessionProbe({ onRefreshFailure }: { onRefreshFailure: (error: unknown)
   );
 }
 
-function mount(outcomes: MeOutcome[], onRefreshFailure: (error: unknown) => void) {
+function mount(
+  outcomes: MeOutcome[],
+  onRefreshFailure: (error: unknown) => void,
+) {
+  window.history.replaceState(null, '', '/account');
   harness.outcomes = [...outcomes];
   harness.client = createApiClient({
     baseUrl: 'https://api.example.test',
@@ -110,14 +123,21 @@ function mount(outcomes: MeOutcome[], onRefreshFailure: (error: unknown) => void
       }
       if (outcome === 'unauthorized') {
         return new Response(
-          JSON.stringify({ status: 401, code: 'unauthorized', message: 'Unauthorized' }),
+          JSON.stringify({
+            status: 401,
+            code: 'unauthorized',
+            message: 'Unauthorized',
+          }),
           { status: 401, headers: { 'content-type': 'application/json' } },
         );
       }
       if (outcome === 'user') {
         return new Response(JSON.stringify({ user }), {
           status: 200,
-          headers: { 'content-type': 'application/json', 'x-bidplace-session': '11111111-1111-4111-8111-111111111111' },
+          headers: {
+            'content-type': 'application/json',
+            'x-bidplace-session': '11111111-1111-4111-8111-111111111111',
+          },
         });
       }
       throw new Error('unexpected /api/auth/me');
@@ -137,16 +157,15 @@ function mount(outcomes: MeOutcome[], onRefreshFailure: (error: unknown) => void
         createElement(
           AuthProvider,
           null,
-          createElement(
-            ProtectedRoute,
-            null,
-            createElement(
+          createElement(ProtectedRoute, {
+            ownerSegment: '(account)',
+            children: createElement(
               'div',
               null,
               'private',
               createElement(SessionProbe, { onRefreshFailure }),
             ),
-          ),
+          }),
         ),
       ),
     );
@@ -172,6 +191,7 @@ async function settle(container: HTMLElement, text: string) {
 
 describe('ProtectedRoute refresh rejection', () => {
   afterEach(() => {
+    window.history.replaceState(null, '', '/');
     harness.outcomes = [];
     harness.client = null;
     document.body.replaceChildren();
@@ -195,9 +215,11 @@ describe('ProtectedRoute refresh rejection', () => {
       });
       await settle(view.container, 'error');
       await flush();
-      expect(view.container.querySelector('[data-status]')?.getAttribute('data-status')).toBe(
-        'error',
-      );
+      expect(
+        view.container
+          .querySelector('[data-status]')
+          ?.getAttribute('data-status'),
+      ).toBe('error');
       expect(unhandled).toEqual([]);
       expect(view.container.textContent).toContain('Повторить');
 
@@ -226,9 +248,11 @@ describe('ProtectedRoute refresh rejection', () => {
       if (view.container.querySelector('[data-redirect]')) break;
       await flush();
     }
-    expect(view.container.querySelector('[data-redirect]')?.getAttribute('data-redirect')).toBe(
-      '/login',
-    );
+    expect(
+      view.container
+        .querySelector('[data-redirect]')
+        ?.getAttribute('data-redirect'),
+    ).toBe('/login');
     view.unmount();
   });
 
