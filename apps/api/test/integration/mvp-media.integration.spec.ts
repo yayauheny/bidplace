@@ -8,7 +8,6 @@ import {
   vi,
 } from 'vitest';
 import sharp from 'sharp';
-import type { PrismaClient } from '@bidplace/database';
 import { randomUUID } from 'node:crypto';
 import {
   mediaMutationSchema,
@@ -24,6 +23,7 @@ import {
   type HttpTestApp,
 } from './http-test-app';
 import { ImagesService } from '../../src/images/images.service';
+import { TickService } from '../../src/core/tick/tick.service';
 import { MediaLifecycleService } from '../../src/core/media/media-lifecycle.service';
 import {
   LocalMediaObjectStore,
@@ -75,6 +75,9 @@ describe('MVP media with real PostgreSQL and local object storage', () => {
       if (previous === undefined) delete process.env.BIDPLACE_QUERY_COUNT;
       else process.env.BIDPLACE_QUERY_COUNT = previous;
     }
+    // This suite drives real lifecycle ticks explicitly; no unobserved background
+    // batch may claim the writer or purge jobs that we pause below.
+    http.app.get(TickService).onModuleDestroy();
     images = http.app.get(ImagesService);
     lifecycle = http.app.get(MediaLifecycleService);
     prisma = http.app.get(PrismaService);
@@ -497,6 +500,15 @@ describe('MVP media with real PostgreSQL and local object storage', () => {
     const current = await prisma.mediaAsset.findUniqueOrThrow({
       where: { id },
     });
+    // Give this fixture the first two non-revoke slots regardless of leftovers
+    // or DB clock rounding. The expired publisher (0), injected cleanup (1)
+    // and exact revoke (2) below must still sort ahead of its sibling (3).
+    expect(
+      await prisma.mediaJob.updateMany({
+        where: { action: 'PUBLISH', state: 'PENDING', object: { assetId: id } },
+        data: { nextAttemptAt: new Date(3) },
+      }),
+    ).toMatchObject({ count: 2 });
     const original = store.put.bind(store);
     let enter!: () => void;
     let release!: () => void;
@@ -531,16 +543,24 @@ describe('MVP media with real PostgreSQL and local object storage', () => {
     );
     const delivery = lifecycle.deliverPending(30);
     let staleKey: string;
+    let targetUrl: string;
     const purges = vi.spyOn(cache, 'purge');
     try {
       await Promise.race([
         entered,
-        delivery.then(() => {
-          throw new Error('test writer did not enter');
+        delivery.then(async () => {
+          if (lateKey) return;
+          const jobs = await prisma.mediaJob.findMany({
+            where: { action: 'PUBLISH', object: { assetId: id } },
+            select: { state: true, attemptCount: true, nextAttemptAt: true },
+          });
+          throw new Error(`test writer did not enter: ${JSON.stringify(jobs)}`);
         }),
       ]);
       if (!lateKey) throw new Error('test writer did not enter');
       staleKey = lateKey;
+      const variant = staleKey.endsWith('/full.webp') ? 'FULL' : 'PREVIEW';
+      targetUrl = `/api/images/${id}?variant=${variant}&generation=${current.generation}`;
       await hideWork(work.id);
       // Explicit due order: reclaim the expired publisher in the first
       // non-revoke slot. Older private cleanup must not starve public revokes.
@@ -554,10 +574,12 @@ describe('MVP media with real PostgreSQL and local object storage', () => {
           data: { leaseUntil: new Date(0), nextAttemptAt: new Date(0) },
         }),
       ).toMatchObject({ count: 1 });
-      await prisma.mediaJob.updateMany({
-        where: { action: 'REVOKE', object: { assetId: id } },
-        data: { nextAttemptAt: new Date(2) },
-      });
+      expect(
+        await prisma.mediaJob.updateMany({
+          where: { action: 'REVOKE', object: { objectKey: staleKey } },
+          data: { nextAttemptAt: new Date(2) },
+        }),
+      ).toMatchObject({ count: 1 });
       const asset = await prisma.mediaAsset.findUniqueOrThrow({
         where: { id },
       });
@@ -596,9 +618,7 @@ describe('MVP media with real PostgreSQL and local object storage', () => {
       }
       await lifecycle.deliverPending(2);
       expect(
-        purges.mock.calls.some(([urls]) =>
-          urls.some((url) => url.includes(id)),
-        ),
+        purges.mock.calls.some(([urls]) => urls.includes(targetUrl)),
       ).toBe(true);
       // A cleanup backlog cannot starve this work's revoke. Reclamation
       // deliberately re-arms a revoke even if the first tick already deleted it.
@@ -632,15 +652,9 @@ describe('MVP media with real PostgreSQL and local object storage', () => {
     expect(
       await prisma.mediaObject.findFirst({ where: { objectKey: staleKey } }),
     ).toMatchObject({ state: 'DELETE_PENDING' });
-    const targetVariant = staleKey.endsWith('/full.webp') ? 'FULL' : 'PREVIEW';
     let failTarget = true;
     const purge = purges.mockImplementation(async (urls) => {
-      if (
-        failTarget &&
-        urls.some(
-          (url) => url.includes(id) && url.includes('variant=' + targetVariant),
-        )
-      ) {
+      if (failTarget && urls.includes(targetUrl)) {
         failTarget = false;
         throw new Error('synthetic cache failure');
       }
@@ -655,6 +669,10 @@ describe('MVP media with real PostgreSQL and local object storage', () => {
         },
       }),
     ).toBeGreaterThan(0);
+    expect(failTarget).toBe(false);
+    expect(
+      await prisma.mediaObject.findFirst({ where: { objectKey: staleKey } }),
+    ).toMatchObject({ state: 'DELETE_PENDING' });
     await expect(
       images.get(id, undefined, {
         variant: 'PREVIEW',
@@ -673,6 +691,7 @@ describe('MVP media with real PostgreSQL and local object storage', () => {
     const tombstone = await prisma.mediaObject.findFirstOrThrow({
       where: { objectKey: staleKey },
     });
+    expect(tombstone.state).toBe('DELETED');
     expect(
       await prisma.mediaJob.findFirst({
         where: { objectId: tombstone.id, action: 'REVOKE' },
@@ -775,11 +794,9 @@ describe('MVP media with real PostgreSQL and local object storage', () => {
     const stranger = await testUser();
     const admin = await testUser('ADMIN');
     // A ready owner/admin read and a forbidden source request never consult
-    // purchase history. Capture only the table name, never query parameters.
-    let orderLookups = 0;
-    (prisma as unknown as PrismaClient<'query'>).$on('query', ({ query }) => {
-      if (/FROM "(?:[^"]+)"\."orders"/.test(query)) orderLookups++;
-    });
+    // purchase history. The spy forwards to real PostgreSQL and records calls
+    // synchronously, unlike Prisma's asynchronous query log delivery.
+    const orderLookups = vi.spyOn(prisma.order, 'findFirst');
     for (const privileged of [actor, actorFor(admin)])
       expect((await images.get(cover, privileged, {})).mimeType).toBe(
         'image/webp',
@@ -788,7 +805,7 @@ describe('MVP media with real PostgreSQL and local object storage', () => {
       images.get(cover, actorFor(stranger), { source: true }),
       404,
     );
-    expect(orderLookups).toBe(0);
+    expect(orderLookups).not.toHaveBeenCalled();
     const now = new Date();
     const listing = await prisma.listing.create({
       data: {
@@ -825,12 +842,33 @@ describe('MVP media with real PostgreSQL and local object storage', () => {
     });
     await images.removeWorkImage(actor, work.id, cover, 2);
     await drain();
-    const buyerActor = actorFor(buyer);
-    const beforeReceiptRead = orderLookups;
+    let buyerActor = actorFor(buyer);
+    orderLookups.mockClear();
     for (const viewer of [buyerActor, actorFor(admin)])
       expect((await images.get(cover, viewer, {})).mimeType).toBe('image/webp');
     // Each successful read checks again after storage I/O.
-    expect(orderLookups - beforeReceiptRead).toBe(4);
+    expect(orderLookups).toHaveBeenCalledTimes(4);
+    // Prove the second permission check in behavior, not just query counts:
+    // revoke the session after the real private preview has been read.
+    const originalGet = store.get.bind(store);
+    const revokingRead = vi.spyOn(store, 'get').mockImplementationOnce(
+      async (tier, key, signal) => {
+        const file = await originalGet(tier, key, signal);
+        buyerActor = actorFor(
+          await prisma.user.update({
+            where: { id: buyer.id },
+            data: { sessionVersion: { increment: 1 } },
+          }),
+        );
+        return file;
+      },
+    );
+    try {
+      await rejectsStatus(images.get(cover, buyerActor, {}), 404);
+      expect(revokingRead).toHaveBeenCalledTimes(1);
+    } finally {
+      revokingRead.mockRestore();
+    }
     await rejectsStatus(images.get(other, buyerActor, {}), 404);
     await rejectsStatus(images.get(cover, buyerActor, { source: true }), 404);
     await rejectsStatus(images.get(cover, actorFor(stranger), {}), 404);

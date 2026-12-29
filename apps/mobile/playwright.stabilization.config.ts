@@ -11,6 +11,7 @@ const databaseUrl = process.env.E2E_DATABASE_URL ?? '';
 
 export default defineConfig({
   testDir: './e2e',
+  globalSetup: './e2e/support/public-portfolio-setup.ts',
   testMatch: [
     'figma-stabilization.spec.ts',
     'home-figma.spec.ts',

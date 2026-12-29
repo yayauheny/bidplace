@@ -15,6 +15,7 @@ const databaseUrl = process.env.E2E_DATABASE_URL ?? '';
 
 export default defineConfig({
   testDir: './e2e',
+  globalSetup: './e2e/support/public-portfolio-setup.ts',
   // R2 transport fault scenarios have their own server in playwright.media.config.ts.
   // Auth-abuse browser cases need the cookie proxy and an auth_browser_* database.
   // They are owned by playwright.auth-abuse.config.ts.

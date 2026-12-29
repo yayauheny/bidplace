@@ -195,6 +195,16 @@ async function work(
   await image(db, authorId, w.id, status === 'APPROVED');
   return { id: w.id, publicId: w.publicId, title };
 }
+// A fresh visual shard starts with one public portfolio, independent of which
+// spec runs first. No commerce listing, private contact export or R2 calls.
+export function seedPublicPortfolio() {
+  return database(async (db) => {
+    const { profile } = await author(db, {
+      fullName: 'Автор тестового портфолио',
+    });
+    await work(db, profile.id, 'Работа тестового портфолио');
+  });
+}
 export function createAuctionFixture(
   options: {
     live?: boolean;

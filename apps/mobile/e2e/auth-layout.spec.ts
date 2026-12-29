@@ -1380,7 +1380,7 @@ const registerFromWorksURL = /\/register\?redirectTo=%2Fexplore%3Fsection%3Dwork
 
 async function worksCatalogButton(page: Page) {
   // Feed may still load: either the populated-state or the empty-state button wins.
-  const populated = page.getByRole('button', { name: 'Смотреть все' });
+  const populated = page.locator('#home-new-works').getByRole('button', { name: 'Смотреть все', exact: true });
   const empty = page.getByRole('button', { name: 'Все работы', exact: true });
   await expect(populated.or(empty).first()).toBeVisible();
   return (await populated.count()) > 0 ? populated.first() : empty;
@@ -1402,14 +1402,9 @@ async function pushWorksFromBackground(page: Page) {
   await expect
     .poll(async () =>
       page.evaluate(() => {
-        const buttons = [...document.querySelectorAll('[role="button"]')];
         const works =
-          buttons.find(
-            (element) => element.getAttribute('aria-label') === 'Смотреть все',
-          ) ??
-          buttons.find(
-            (element) => element.getAttribute('aria-label') === 'Все работы',
-          );
+          document.querySelector('#home-new-works [aria-label="Смотреть все"]') ??
+          document.querySelector('[aria-label="Все работы"]');
         if (!works) return false;
         works.dispatchEvent(
           new MouseEvent('click', { bubbles: true, cancelable: true }),
