@@ -230,8 +230,10 @@ Domain modules register bounded jobs during module initialization; the global
 `TickModule` starts one unreferenced 30-second timer after bootstrap and clears
 it on shutdown. HTTP and the timer share process-local single-flight exclusion;
 an overlapping invocation returns `skipped: true`. Jobs share one `now` and a
-cooperative 20-second deadline. Later jobs stop at the deadline; an in-flight
-I/O can overrun, and exclusion stays held until it settles. Failed jobs do not
+cooperative 20-second budget. `commerce.settle` goes first and stops starting
+work at the 10-second midpoint; maintenance, including media revocation, can use
+all remaining time. Exhausting either window withholds the success heartbeat.
+In-flight I/O can overrun; exclusion stays held until it settles. Failed jobs do not
 stop subsequent jobs and log only the registered name.
 
 The additive migration `20261029010000_system_heartbeats` creates the two-column

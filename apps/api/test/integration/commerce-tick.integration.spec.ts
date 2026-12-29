@@ -1,6 +1,6 @@
 import './commerce-legal-fixture';
 import { randomUUID } from 'node:crypto';
-import { beforeAll, afterAll, describe, it, expect } from 'vitest';
+import { beforeAll, afterAll, describe, it, expect, vi } from 'vitest';
 import {
   createIntegrationDatabaseContext,
   type IntegrationDatabaseContext,
@@ -11,6 +11,10 @@ import {
   immediateAuction,
   bidInput,
 } from './commerce-fixture';
+import { createHttpTestApp } from './http-test-app';
+import { TickService } from '../../src/core/tick/tick.service';
+import { CommerceTickService } from '../../src/commerce/commerce-tick';
+import { MediaObjectStore } from '../../src/core/media/media-object-store';
 import { commerceServices } from './commerce-test-services';
 let ctx: IntegrationDatabaseContext;
 beforeAll(async () => {
@@ -69,6 +73,101 @@ describe('settle accepted promises once', () => {
     await expect(listings.getPublicLot(work.publicId)).resolves.toMatchObject({
       mark: 'RESERVED',
     });
+  });
+  it('settles due auctions and progresses slow media cleanup on consecutive ticks without visitors', async () => {
+    const db = ctx.prisma;
+    const { listings, bids } = commerceServices(db);
+    const seller = await commerceActor(db);
+    const buyer = await commerceActor(db);
+    const work = await commerceWork(db, seller);
+    const lot = await listings.create(seller, work.id, immediateAuction);
+    const win = await bids.placeBid(buyer, lot.id, bidInput(1000));
+    const secondWork = await commerceWork(db, seller);
+    const secondLot = await listings.create(
+      seller,
+      secondWork.id,
+      immediateAuction,
+    );
+    await expire(lot.id);
+    await expire(secondLot.id);
+
+    // Independent private avatar/work previews: a slow deletion per tick.
+    const otherWork = await commerceWork(db, await commerceActor(db));
+    const previews = await db.mediaObject.updateManyAndReturn({
+      where: { asset: { authorId: otherWork.authorId }, tier: 'PRIVATE' },
+      data: { state: 'DELETE_PENDING' },
+      select: { id: true },
+    });
+    expect(previews).toHaveLength(2);
+    const cleanup = await db.mediaJob.createManyAndReturn({
+      data: previews.map(({ id }) => ({
+        objectId: id,
+        action: 'CLEANUP' as const,
+        generation: 0,
+        dedupeKey: id,
+      })),
+      select: { id: true },
+    });
+    const http = await createHttpTestApp(ctx.databaseUrl);
+    const tick = http.app.get(TickService);
+    tick.onModuleDestroy(); // Drive the same scheduler as cron, without HTTP traffic or timer races.
+    const store = http.app.get(MediaObjectStore);
+    const heartbeat = await tick.lastSucceededAt();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    let tickStarted = Date.now();
+    const closing = http.app.get(CommerceTickService);
+    const settle = closing.settle.bind(closing);
+    const slowTrade = vi
+      .spyOn(closing, 'settle')
+      .mockImplementation(async (id) => {
+        const result = await settle(id);
+        vi.setSystemTime(Date.now() + 10_000);
+        return result;
+      });
+    const slowMedia = vi.spyOn(store, 'delete').mockImplementation(async () => {
+      vi.setSystemTime(tickStarted + 20_000);
+    });
+    try {
+      for (let i = 0; i < 2; i++) {
+        tickStarted = Date.now();
+        const result = await tick.run();
+        expect(result.completed).toBe(false);
+        expect(result.jobs).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              name: 'commerce.settle',
+              processed: 1,
+              failed: false,
+            }),
+            expect.objectContaining({
+              name: 'media',
+              processed: 1,
+              failed: false,
+            }),
+          ]),
+        );
+      }
+      expect(await tick.lastSucceededAt()).toEqual(heartbeat);
+      expect(
+        await db.mediaJob.count({
+          where: { id: { in: cleanup.map(({ id }) => id) }, state: 'DONE' },
+        }),
+      ).toBe(2);
+      expect(
+        await db.listing.findUniqueOrThrow({ where: { id: lot.id } }),
+      ).toMatchObject({ status: 'ENDED' });
+      expect(
+        await db.order.findMany({
+          where: { listingId: lot.id },
+          select: { sourceBidId: true, buyerUserId: true },
+        }),
+      ).toEqual([{ sourceBidId: win.bid.id, buyerUserId: buyer.sub }]);
+    } finally {
+      slowMedia.mockRestore();
+      slowTrade.mockRestore();
+      vi.useRealTimers();
+      await http.close();
+    }
   });
   it('activates a due scheduled auction; atomically closes a missed entire auction with zero bids and without an order', async () => {
     const db = ctx.prisma,

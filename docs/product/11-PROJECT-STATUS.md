@@ -5,6 +5,10 @@
 [план запуска](../launch/README.md). Прежние записи о реализации и проверках ниже
 сохранены как история до DB-first, не подтверждение новой схемы или green сборки.
 
+## 2026-12-29 — Auction settlement under a media backlog
+
+**Implemented locally:** the private and scheduled tick offers expired auctions the first half of its existing 20-second budget, leaving the rest for maintenance. `commerce-tick.integration` checks that consecutive slow cleanups do not leave a winning bid without an order, without a visitor opening the lot. `tick.service` checks the reverse budget boundary and heartbeat. Live cron/provider latency remains unverified.
+
 ## 2026-12-29 — Login and registration form owners
 
 **Implemented:** the login and registration routes import their own forms. Nickname feedback has a presentation owner, and both forms reuse the published-document read without sharing session state. Registration retries an interrupted initial read after a React effect restart; a failed read still needs an explicit retry. The history regression starts with an installed session so it tests the history event rather than query notification timing.
