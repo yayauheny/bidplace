@@ -5,6 +5,10 @@
 [план запуска](../launch/README.md). Прежние записи о реализации и проверках ниже
 сохранены как история до DB-first, не подтверждение новой схемы или green сборки.
 
+## 2026-12-29 — Restored buyer: operator check
+
+**Implemented:** the pilot [operator report](../launch/OPERATIONS.md#38-мошенничество-захват-аккаунта-бан) lists account-level cap events by stable ID, without a last-poll timestamp that could miss a later commit. Verified on local PostgreSQL 16: banning the leader restored a fourth live lead, preserved the existing order and emitted one event even after a repeated ban. The read-only report found that event after commit; the order queue contained only the flagged order. Two simultaneous settlements of the restored auction created one winning order. No API, schema or sanctions changed.
+
 ## 2026-12-29 — Auction settlement under a media backlog
 
 **Implemented locally:** the private and scheduled tick offers expired auctions the first half of its existing 20-second budget, leaving the rest for maintenance. `commerce-tick.integration` checks that consecutive slow cleanups do not leave a winning bid without an order, without a visitor opening the lot. `tick.service` checks the reverse budget boundary and heartbeat. Live cron/provider latency remains unverified.
