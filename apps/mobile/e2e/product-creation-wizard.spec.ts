@@ -5,30 +5,38 @@ import {
 } from './support/current-work-draft';
 
 // Full create-once/autosave/submit/return/publish coverage lives in portfolio-wave2-live.
-test('an author saves free-form materials and technique on the same draft without a catalog proposal', async ({
+test('an author identifies optional work fields before typing and reopens the saved details', async ({
   browser,
 }) => {
   await withCurrentWorkDraft(browser, async ({ page, id, read }) => {
     await page.goto('/products/' + id + '?flow=creation&step=1');
-    const material = page.getByRole('textbox', {
-      name: 'Материалы',
-      exact: true,
-    });
-    const technique = page.getByRole('textbox', {
-      name: 'Техники',
-      exact: true,
-    });
-    await material.fill('Лён и бумага');
-    await technique.fill('Смешанная техника');
+    const fields = [
+      ['Описание работы', 'Оттиск на бумаге', 'story'],
+      ['Происхождение', 'Из мастерской автора', 'provenance'],
+      ['Условия передачи', 'Встреча в мастерской', 'deliveryInfo'],
+      ['Материалы', 'Лён и бумага', 'materials'],
+      ['Техники', 'Смешанная техника', 'technique'],
+    ] as const;
+    for (const [label, value] of fields) {
+      const field = page.getByRole('textbox', { name: label, exact: true });
+      // An accessible name alone does not tell a sighted author what to enter.
+      await expect(field).toHaveAttribute('placeholder', label);
+      await field.focus();
+      await expect(page.getByText(label, { exact: true })).toBeVisible();
+      await field.fill(value);
+    }
     await expect
       .poll(async () => {
         const draft = await read();
-        return [draft.materials, draft.technique];
+        return fields.map(([, , key]) => draft[key]);
       })
-      .toEqual(['Лён и бумага', 'Смешанная техника']);
+      .toEqual(fields.map(([, value]) => value));
     await page.reload();
-    await expect(material).toHaveValue('Лён и бумага');
-    await expect(technique).toHaveValue('Смешанная техника');
+    for (const [label, value] of fields) {
+      await expect(
+        page.getByRole('textbox', { name: label, exact: true }),
+      ).toHaveValue(value);
+    }
     await page
       .getByRole('button', { name: 'Сохранить и продолжить', exact: true })
       .click();

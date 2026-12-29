@@ -5,6 +5,10 @@
 [план запуска](../launch/README.md). Прежние записи о реализации и проверках ниже
 сохранены как история до DB-first, не подтверждение новой схемы или green сборки.
 
+## 2026-12-29 — Work draft field names
+
+**Implemented:** the nine optional text inputs in `ProductDraftAboutStep` show their own names instead of nine identical hints. The 390px work-creation browser test checks visible names before entry, floating labels on focus and five saved values after reload in Chromium and WebKit. Draft validation, API fields and storage are unchanged.
+
 ## 2026-12-29 — Login and registration form owners
 
 **Implemented:** the login and registration routes import their own forms. Nickname feedback has a presentation owner, and both forms reuse the published-document read without sharing session state. Registration retries an interrupted initial read after a React effect restart; a failed read still needs an explicit retry. The history regression starts with an installed session so it tests the history event rather than query notification timing.

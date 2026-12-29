@@ -21,6 +21,10 @@ An unverified user returning to a protected profile sees the existing verificati
 
 In “Сделки” an unavailable history no longer hides open orders. In “Сделки и жалобы” a failed next page keeps confirmed rows visible with a retry action; decisions on stale complaints stay unavailable. Initial loading, empty and denied states are distinct. An authoritative shared permission denial removes both queues and selected details, offers one access recheck and does not sign the actor out. A fresh admin role restores ordinary moderation independently of email verification; order details wait for their own fresh read. No change to desktop geometry, the design system or the moderation flow.
 
+## 2026-12-29 — Empty work fields
+
+Step 1 identifies each empty text field by name, as in the mobile work-details frame `873:4404`. On focus or after entry, the same name becomes the floating label; the existing `*` marks the required title. No layout or desktop design changed.
+
 ## 2026-12-29 — Work editor navigation
 
 The editable header keeps Back, step navigation and Close. The read-only status header has no step or submit controls. A busy step uses the same disabled state for interaction and accessibility. No layout or desktop design change.

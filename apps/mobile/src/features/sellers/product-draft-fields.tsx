@@ -31,7 +31,6 @@ export function useProductDraftWriteGuard() {
 export function ProductDraftTextField({
   name,
   label,
-  placeholder,
   editable,
   required,
   multiline,
@@ -40,7 +39,6 @@ export function ProductDraftTextField({
 }: {
   name: FieldPathByValue<ProductDraftFormValues, string>;
   label: string;
-  placeholder?: string;
   editable: boolean;
   required?: boolean;
   multiline?: boolean;
@@ -60,7 +58,6 @@ export function ProductDraftTextField({
         if (guard.current) return;
         setValue(name, value, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
       }}
-      placeholder={placeholder}
       editable={editable}
       required={required}
       multiline={multiline}

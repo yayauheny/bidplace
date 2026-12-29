@@ -53,25 +53,21 @@ export function ProductDraftAboutStep({
             <ProductDraftTextField
               name="technique"
               label="Техники"
-              placeholder="Необязательно"
               editable={editable}
             />
             <ProductDraftTextField
               name="materials"
               label="Материалы"
-              placeholder="Необязательно"
               editable={editable}
             />
             <ProductDraftTextField
               name="dimensions"
               label="Размеры"
-              placeholder="Необязательно"
               editable={editable}
             />
             <ProductDraftTextField
               name="year"
               label="Год создания"
-              placeholder="Необязательно"
               keyboardType="number-pad"
               editable={editable}
               error={stepOneAttempted ? errors.year?.message : null}
@@ -79,7 +75,6 @@ export function ProductDraftAboutStep({
             <ProductDraftTextField
               name="condition"
               label="Состояние"
-              placeholder="Необязательно"
               editable={editable}
             />
           </FormSection>
@@ -89,7 +84,6 @@ export function ProductDraftAboutStep({
           <ProductDraftTextField
             name="title"
             label="Название"
-            placeholder="Название"
             editable={editable}
             required
             error={stepOneAttempted ? required.title : undefined}
@@ -97,27 +91,23 @@ export function ProductDraftAboutStep({
           <ProductDraftTextField
             name="uniqueness"
             label="Уникальность или тираж"
-            placeholder="Необязательно"
             editable={editable}
           />
           <ProductDraftTextField
             name="story"
             label="Описание работы"
-            placeholder="Необязательно"
             editable={editable}
             multiline
           />
           <ProductDraftTextField
             name="provenance"
             label="Происхождение"
-            placeholder="Необязательно"
             editable={editable}
             multiline
           />
           <ProductDraftTextField
             name="deliveryInfo"
             label="Условия передачи"
-            placeholder="Необязательно"
             editable={editable}
             multiline
           />
