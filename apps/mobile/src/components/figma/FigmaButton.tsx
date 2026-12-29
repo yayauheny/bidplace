@@ -233,6 +233,7 @@ export function FigmaButton(
       accessibilityHint={accessibilityHint}
       {...{ 'aria-current': props.accessibilityCurrent }}
       accessibilityState={{ disabled: inactive, busy: Boolean(loading) }}
+      aria-busy={loading}
       disabled={inactive}
       onPress={props.href ? undefined : props.onPress}
       preset="primaryAction"
@@ -277,7 +278,8 @@ export function FigmaButton(
     </MotionPressable>
   );
 
-  if (props.href) {
+  // A disabled Pressable is not enough to stop an HTML anchor navigating on web.
+  if (props.href && !inactive) {
     return (
       <Link href={props.href} asChild>
         {pressable}

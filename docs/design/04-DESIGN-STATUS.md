@@ -5,6 +5,14 @@
 Полный прежний журнал, включая ограничения ранних экранов:
 история.
 
+## 2026-12-29 — Inactive text-button links
+
+The shared FigmaButton no longer renders an active navigation link when disabled
+or loading. The link's accessible name and role, disabled/busy states and loading
+dimensions are preserved. The 390px mouse/keyboard regression passed in Chromium
+and WebKit, as did the existing SVG matrix and focus/motion checks. No change to
+Figma geometry or native design acceptance.
+
 ## 2026-12-29 — Private list recovery
 
 In “Сделки” an unavailable history no longer hides open orders. In “Сделки и жалобы” a failed next page keeps confirmed rows visible with a retry action; decisions on stale complaints stay unavailable. Initial loading, empty and denied states are distinct. An authoritative shared permission denial removes both queues and selected details, offers one access recheck and does not sign the actor out. A fresh admin role restores ordinary moderation independently of email verification; order details wait for their own fresh read. No change to desktop geometry, the design system or the moderation flow.
