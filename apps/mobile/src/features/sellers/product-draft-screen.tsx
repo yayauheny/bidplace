@@ -25,12 +25,12 @@ import { ProductDraftWriteGuard } from './product-draft-fields';
 import { ProductDraftImagesStep } from './product-draft-images';
 import { ProductDraftReviewStep } from './product-draft-review';
 import { ProductDraftStoryStep } from './product-draft-story';
-import { ProductDraftScreenChrome } from './product-draft-screen-chrome';
-import { PhotoEditor } from './photo-editor';
 import {
-  canOpenProductWizardStep,
-  type ProductWizardStepParam,
-} from './product-draft-wizard';
+  ProductDraftStatusHeader,
+  ProductDraftWizardHeader,
+} from './product-draft-screen-chrome';
+import { PhotoEditor } from './photo-editor';
+import type { ProductWizardStepParam } from './product-draft-wizard';
 import { PrivateStoryImage } from '../../components/shared/PrivateStoryImage';
 import { useProductDraftEditor } from './use-product-draft-editor';
 
@@ -111,8 +111,6 @@ function ProductDraftEditor({
     guard,
     editable,
     busy,
-    wizard,
-    draft,
     step,
     dirty,
     autosaveMessage,
@@ -212,10 +210,10 @@ function ProductDraftEditor({
       <ProductDraftWriteGuard guard={guard.transitionLock}>
         <FormPageShell
           hideDock
-          variant={wizard ? 'creation' : 'default'}
+          variant={editable ? 'creation' : 'default'}
           contentGap={step === 3 ? designTokens.space.x3 : undefined}
           bottomAction={
-            wizard && step === 2 ? (
+            editable && step === 2 ? (
               <PrimaryButton
                 label="Продолжить"
                 size="creationAction"
@@ -240,39 +238,22 @@ function ProductDraftEditor({
               />
             </View>
           ) : null}
-          <ProductDraftScreenChrome
-            isCreationFlow={wizard}
-            storyWizardView={wizard && step === 3}
-            wizardSubmitted={false}
-            wizardStep={step}
-            hasExistingProduct={Boolean(content)}
-            canOpenStep={(next) =>
-              canOpenProductWizardStep(next, draft, Boolean(pendingPhoto))
-            }
-            onStepPress={(next) => go(next)}
-            storyBarDisabled={busy || Boolean(pendingPhoto)}
-            closeLabel={dirty ? 'Сохранить и закрыть' : 'Закрыть'}
-            closeLoading={busy}
-            closeDisabled={busy}
-            onClose={close}
-            moderationNotice={
-              content?.lastModerationReason
-                ? {
-                    title: 'Комментарий модератора',
-                    body: content.lastModerationReason,
-                  }
-                : null
-            }
-            editorStatus={content?.status}
-            onRefreshStatus={() => void detail.refetch()}
-            editable={editable}
-            submitLabel="Отправить на модерацию"
-            submitPending={busy}
-            submitDisabled={busy || !content?.images.length}
-            onSubmit={submit}
-            submitErrorVisible={false}
-            lockedVisible={Boolean(content) && !editable}
-          />
+          {editable ? (
+            <ProductDraftWizardHeader
+              work={content}
+              step={step}
+              dirty={dirty}
+              busy={busy}
+              pendingPhoto={Boolean(pendingPhoto)}
+              onStepPress={go}
+              onClose={close}
+            />
+          ) : (
+            <ProductDraftStatusHeader
+              work={content}
+              onRefresh={() => void detail.refetch()}
+            />
+          )}
           {autosaveMessage ? (
             <AppText
               role="caption"
@@ -304,7 +285,7 @@ function ProductDraftEditor({
               {restore.storageError ?? storyRestore.storageError}
             </AppText>
           ) : null}
-          {wizard && step === 1 ? (
+          {editable && step === 1 ? (
             <ProductDraftAboutStep
               editable={!busy}
               categories={categories.data?.categories ?? []}
@@ -314,7 +295,7 @@ function ProductDraftEditor({
               onSavePress={() => go(2, true)}
             />
           ) : null}
-          {wizard && step === 2 && content ? (
+          {editable && step === 2 && content ? (
             <ProductDraftImagesStep
               images={content.images}
               authEpoch={guard.authEpoch}
@@ -326,7 +307,7 @@ function ProductDraftEditor({
               onRemove={(id) => changeImage('remove', id)}
             />
           ) : null}
-          {wizard && step === 3 && content ? (
+          {editable && step === 3 && content ? (
             <ProductDraftStoryStep
               authEpoch={guard.authEpoch}
               isCreationFlow

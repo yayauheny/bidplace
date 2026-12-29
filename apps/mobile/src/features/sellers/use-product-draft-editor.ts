@@ -156,10 +156,9 @@ export function useProductDraftEditor({
   const editable =
     canEditCurrentContent(content?.status) && capability.status === 'APPROVED';
   const busy = guard.inputsLocked || capability.isError;
-  const wizard = editable;
   const draft = createProductWizardDraft(content);
   const requested = parseProductWizardStepParam(stepParam);
-  const step = wizard ? resolveProductWizardStep(requested, draft) : 4;
+  const step = editable ? resolveProductWizardStep(requested, draft) : 4;
   const baseToken = base ? draftBase(base) : null;
   // Dirty fields retain their original CAS version even when a background read reports newer data.
   useEffect(() => {
@@ -344,7 +343,7 @@ export function useProductDraftEditor({
   }
   function go(next: number, checkRequired = false) {
     if (busy || pendingPhoto || editor) return;
-    if (!wizard) {
+    if (!editable) {
       navigationGuard.replace('cabinet');
       return;
     }
@@ -698,8 +697,6 @@ export function useProductDraftEditor({
     guard,
     editable,
     busy,
-    wizard,
-    draft,
     step,
     dirty,
     autosaveMessage,

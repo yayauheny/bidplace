@@ -260,6 +260,10 @@ publication; production scheduler unchanged. See [browser setup](../../apps/mobi
 Whole API/legacy E2E build and typecheck remain Wave 3 blockers; no tests
 hidden to claim a full green release.
 
+## 2026-12-29 — Work editor and read-only status
+
+**Implemented:** `ProductDraftScreen` selects the wizard or read-only status from the existing edit permission. The status header cannot submit a work; only the editable review step can. Server saves, moderation, ordered history and photo ownership stay with their existing owners.
+
 ## 2026-12-28 — Wave 2: author, work, media, catalog and moderation
 
 **Verified locally for Wave 2; whole application Partial until Wave 3.**
