@@ -5,6 +5,10 @@
 [план запуска](../launch/README.md). Прежние записи о реализации и проверках ниже
 сохранены как история до DB-first, не подтверждение новой схемы или green сборки.
 
+## 2026-12-29 — Focused test consolidation
+
+**Implemented:** merged duplicate mobile header, dialog, icon and presentation checks into owner suites (84 → 55 targeted cases). Disabled providers are checked through the rendered login and must not start a provider request. Auth protocol/form/nickname coverage (90 → 83 targeted cases) retains stale-response and clock boundaries, replay versus new code, failed delivery/read retry, historical non-writable nicknames and invalidated old codes; shared synthetic fixtures stay in `test/support`. No runtime rules, timeouts, dependencies or API changed. **Needs verification:** the existing legacy unverified-login redirect can stay at `/profile` until reload in both browser engines; retain its route assertion and repair the navigation separately. Direct verification-page probes are not a pass of that route.
+
 ## 2026-12-29 — Private commerce lists during an outage
 
 **Implemented:** a temporary read failure no longer removes an already loaded complaint, review order, or deal. Open and closed deals load independently. A failed next page retries its own cursor; stale complaints cannot be resolved. A non-transient read drops its rows; a shared commerce 403 retires order and admin caches and old commands together. A fresh session check permits new reads, not old rows. Confirmed admin role reopens role-only moderation and lot removal even without verified email; orders and complaints remain closed until email verification is confirmed. Loss of admin role does not prevent verified participant access. Selected order details revalidate before first display and admin correction is unavailable while refetching. Covered by admin/participant session regressions and both local commerce browser journeys; no API, database or role changes.
