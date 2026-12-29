@@ -35,7 +35,7 @@ pnpm verify
 fence, `test:integration`, and `build`. Maintained browser tests remain separate
 because they create a disposable database and start local services.
 
-GitHub Actions runs the same deterministic gate on push and pull requests via [`.github/workflows/verify.yml`](../../.github/workflows/verify.yml). Full browser E2E is intentionally **not** part of automatic CI/CD because it is slow and resource-heavy. Chromium E2E remains available as a manual `workflow_dispatch` workflow in [`.github/workflows/browser-e2e.yml`](../../.github/workflows/browser-e2e.yml), while the full Chromium/WebKit matrix remains a manual release gate.
+[Verify](../../.github/workflows/verify.yml) runs on main pushes and pull requests; draft and build-only checks are intentionally narrower. Before releasing, run the manual [Portfolio Release Gate](../../.github/workflows/portfolio-release-gate.yml) on the candidate and record the successful run URL and full commit SHA. It requires root verification, the existing sharded Chromium/WebKit matrix, **and** the current live journeys (`pnpm test:browser:current`). The matrix alone omits the dedicated identity, portfolio, auction and admin specs. Both the release gate and standalone [Browser E2E](../../.github/workflows/browser-e2e.yml) reuse [the same job](../../.github/workflows/current-journeys.yml): checkout the caller SHA, isolated PostgreSQL 16, synthetic users, Chromium and WebKit. If main moves, rerun the gate on the new candidate. Manual production deploy is separate: the operator must compare its SHA to that green run before proceeding; a green push or another SHA is not sufficient.
 
 ## Public portfolio packaging (Cloudflare target)
 
@@ -227,8 +227,9 @@ Evidence checklist:
 
 - [ ] `pnpm ops:backup` exits 0 and writes a dated dump under `backups/`
 - [ ] `pnpm ops:restore` creates `bidplace_restore` and completes without error
+- [ ] Compare known non-empty reference rows and exact object samples using the [restore checkpoint](#сверка-контрольной-точки-при-восстановлении); a blank target must not pass the drill
 - [ ] `pnpm ops:verify-restore` prints table counts and verifies actual bytes, size and SHA-256 of sampled READY `media_objects` from both distinct restored tiers; empty samples do not prove an object-store restore
-- [ ] `curl -sf localhost:3001/api/health/ready` succeeds against the primary database after deploy smoke
+- [ ] The matching API image reports ready against the isolated restored database, not the original
 - [ ] `MEDIA_PREFLIGHT_PREFIX='ops/preflight/restore-drill' pnpm ops:media-preflight`
       succeeds against the intended bucket and leaves no test object behind
 
@@ -247,278 +248,67 @@ pnpm ops:staging-smoke
 
 ## Запуск продаж
 
-Единственный чек-лист перед реальным аукционом. Cloudflare-уточнения —
-[граница тика](CLOUDFLARE-DEPLOYMENT.md#w2-проверка-после-будущего-деплоя).
-W5 и W7 целиком сюда не входят. Согласие с правилами сделок (W6) остаётся
-отдельной незакрытой зависимостью: черновик текстов не является публикацией.
+Перед допуском реальных пользователей зафиксировать кандидата (Git SHA, образ API и версию схемы), владельца каждого блока и ссылку на результат проверки в той же среде. Зелёная локальная сборка не публикует документы и не проверяет провайдеров. **Новая схема несовместима со старой:** не запускать новые baseline-миграции поверх существующей БД, не сбрасывать её и не подменять старый runtime новым до отдельной репетиции переноса/переключения.
 
-Статусы: `LOCAL VERIFIED` — видно в исходниках этого SHA; `NEEDS LIVE VERIFICATION` —
-шаг для основателя в кабинете; `NOT RUN` — проверка не выполнялась и не считается
-пройденной. Дата свидетельств: 2026-11-02. SHA исходников: `14256245`. SHA
-выложенного Worker не читался.
+| Что проверяем | Что считать результатом |
+| --- | --- |
+| Код и UI | [Релизная проверка](#toolchain-and-clean-checkout-gate) зелёная на SHA, выбранном к выпуску. Отдельно пройти на стенде регистрацию, подтверждение, восстановление, публикацию/снятие работы, ставку/закрытие и разбор жалобы. Ответ 200 от хоста не доказывает отрисовку. |
+| Правила и поддержка | Опубликованы согласованные базовые документы и правила прямой сделки; обе стороны принимают действующую редакцию. Проверены публичный контакт и ответственный оператор. Черновики, тестовые документы и намеренный отказ 503 не являются допуском. См. [юридический аудит](../legal/00-FINAL-LEGAL-AUDIT.md). |
+| Runtime | В [реестре настроек](ENVIRONMENT.md) сверены обязательные имена без копирования значений. Одна реплика; роли, режимы, контроль доступа к внутреннему тику и монитор проверены на стенде. Публичный GET внутреннего тика должен отбрасываться Worker: не использовать успешный heartbeat как доказательство этой границы. |
+| Почта и авторизация | Контролируемый почтовый ящик действительно получил код и сброс; оба сценария успешно завершились. Проверить Turnstile и доступные в интерфейсе способы входа. Принятый SMTP-запрос не доказывает получение. Итог торговли доступен сторонам в «Сделках»; автоматических писем об аукционе MVP не обещает. |
+| Медиа | Источник недоступен постороннему; разрешённая производная открывается. После снятия работы проверить прежний публичный URL и варианты query напрямую: не отдают байты в согласованный срок, в том числе после сна и retry. См. [media recovery](#media-storage-and-recovery). Пустой мониторинг или успешный ответ purge недостаточны. |
+| Закрытие без посетителей | На стенде с согласованным Cron выставить тестовый аукцион, принять ставку и не открывать сайт/API с фактического конца до истечения 10 минут. Проверить события Cron и время закрытия лота и создания ровно одного заказа принятой ставки; отдельно проверить отсутствие заказа при нуле ставок. Статус проверять через read-only БД, не будить API. Записать фактическую задержку и heartbeat. Это приёмочный предел, а не обещание обработки в секунду конца; heartbeat не заменяет результат заказа. |
+| Восстановление | Репетиция ниже: совпадают эталон, связи и фактические байты в изолированных копиях. Проверены совместимость восстановленной БД с образом и отдельный рабочий план возврата; откат только Worker не откатывает БД или объектное хранилище. |
 
-### 0. Обязательные ★
+Для текущего DB-first кандидата живые провайдеры, юридическая публикация, расход/частота Cron, production restore и выкладка **не подтверждены** этой инструкцией. До приёмки держать реальный допуск закрытым. Остановка новых обязательств: выставить соответствующую GitHub Environment variable `COMMERCE_AUCTIONS_ENABLED` / `COMMERCE_FIXED_ENABLED` в `false` и применить конфигурацию [штатным выпуском](CLOUDFLARE-DEPLOYMENT.md#текущий-production-path). Сама правка переменной без выкладки ещё не меняет работающий контейнер. Уже принятые ставки, закрытие аукциона и существующие заказы не аннулируются. Снятие конкретного лота и пересмотр итога — отдельное мотивированное действие. `release_hold=closed` закрывает весь API, это не переключатель только новых торгов.
 
-Объект: каждое имя со ★ в [ENVIRONMENT.md](ENVIRONMENT.md). Исполнитель: основатель.
-Шаг: в GitHub Environment `prod` и в Cloudflare сверить, что имя задано. Значение
-не копировать в репозиторий, чат или этот файл. Ожидание: пустых обязательных
-имён нет; `TICK_CRON` для реального аукциона равен `*/5 * * * *`, а не пустой
-строке. Пустой `TICK_CRON` Cron не создаёт и спящий контейнер не будит.
+### Сверка контрольной точки при восстановлении
 
-Статус: `NOT RUN`. Наличие имени в документации или пустая строка в
-`deploy/cloudflare/wrangler.jsonc` не считаются настройкой. Живые значения
-2026-11-02 не читались:
-
-`DATABASE_URL`, `SESSION_SECRET`, `OTP_HASH_SECRET`, `S3_ACCESS_KEY_ID`,
-`S3_SECRET_ACCESS_KEY`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `CLOUDFLARE_CACHE_TOKEN`,
-`TURNSTILE_SECRET_KEY`, `INTERNAL_TICK_SECRET`, `RELEASE_CONTROL`, `NODE_ENV`,
-`APP_ENV`, `API_URL`, `CORS_ORIGIN`, `PASSWORD_RESET_URL_BASE`, `TRUST_PROXY`,
-`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_AUTH_MODE`, `SMTP_FROM`,
-`SERVICE_RULES_OWNER`, `SERVICE_RULES_CONTACT`, `SERVICE_RULES_TEXT`,
-`TURNSTILE_HOSTNAME`, `TEST_EMAIL_BYPASS`, `MEDIA_STORAGE_PROVIDER`, `S3_ENDPOINT`,
-`S3_REGION`, `S3_BUCKET`, `S3_PUBLIC_BUCKET`, `MEDIA_PUBLIC_BASE_URL`,
-`CLOUDFLARE_ZONE_ID`, `ANALYTICS_WEB_ENABLED`, `TURNSTILE_SITE_KEY`,
-`EXPO_PUBLIC_ANALYTICS_WEB_ENABLED`, `CLOUDFLARE_API_TOKEN`, `NEON_DIRECT_URL`,
-`TICK_CRON`, `SUPPORT_TELEGRAM_URL`, `SUPPORT_EMAIL`.
-
-### 1. Workers, Containers, Cron
-
-Объект: Worker `bidplace-production`, один Container, Cron. Исполнитель: основатель.
-Шаг: Cloudflare → Workers & Pages → `bidplace-production` → Settings → Containers
-и Cron Triggers. Ожидание: план Workers Paid, `max_instances` 1, при пустом
-`TICK_CRON` список Cron пуст. Статус плана и живого Cron: `NOT RUN`.
-Исходник расписания `LOCAL VERIFIED`: пустой `TICK_CRON` удаляет triggers и
-deploy записывает `crons: []` (`scripts/cloudflare/config.mjs`,
-`scripts/cloudflare/deploy.mjs`). В закоммиченном `wrangler.jsonc` ключа
-`triggers` нет.
-
-### 2. Приватная граница тика
-
-Объект: `GET https://bid.place/api/internal/tick`. Исполнитель: основатель после
-сверки выложенного Worker. Шаг уже сделан один раз, повтор не нужен для отчёта:
-
-```bash
-curl -sS -D - -o /dev/null --max-time 20 https://bid.place/api/internal/tick
-```
-
-Ожидание исходника: пустой HTTP 404 Worker, без тела и без `x-powered-by`.
-Наблюдение 2026-11-02T21:14:39Z: HTTP 404, `content-type: application/json`,
-`x-powered-by: Express`, есть `x-request-id`. Это расхождение формы ответа с
-ожидаемым ответом Worker. Один GET не показывает, выполнился ли тик, и не
-показывает, пропущена ли проверка внутреннего секрета. Статус границы:
-`NEEDS LIVE VERIFICATION`. Основатель сверяет выложенный маршрут `/api/*` с
-`deploy/cloudflare/src/router.ts` и повторяет одну проверку. Этот запрос не
-использовать как доказательство Cron.
-
-### 3. Neon: backup, PITR, отдельное восстановление
-
-Объект: ветка production Neon и копия в новой ветке. Исполнитель: основатель.
-Production `DATABASE_URL` и данные production не менять.
-
-Шаг:
-
-1. Основатель сначала подтверждает протокол сопоставления эталонного снимка
-   с точкой восстановления `T`. Нужны доказанное окно без записей, включая
-   фоновых writers и уже идущие транзакции, либо проверенный механизм привязки
-   снимка к точке восстановления. До подтверждения протокола gate остаётся
-   `NOT RUN`; сами counts его не доказывают. Остановка production-записей не
-   выполняется в рамках подготовки интеграционного PR.
-2. Согласованный эталон чисел `orders`, `bids`, `listings` и запросов связности
-   снимать в `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;`, затем запросы
-   ниже, затем `COMMIT`. Обычный `READ ONLY` при default READ COMMITTED не даёт
-   общего snapshot для нескольких запросов ([PostgreSQL 16](https://www.postgresql.org/docs/16/transaction-iso.html)).
-   `now()`/время BEGIN само по себе
-   не устанавливает эквивалентность снимка точке `T` при конкурентных commits.
-3. По подтверждённому протоколу восстановить PITR **в новую ветку Neon** на `T`.
-   Записать длительность и фактическую метку ветки. Несовпадение метки с `T`
-   или недоказанное соответствие эталона не засчитывать как PASS.
-4. Те же запросы выполнить по URL новой ветки. С production их не запускать
-   повторно вместо эталона. Позже снятый production snapshot эталон не заменяет.
+1. Сначала отрепетировать **на синтетическом непустом наборе**: автор/работа, закрытый аукцион со ставкой и заказом, фото той же работы с готовым приватным исходником и публичной производной. Сохранить ожидаемые идентификаторы и метаданные (включая тип, ключ, размер и SHA-256 обоих объектов) только в закрытом журнале. Если источник реально пуст, отметить именно это и проверить восстановление на отдельном наполненном стенде; нули не покрывают этот сценарий.
+2. Эталон на исходной согласованной схеме и проверку на восстановленной копии читать одной транзакцией `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY` каждый. Для PITR отдельно доказать соответствие эталона точке T (например, согласованным окном без записей, включая фоновые задачи и незавершённые транзакции). Время запуска SQL не является привязкой к T. Восстанавливать только в **новую** БД/ветку и отдельные приватную и публичную корзины; не читать production повторно вместо эталона.
+3. В psql задать `reference_order_id` и `reference_asset_id` из заранее сохранённого эталона. Выполнить один и тот же блок на источнике и на копии. Для копии старой схемы использовать соответствующий старый образ и инструкцию, а не эти запросы.
 
 ```sql
-SELECT count(*) AS orders FROM orders;
-SELECT count(*) AS bids FROM bids;
-SELECT count(*) AS listings FROM listings;
+BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SELECT (SELECT count(*) FROM orders) AS orders,
+       (SELECT count(*) FROM bids) AS bids,
+       (SELECT count(*) FROM listings) AS listings;
 
 SELECT count(*) AS bids_without_listing
 FROM bids b LEFT JOIN listings l ON l.id = b.listing_id
 WHERE l.id IS NULL;
 
-SELECT count(*) AS orders_without_listing
-FROM orders o LEFT JOIN listings l ON l.id = o.listing_id
-WHERE l.id IS NULL;
-
-SELECT count(*) AS orders_bid_mismatch
-FROM orders o LEFT JOIN bids b ON b.id = o.source_bid_id
-WHERE o.source_bid_id IS NOT NULL
-  AND (b.id IS NULL OR b.listing_id <> o.listing_id
-       OR b.bidder_user_id <> o.buyer_user_id);
-
-SELECT count(*) AS auction_order_without_bid
+-- Все заказы должны относиться к работе лота; выигрыш — к ставке того же покупателя и лота.
+SELECT count(*) AS inconsistent_orders
 FROM orders o
-WHERE o.source IN ('AUCTION_WIN', 'SECOND_CHANCE')
-  AND o.source_bid_id IS NULL;
+LEFT JOIN listings l ON l.id = o.listing_id
+LEFT JOIN bids b ON b.id = o.source_bid_id
+WHERE l.work_id IS DISTINCT FROM o.work_id
+   OR (o.source = 'AUCTION_WIN' AND
+       (b.id IS NULL OR b.listing_id <> o.listing_id OR b.bidder_user_id <> o.buyer_user_id))
+   OR (o.source = 'FIXED_PURCHASE' AND o.source_bid_id IS NOT NULL);
 
-SELECT count(*) AS order_listing_mismatch
-FROM orders o JOIN listings l ON l.id = o.listing_id
-WHERE o.product_id <> l.product_id
-   OR o.seller_user_id <> l.seller_user_id;
+-- Сверка конкретной сделки и связанных объектов, а не только агрегатных чисел.
+SELECT o.id AS order_id, l.id AS listing_id, w.id AS work_id, o.source_bid_id,
+       a.id AS asset_id, m.id AS object_id, m.tier, m.variant, m.byte_length, m.sha256
+FROM orders o
+JOIN listings l ON l.id = o.listing_id AND l.work_id = o.work_id
+JOIN works w ON w.id = l.work_id
+JOIN media_assets a ON a.work_id = w.id
+JOIN media_objects m ON m.asset_id = a.id AND m.state = 'READY'
+WHERE o.id = :'reference_order_id' AND a.id = :'reference_asset_id'
+ORDER BY m.tier, m.variant, m.id;
+COMMIT;
 ```
 
-Ожидание: числа строк совпали с эталоном точки `T`; пять проверок связности
-дали 0 и на эталоне, и на новой ветке. Статус: `NOT RUN`. Флага «backup
-включён» недостаточно.
+4. Ожидание: числа и контрольные строки совпали с эталоном T, `bids_without_listing = 0` и `inconsistent_orders = 0`, у контрольной работы действительно есть обе ожидаемые строки/уровня. В восстановленных корзинах прочитать **те же** контрольные объекты по `media_objects.object_key` из закрытого эталона, сверить длину и SHA-256 с эталоном. `pnpm ops:verify-restore` проверяет ограниченную выборку READY-объектов каждого уровня, но не гарантирует выбор именно этих ID или непустой набор. Успешный код выхода, одинаковые нули или только метаданные не считаются подтверждением восстановления. Зафиксировать точку, длительность и результат без публикации ключей объектов/контактов.
+5. Если набор не совпал, недоступен объект или точка T не доказана — не переключать среду. Оставить восстановленную копию для разбора. Смена образа без согласованного состояния БД и медиа — не план отката.
 
-Локальный drill — другая проверка, тоже `NOT RUN`:
-
-```bash
-pnpm ops:backup
-TARGET_DATABASE_URL='postgresql://…/bidplace_restore?schema=public' pnpm ops:restore backups/bidplace-<timestamp>.dump
-TARGET_DATABASE_URL='postgresql://…/bidplace_restore?schema=public' pnpm ops:verify-restore
-```
-
-`scripts/ops/restore-db.sh` отказывается восстанавливать в базу `bidplace` и
-требует в имени `restore`, `integration`, `_test` или `_e2e`.
-`pnpm ops:verify-restore` печатает counts of users, authors, works, listings,
-bids, orders and READY media objects by tier. It samples actual object bytes in
-both configured private/public buckets and compares SHA-256 and length against
-metadata. For a database-only dump, the reference is the source at dump time, not
-позднейший production. Этот скрипт не заменяет PITR-сверку точки `T` и сам
-связность не проверяет. Дамп базы не восстанавливает байты медиа.
-
-### 4. R2, CDN, CORS, отзыв
-
-Объект: `https://media.bid.place` и кэш. Исполнитель: основатель.
-Шаг CORS, один запрос, URL взять из уже опубликованной работы:
-
-```bash
-curl -sI -H 'Origin: https://bid.place' 'https://media.bid.place/<path>'
-```
-
-Ожидание: ответ разрешает origin `https://bid.place`. Статус: `NOT RUN`.
-На главной 2026-11-02T21:14:21Z (HTTP 200, `cf-cache-status: HIT`, 1414 байт)
-ссылки на медиа не было.
-
-Отзыв, `NOT RUN`: скрыть одну работу существующим действием, дождаться REVOKE,
-запросить старый URL, тот же URL с `?media_retry=1` и с другим query.
-Ожидание: все три больше не отдают объект. `purge success=true` само по себе
-не считается успехом. Кабинеты и бакеты этой проверкой не менять заранее.
-
-### 5. Почта
-
-Объект: SPF, DKIM, DMARC, письма входа и обязательные письма сделок
-([COMMERCE §9](../launch/COMMERCE.md#9-уведомления)). Исполнитель: основатель.
-Шаг DNS: подтвердить записи Cloudflare Email Sending (MX, SPF, DKIM на
-`cf-bounce`, DMARC на `_dmarc`). Код входа и сброс пароля отправить на Gmail,
-Яндекс и Mail.ru, не на verified destination. Темы не менять:
-`bidplace email verification code`, `bidplace password reset`.
-
-Обязательные письма сделок проверять на двух-трёх тестовых аккаунтах
-основателя. Чужие заказы и оплату не создавать. Каждое письмо — на ящик
-Gmail, Яндекс и Mail.ru. SMTP `250` недостаточно: письмо видно в ящике и не
-только в спаме. Повтор после сбоя возможен; ровно одну доставку не обещать.
-Статус всей почты: `NOT RUN`.
-
-| Событие | Получатель | Безопасный сценарий | Ожидаемая доставка |
-| --- | --- | --- | --- |
-| Ваша ставка лучшая | покупатель | Тестовый аукцион с одной ставкой тестового покупателя, закрытие по Cron из пункта 9 | Тема «Ваша ставка лучшая» в ящике покупателя |
-| Аукцион завершён | автор | Тот же аукцион со ставкой | Тема «Аукцион завершён» в ящике автора |
-| Аукцион завершён без ставок | автор | Отдельный тестовый аукцион без ставок | Тема «Аукцион завершён», в тексте — без ставок |
-| Вы забронировали работу | покупатель | Фиксированная цена: тестовый покупатель подтверждает одну тестовую работу | Тема «Работа забронирована» в ящике покупателя |
-| Работа забронирована | автор | Та же фиксированная покупка | Тема «Работа забронирована» в ящике автора |
-| Вам предлагают работу | следующий покупатель | После срыва тестового аукциона автор нажимает «Предложить следующему» | Тема «Вам предлагают работу» |
-| Отметьте, состоялась ли сделка | автор | Тестовый заказ оставить без отметки | Тема «Отметьте, состоялась ли сделка» через 24 ч и повтор через 48 ч. Это не проверка 10 минут |
-| Сделка состоялась | оба | Автор отмечает «Сделка состоялась» на тестовом заказе | Тема «Сделка состоялась» обоим, со ссылкой на заказ |
-| Сделка не состоялась | вторая сторона | Тестовый покупатель отказывается или автор отмечает отказ | Тема «Сделка не состоялась» второй стороне, с причиной |
-| По вашему заказу открыта жалоба | вторая сторона | Участник тестового заказа отправляет одну жалобу | Тема «По вашему заказу открыта жалоба» без текста жалобы |
-| Аукцион остановлен администрацией | автор и участники | Администратор снимает один тестовый аукцион, на котором уже есть ставка | Тема «Аукцион остановлен» |
-| Контакты в профиле изменены | владелец аккаунта | Тестовый пользователь меняет свой контакт при входе не старше 5 минут | Тема «Контакты в профиле изменены» только ему |
-
-«Вашу ставку перебили» выключается в настройках и в этот обязательный список
-не входит.
-
-### 6. Turnstile
-
-Объект: виджет и WAF. Исполнитель: основатель.
-Шаг: Cloudflare → Turnstile: режим Invisible, hostname `bid.place`.
-В Security → Bots: Bot Fight Mode выключен. Один вход и одна регистрация не
-получают challenge на `/api/auth/*`. Ожидание: виджет невидимый, auth не
-блокируется WAF. Статус: `NOT RUN`. Имя `TURNSTILE_HOSTNAME` в репозитории
-не доказывает живой виджет.
-
-### 7. Поддержка и монитор
-
-Объект: UptimeRobot, `SUPPORT_TELEGRAM_URL`, `SUPPORT_EMAIL`. Исполнитель:
-основатель. Шаг: пока `TICK_CRON` пуст, монитор только на `https://bid.place/`,
-интервал 5 минут, ожидание HTTP 200. Монитор на `/api/*` не ставить: он будит
-контейнер. Открыть ссылку поддержки и отправить одно письмо на почту поддержки.
-Ожидание: пуш UptimeRobot пришёл, ссылка открылась, письмо дошло.
-Статус: `NOT RUN`. Состав — [MONITORING-AND-SUPPORT.md](../launch/MONITORING-AND-SUPPORT.md).
-
-Пока Cron выключен, ежедневный взгляд — админка «Здоровье»: свежий тик и
-предупреждение, если аукционы идут при пустом Cron. Это тоже `NOT RUN`.
-
-### 8. Откат
-
-Объект: предыдущий образ и схема. Исполнитель: основатель.
-Шаг: checkout последнего принятого release и полный повторный deploy Worker
-и image. Ожидание: работает предыдущий образ. Откат только версии Worker
-может оставить новый Container. Автоматического отката схемы нет; разрушающая
-миграция требует проверенного восстановления в отдельную ветку или прямого
-исправления вперёд. Данные базы не откатывать отдельно от медиа.
-Статус процедуры: `NOT RUN`. Исходник ограничения `LOCAL VERIFIED` в
-[откате Cloudflare](CLOUDFLARE-DEPLOYMENT.md#production-deploy-и-rollback).
-
-### 9. Тестовый аукцион и `TICK_CRON`
-
-Объект: один тестовый аукцион после `TICK_CRON=*/5 * * * *`. Исполнитель:
-основатель. С `endsAt` и все 10 минут ожидания сайт не открывать и не
-вызывать `/api/health`, `/api/health/ready`, `/api/internal/tick` и другой
-опрос API. Закрытие, время заказа и доставку смотреть в базе и в почтовом
-ящике.
-
-Критерий W6: лот закрыт, заказ лучшей ставки создан, письмо «Ваша ставка
-лучшая» доставлено покупателю. Все три момента — не позже 10 минут после
-`endsAt`. Секунда `endsAt` по-прежнему не обещается. Статус: `NOT RUN`.
-
-В Cloudflare → Cron Triggers записать запуски без ошибок. `system_heartbeats.at`
-для `name = 'tick'` записать отдельно. Heartbeat не подставляет время создания
-заказа и не подставляет время доставки письма.
-
-Если за эти 10 минут открывали сайт или вызывали API, проверка не зачтена,
-даже когда лот, заказ или письмо уже появились.
-
-### 10. Остановка торгов
-
-Объект: уже идущие лоты. Исполнитель: основатель.
-Шаг: только [OPERATIONS.md §3.8](../launch/OPERATIONS.md#38-мошенничество-захват-аккаунта-бан):
-снять каждый лот, заблокировать аккаунт, открытые заказы разобрать вручную.
-Ожидание: нового общего выключателя нет; `RELEASE_HOLD=closed` гасит весь API
-и не является процедурой остановки аукциона. Статус исполнения: `NOT RUN`.
-Отсутствие отдельного флага в исходниках: `LOCAL VERIFIED` на `14256245`.
-
-### 11. Согласие правил сделок
-
-Объект: публикация W6. Исполнитель: основатель после утверждения черновика.
-Шаг не выполнять из этого чек-листа. Реальные продажи остаются закрытыми,
-пока согласие текущей версии не требуется на ставку, покупку, принятие
-предложения и создание лота. Статус: `NOT RUN`.
-
-### Наружные ответы 2026-11-02
-
-Эти три запроса не доказывают Cron, почту, backup или Turnstile. `/api/health`
-и `/api/health/ready` будят контейнер.
-
-| Запрос | Результат |
-| --- | --- |
-| `GET https://bid.place/` | 200, `cf-cache-status: HIT`, 21:14:21Z |
-| `GET https://bid.place/api/health` | 200, `{"status":"ok"}`, 21:14:40Z |
-| `GET https://bid.place/api/health/ready` | 200, `{"status":"ok","database":"ok"}`, 21:14:40Z |
+Исторические результаты наружных HTTP-проверок от 2026-11-02 сохранены в Git на `3d35a6e7`. Они отражают прежний runtime, а не текущую приёмку.
 
 ## Deferred (post-pilot)
 
 - Multi-instance API and shared rate-limit state
-- Removal of legacy DB media bytes after a verified object-store cutover
 - Full browser/device/a11y CI matrix
 
 See also [`docs/product/13-APPLICATION-SECURITY.md`](../product/13-APPLICATION-SECURITY.md) for backup encryption and multi-instance rate-limit notes.

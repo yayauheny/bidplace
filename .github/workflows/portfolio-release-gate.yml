@@ -97,3 +97,7 @@ jobs:
             apps/mobile/test-results
           if-no-files-found: ignore
           retention-days: 7
+
+  current-journeys:
+    needs: verify
+    uses: ./.github/workflows/current-journeys.yml

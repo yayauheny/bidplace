@@ -1,0 +1,42 @@
+name: Current MVP journeys
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  current-journeys:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          {
+            POSTGRES_USER: auction,
+            POSTGRES_PASSWORD: auction,
+            POSTGRES_DB: bidplace_browser_test,
+          }
+        ports: ['55434:5432']
+        options: >-
+          --health-cmd "pg_isready -U auction -d bidplace_browser_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with: { version: 11.7.0 }
+      - uses: actions/setup-node@v4
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @bidplace/mobile exec playwright install --with-deps chromium webkit
+      - name: Real identity, portfolio, fixed purchase, auction and private receipts
+        run: pnpm test:browser:current
+        env:
+          INTEGRATION_DATABASE_URL: postgresql://auction:auction@127.0.0.1:55434/bidplace_browser_test

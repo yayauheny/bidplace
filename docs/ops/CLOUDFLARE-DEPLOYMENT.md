@@ -35,7 +35,7 @@ build, image gate, необязательная migration и deploy относя
 
 Migration — отдельный шаг. В поле `confirm_migration` нужно ввести ровно
 `migrate-production`, иначе migration пропускается. Неверная фраза останавливает
-job и не печатается. Первый deploy должен включать эту фразу. Script —
+job и не печатается. Не подтверждать миграцию только потому, что это первый deploy: новый baseline допустим только в согласованную чистую БД после [проверки восстановления и совместимости](00-RELEASE-AND-BACKUP.md#запуск-продаж). Script —
 `pnpm cloudflare:migrate production --confirm-production`. В шаг попадает только
 secret `NEON_DIRECT_URL` под именем `DATABASE_URL`: прямой Neon hostname без
 `-pooler`. Pooled `DATABASE_URL` в этот шаг не передаётся.

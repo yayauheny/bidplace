@@ -153,6 +153,19 @@ test('manual release gate verifies before preparing a separate E2E database', as
   assert.equal((workflow.match(/timeout-minutes: 30/g) ?? []).length, 2);
 });
 
+test('manual browser checks and release gate run the same current journeys on the caller SHA', async () => {
+  const name = 'current-journeys.yml';
+  for (const caller of ['browser-e2e.yml', 'portfolio-release-gate.yml']) {
+    const source = await readFile(resolve(root, '.github/workflows', caller), 'utf8');
+    assert.ok(source.includes(`uses: ./.github/workflows/${name}`), caller);
+  }
+  const job = await readFile(resolve(root, '.github/workflows', name), 'utf8');
+  assert.match(job, /workflow_call:/);
+  assert.match(job, /ref: \$\{\{ github\.sha \}\}/);
+  assert.match(job, /run: pnpm test:browser:current/);
+  assert.match(job, /127\.0\.0\.1:55434\/bidplace_browser_test/);
+});
+
 test('all database-backed Playwright configs build before prepare', async () => {
   const configPaths = [
     'apps/mobile/playwright.config.ts',

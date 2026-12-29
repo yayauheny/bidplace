@@ -5,6 +5,10 @@
 [план запуска](../launch/README.md). Прежние записи о реализации и проверках ниже
 сохранены как история до DB-first, не подтверждение новой схемы или green сборки.
 
+## 2026-12-29 — Release gate and recovery checks
+
+**Implemented:** the manual release gate retains root verification and the sharded browser matrix and now calls the same SHA-pinned current-journeys workflow as Browser E2E. `OPERATIONS` and the release runbook describe the DB-first model, manual trade outcomes and linked, non-empty DB/media restore evidence. Locally on PostgreSQL 16: 12/12 current Chromium/WebKit journeys; a disposable dump/restore preserved the 2 orders, 2 bids, 2 listings and matching private/public media metadata, with no dangling bids or inconsistent orders. The catalog transport test uses the full fetch input signature; mobile typecheck and its 14 cases pass. **Needs verification:** hosted release run on the chosen SHA, real object bytes on restored cloud buckets, legal publication and live providers. No production changes.
+
 ## 2026-12-29 — Wave 4: test organization and acceptance stabilization
 
 API and mobile unit tests live in mirrored `test/unit` directories; shared
