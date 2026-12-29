@@ -4,6 +4,11 @@ import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Product } from '@bidplace/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  draftId as id,
+  draftCategoryId as categoryId,
+  draftWork as work,
+} from '../../../support/draft-work';
 import { flush, waitFor } from '../../../support/dom';
 import {
   authKeys,
@@ -65,49 +70,6 @@ vi.mock('../../../../src/providers/api-provider', () => ({
     categories: { list: api.categories },
   }),
 }));
-const id = '11111111-1111-4111-8111-111111111111',
-  categoryId = '33333333-3333-4333-8333-333333333333';
-const date = '2026-09-27T00:00:00.000Z';
-function work(overrides: Partial<Product> = {}): Product {
-  return {
-    id,
-    publicId: 'draftwork01',
-    sellerProfileId: '44444444-4444-4444-8444-444444444444',
-    categoryId,
-    title: 'Saved title',
-    story: null,
-    technique: null,
-    materials: null,
-    dimensions: null,
-    year: null,
-    condition: null,
-    uniqueness: null,
-    provenance: null,
-    deliveryInfo: null,
-    status: 'DRAFT',
-    contentVersion: 0,
-    publicationReady: false,
-    publishedAt: null,
-    images: [
-      {
-        id: '55555555-5555-4555-8555-555555555555',
-        kind: 'WORK_PHOTO',
-        state: 'READY',
-        position: 0,
-        previewUrl: '/api/images/55555555-5555-4555-8555-555555555555',
-        fullUrl: null,
-        width: 120,
-        height: 120,
-      },
-    ],
-    storyImages: [],
-    storyBlocks: [],
-    lastModerationReason: null,
-    createdAt: date,
-    updatedAt: date,
-    ...overrides,
-  };
-}
 const cleanups: Array<() => void> = [];
 function mount(productId?: string, stepParam = '1', draftId?: string) {
   const client = new QueryClient({
