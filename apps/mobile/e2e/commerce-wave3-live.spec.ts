@@ -305,9 +305,12 @@ test('seller lists a work, participants settle a purchase and an auction without
         await expect(sheet.getByRole('alert')).toHaveText(
           'Ставка ниже минимальной.',
         );
-        await expect(
-          sheet.getByRole('button', { name: /^Сделать ставку/ }),
-        ).toBeDisabled();
+        const submit = sheet.getByRole('button', { name: /^Сделать ставку/ });
+        await expect(submit).toBeDisabled();
+        await sheet.getByRole('button', { name: 'Закрыть окно' }).click();
+        await expect(sheet).not.toBeVisible();
+        await button(buyer.page, 'Сделать ставку').click();
+        await expect(submit).toBeDisabled();
       } finally {
         releaseQuote();
       }

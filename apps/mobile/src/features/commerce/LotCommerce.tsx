@@ -31,9 +31,8 @@ export function LotCommerce({
   const bid = usePlaceBid(publicId, auctionId);
   const purchase = usePurchase(publicId, fixedId);
   useEffect(() => {
-    if (mode === 'bid') bid.reset();
     if (mode === 'buy') purchase.reset();
-  }, [mode, bid.reset, purchase.reset]);
+  }, [mode, purchase.reset]);
   // Owned by WorkSale's exact actor/session/work/lot/price key. Closing a sheet
   // or receiving a higher quote cannot turn an unanswered POST into a new bid.
   const [unanswered, setUnanswered] = useState<TradeIntent | null>(null);

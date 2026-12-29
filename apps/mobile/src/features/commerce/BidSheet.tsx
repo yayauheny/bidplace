@@ -38,6 +38,21 @@ export function BidSheet({
   lot: PublicLot | null;
   recovery?: ReactNode;
 }) {
+  const rejectedQuote =
+    getApiErrorCode(actions.error) === ApiErrorCode.BID_TOO_LOW;
+  const clearTransientError = useEffectEvent(() => {
+    if (actions.error && !rejectedQuote) actions.onClearError();
+  });
+  const clearRefusedQuote = useEffectEvent(() => {
+    if (rejectedQuote) actions.onClearError();
+  });
+  useEffect(() => {
+    if (open) clearTransientError();
+  }, [open]);
+  // The form remounts on reopen; only the server can replace its stale quote.
+  useEffect(() => {
+    clearRefusedQuote();
+  }, [lot?.serverNow]);
   return (
     <AppDialog
       presentation="sheet"
@@ -53,6 +68,7 @@ export function BidSheet({
           lot={lot}
           minimum={lot.minimumBidMinor}
           step={lot.bidStepMinor}
+          rejectedQuote={rejectedQuote}
           {...actions}
         />
       ) : null}
@@ -64,6 +80,7 @@ function BidForm({
   lot,
   minimum,
   step,
+  rejectedQuote,
   pending,
   error,
   onClearError,
@@ -73,19 +90,12 @@ function BidForm({
   lot: PublicLot;
   minimum: number;
   step: number;
+  rejectedQuote: boolean;
 }) {
   const [draft, setDraft] = useState(majorText(minimum));
   const [confirming, setConfirming] = useState(false);
   // A higher live quote never changes the amount the buyer actually typed.
   const parsed = parseMoneyInput(draft, lot.currency);
-  const rejectedQuote = getApiErrorCode(error) === ApiErrorCode.BID_TOO_LOW;
-  const clearRefusedQuote = useEffectEvent(() => {
-    if (rejectedQuote) onClearError();
-  });
-  // Only a new server quote (or an explicit edit) releases its rejection.
-  useEffect(() => {
-    clearRefusedQuote();
-  }, [lot.serverNow]);
   const fieldError =
     amountError(parsed, minimum, lot.currency) ??
     (rejectedQuote

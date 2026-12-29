@@ -7,7 +7,7 @@
 
 ## 2026-12-29 — Bid amount feedback
 
-**Implemented:** `BidSheet` keeps the buyer’s input when an auction quote rises and explains invalid amounts at the field. The action never shows an earlier amount or resubmits an unchanged quote the server just refused while its replacement is loading. The commerce browser journey covers two competing buyers: one stale bid is refused, then one corrected, confirmed bid is accepted. API, monetary rules and idempotent retry ownership are unchanged.
+**Implemented:** `BidSheet` keeps the buyer’s input when an auction quote rises and explains invalid amounts at the field. The action never shows an earlier amount or resubmits an unchanged quote the server just refused while its replacement is loading, even after closing and reopening the sheet. The commerce browser journey covers two competing buyers: one stale bid is refused, then one corrected, confirmed bid is accepted. API, monetary rules and idempotent retry ownership are unchanged.
 
 ## 2026-12-29 — Inactive links and catalog test harness
 
