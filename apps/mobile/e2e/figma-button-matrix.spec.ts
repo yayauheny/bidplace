@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { expect, test, type Page } from '@playwright/test';
+import { errors, expect, test, type Page } from '@playwright/test';
 
 import {
   figmaButtonMatrixCell,
@@ -389,6 +389,82 @@ test.describe('FigmaButton matrix stand', () => {
       });
     });
   }
+
+  test('inactive href controls cannot navigate, and loading keeps its size and name', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 874 });
+    const idle = page.getByTestId('figma-button-href-idle');
+
+    for (const state of ['disabled', 'loading'] as const) {
+      for (const activation of ['mouse', 'keyboard'] as const) {
+        await page.goto(standPath);
+        const link = page.getByTestId(`figma-button-href-${state}`);
+        await expect(link).toBeVisible();
+        await link.scrollIntoViewIfNeeded();
+        await expect(link).toHaveRole('link');
+        await expect(link).toHaveAccessibleName('Авторы');
+        expect.soft(await link.getAttribute('aria-disabled')).toBe('true');
+        if (state === 'loading') {
+          expect.soft(await link.getAttribute('aria-busy')).toBe('true');
+          await expect(link.getByRole('progressbar')).toBeVisible();
+          const before = await probeSvgButtonCell(idle);
+          const loading = await probeSvgButtonCell(link);
+          expect(loading.shellCssWidth).toBeCloseTo(before.shellCssWidth, 2);
+          expect(loading.shellCssHeight).toBeCloseTo(before.shellCssHeight, 2);
+        }
+        expect.soft(await link.getAttribute('href')).toBeNull();
+
+        // An aria-disabled anchor is not inherently inert. Real mouse/Enter
+        // activation must be attempted even when Playwright sees it as disabled.
+        const navigation = page
+          .waitForURL((url) => url.pathname !== standPath, { timeout: 1_000 })
+          .then(
+            () => true,
+            (error: unknown) => {
+              if (!(error instanceof errors.TimeoutError)) throw error;
+              return false;
+            },
+          );
+        if (activation === 'mouse') {
+          const box = await link.boundingBox();
+          expect(box).not.toBeNull();
+          await page.mouse.click(
+            box!.x + box!.width / 2,
+            box!.y + box!.height / 2,
+          );
+        } else {
+          await link.focus();
+          await page.keyboard.press('Enter');
+        }
+        expect
+          .soft(await navigation, `${state} ${activation} must not navigate`)
+          .toBe(false);
+        expect.soft(new URL(page.url()).pathname).toBe(standPath);
+      }
+    }
+
+    for (const activation of ['mouse', 'keyboard'] as const) {
+      await page.goto(standPath);
+      await idle.scrollIntoViewIfNeeded();
+      await expect(idle).toHaveRole('link');
+      await expect(idle).toHaveAccessibleName('Авторы');
+      await expect(idle).toHaveAttribute('href', '/authors');
+      await expect(idle).toBeEnabled();
+      if (activation === 'mouse') {
+        await idle.click();
+      } else {
+        await idle.focus();
+        await page.keyboard.press('Enter');
+      }
+      // The legacy /authors route resolves to the unified Explore catalog.
+      await expect(page).toHaveURL(
+        (url) =>
+          url.pathname === '/explore' &&
+          url.searchParams.get('section') === 'authors',
+      );
+    }
+  });
 
   test('resize, zoom, focus-visible, and reduced motion keep the matrix', async ({
     page,

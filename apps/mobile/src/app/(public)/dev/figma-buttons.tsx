@@ -248,6 +248,27 @@ export default function FigmaButtonsDevStand() {
           href="/admin"
         />
       </View>
+
+      <View style={{ gap: 10, alignItems: 'flex-start' }}>
+        <AppText role="metadata">href states</AppText>
+        <FigmaButton
+          testID="figma-button-href-idle"
+          label="Авторы"
+          href="/authors"
+        />
+        <FigmaButton
+          testID="figma-button-href-disabled"
+          label="Авторы"
+          href="/authors"
+          disabled
+        />
+        <FigmaButton
+          testID="figma-button-href-loading"
+          label="Авторы"
+          href="/authors"
+          loading
+        />
+      </View>
     </ScrollView>
   );
 }

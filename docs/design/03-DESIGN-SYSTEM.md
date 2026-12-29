@@ -572,6 +572,11 @@ renderer and four variants:
 disabled. State priority: disabled → pressed → hover → idle. Disabled applies
 `opacity` 0.5 once on the control shell.
 
+An inactive `href` control (`disabled` or `loading`) retains its link role and
+accessible name but renders without an active navigation link. Loading also
+exposes the busy state and keeps the original label dimensions; neither a
+pointer click nor keyboard activation may start navigation.
+
 | Token           | Value                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Label           | Inter 600 14/26, letterSpacing −0.28                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |

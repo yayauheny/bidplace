@@ -98,6 +98,7 @@ vi.mock('react-native', () => ({
       accessibilityHint?: string;
       accessibilityState?: { disabled?: boolean; busy?: boolean };
       accessibilityRole?: string;
+      'aria-busy'?: boolean;
       disabled?: boolean;
       onPress?: () => void;
       onLayout?: (event: {
@@ -136,7 +137,7 @@ vi.mock('react-native', () => ({
         'aria-label': props.accessibilityLabel,
         'aria-description': props.accessibilityHint,
         'aria-disabled': props.accessibilityState?.disabled ? 'true' : 'false',
-        'aria-busy': props.accessibilityState?.busy ? 'true' : 'false',
+        'aria-busy': props['aria-busy'] ? 'true' : 'false',
         'data-role': props.accessibilityRole ?? 'button',
         disabled: inactive,
         'data-pad-x': String(flat.paddingHorizontal ?? ''),
@@ -488,7 +489,8 @@ describe('shared text button wrappers', () => {
     }
   });
 
-  it('forwards disabled and loading accessibility state on href controls', async () => {
+  it('does not render a navigation link for disabled or loading controls', async () => {
+    vi.mocked(Link).mockClear();
     const disabled = await mount(
       createElement(FigmaButton, {
         label: 'Кабинет',
@@ -506,6 +508,11 @@ describe('shared text button wrappers', () => {
 
     const disabledControl = buttonOf(disabled.container);
     const loadingControl = buttonOf(loading.container);
+    expect(Link).not.toHaveBeenCalled();
+    expect(disabledControl.dataset.role).toBe('link');
+    expect(disabledControl.getAttribute('aria-label')).toBe('Кабинет');
+    expect(loadingControl.dataset.role).toBe('link');
+    expect(loadingControl.getAttribute('aria-label')).toBe('Дальше');
     expect(disabledControl.disabled).toBe(true);
     expect(disabledControl.getAttribute('aria-disabled')).toBe('true');
     expect(loadingControl.disabled).toBe(true);

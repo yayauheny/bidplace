@@ -5,6 +5,14 @@
 Полный прежний журнал, включая ограничения ранних экранов:
 история.
 
+## 2026-12-29 — Inactive text-button links
+
+The shared FigmaButton no longer renders an active navigation link when disabled
+or loading. The link's accessible name and role, disabled/busy states and loading
+dimensions are preserved. The 390px mouse/keyboard regression passed in Chromium
+and WebKit, as did the existing SVG matrix and focus/motion checks. No change to
+Figma geometry or native design acceptance.
+
 ## 2026-12-29 — Email verification after login
 
 An unverified user returning to a protected profile sees the existing verification form immediately instead of a blank page until reload. The return link is preserved; no change to layout, copy or verification rules.
