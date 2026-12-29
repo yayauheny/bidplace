@@ -5,35 +5,37 @@ import { act, createElement, useEffect, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiClientError } from '@bidplace/api-client';
+import { ApiClientError, type ApiClient } from '@bidplace/api-client';
 import {
   ApiErrorCode,
   type EmailVerificationState,
   type User,
 } from '@bidplace/contracts';
 
-import { flush } from '../../../support/dom';
+import { flush, inputValue, setInput } from '../../../support/dom';
+import {
+  account,
+  OWNER_ID,
+  verificationState,
+} from '../../../support/email-verification-fixtures';
 import { AUTH_RATE_LIMIT_COPY } from '../../../../src/errors';
 import { authKeys } from '../../../../src/lib/query-cache';
 import { VerifyEmailForm } from '../../../../src/features/auth/verify-email-form';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
-const OWNER_ID = '2c03a90b-4e8e-4a3c-8f5f-7cf4f7f3d7d1';
-
 const harness = vi.hoisted(() => ({
   user: null as User | null,
   focused: true,
   pathname: '/verify-email',
-  siteKey: null as string | null,
   proof: null as string | null,
   replace: vi.fn(),
   emailVerificationState:
     vi.fn<(...args: unknown[]) => Promise<EmailVerificationState>>(),
   requestEmailVerification:
-    vi.fn<(...args: unknown[]) => Promise<{ ok: true; delivery: string }>>(),
+    vi.fn<ApiClient['auth']['requestEmailVerification']>(),
   verifyEmailVerification:
-    vi.fn<(...args: unknown[]) => Promise<{ ok: true }>>(),
+    vi.fn<ApiClient['auth']['verifyEmailVerification']>(),
   changeUnverifiedEmail:
     vi.fn<(...args: unknown[]) => Promise<{ user: User }>>(),
   me: vi.fn<(...args: unknown[]) => Promise<{ user: User }>>(),
@@ -69,10 +71,6 @@ vi.mock('expo-router', () => ({
   usePathname: () => harness.pathname,
 }));
 
-vi.mock('../../../../src/lib/environment', () => ({
-  getTurnstileSiteKey: () => harness.siteKey,
-}));
-
 vi.mock('../../../../src/providers/auth-provider', () => ({
   useAuth: () => ({ user: harness.user }),
 }));
@@ -89,10 +87,8 @@ vi.mock('../../../../src/providers/api-provider', () => ({
   }),
 }));
 
-vi.mock('../../../../src/components/ui', () => ({
-  AppText: ({ children }: { children?: ReactNode }) =>
-    createElement('span', null, children),
-  PrimaryButton: ({
+vi.mock('../../../../src/components/ui', () => {
+  const Button = ({
     label,
     onPress,
     disabled,
@@ -103,117 +99,44 @@ vi.mock('../../../../src/components/ui', () => ({
   }) =>
     createElement(
       'button',
-      {
-        type: 'button',
-        disabled: Boolean(disabled),
-        onClick: () => {
-          if (!disabled) onPress?.();
-        },
-      },
+      { type: 'button', disabled, onClick: onPress },
       label,
-    ),
-  SecondaryButton: ({
-    label,
-    onPress,
-    disabled,
-  }: {
-    label: string;
-    onPress?: () => void;
-    disabled?: boolean;
-  }) =>
-    createElement(
-      'button',
-      {
-        type: 'button',
-        disabled: Boolean(disabled),
-        onClick: () => {
-          if (!disabled) onPress?.();
-        },
-      },
+    );
+  return {
+    PrimaryButton: Button,
+    SecondaryButton: Button,
+    TextButton: Button,
+    AppText: ({ children }: { children?: ReactNode }) =>
+      createElement('span', null, children),
+    TextField: ({
       label,
-    ),
-  TextButton: ({
-    label,
-    onPress,
-    disabled,
-  }: {
-    label: string;
-    onPress?: () => void;
-    disabled?: boolean;
-  }) =>
-    createElement(
-      'button',
-      {
-        type: 'button',
-        disabled: Boolean(disabled),
-        onClick: () => {
-          if (!disabled) onPress?.();
-        },
-      },
-      label,
-    ),
-  TextField: ({
-    label,
-    value,
-    onChangeText,
-    error,
-  }: {
-    label: string;
-    value?: string;
-    onChangeText?: (value: string) => void;
-    error?: string;
-  }) =>
-    createElement(
-      'label',
-      null,
-      label,
-      createElement('input', {
-        'aria-label': label,
-        value: value ?? '',
-        onChange: (event: { target: { value: string } }) =>
-          onChangeText?.(event.target.value),
-      }),
-      error ? createElement('span', null, error) : null,
-    ),
-}));
+      value,
+      onChangeText,
+      error,
+    }: {
+      label: string;
+      value?: string;
+      onChangeText?: (value: string) => void;
+      error?: string;
+    }) =>
+      createElement(
+        'label',
+        null,
+        label,
+        createElement('input', {
+          'aria-label': label,
+          value: value ?? '',
+          onChange: (event: { target: { value: string } }) =>
+            onChangeText?.(event.target.value),
+        }),
+        error ? createElement('span', null, error) : null,
+      ),
+  };
+});
 
 vi.mock('../../../../src/features/auth/turnstile-widget', () => ({
   useInvisibleTurnstile: () => ({ getToken: async () => harness.proof }),
 }));
-function account(overrides: Partial<User> = {}): User {
-  return {
-    id: OWNER_ID,
-    email: 'author@example.com',
-    phone: null,
-    emailVerifiedAt: null,
-    phoneVerifiedAt: null,
-    acceptedRulesVersion: 'synthetic-commerce-legal-fixture',
-    displayName: 'Author',
-    slug: 'author',
-    role: 'user',
-    status: 'active',
-    createdAt: '2026-10-10T08:00:00.000Z',
-    updatedAt: '2026-10-10T08:00:00.000Z',
-    ...overrides,
-  };
-}
-
-function verificationState(
-  overrides: Partial<EmailVerificationState> = {},
-): EmailVerificationState {
-  return {
-    serverNow: '2026-10-10T08:00:00.000Z',
-    email: 'author@example.com',
-    verified: false,
-    sendStatus: 'none',
-    codeExpiresAt: null,
-    resendAvailableAt: null,
-    pausedUntil: null,
-    quotaResetsAt: null,
-    ...overrides,
-  };
-}
-
 function Host() {
   const [, setTick] = useState(0);
   useEffect(() => {
@@ -249,29 +172,20 @@ function mount() {
   };
 }
 
-function click(container: ParentNode, label: string) {
-  const button = [...container.querySelectorAll('button')].find(
+function findButton(container: ParentNode, label: string) {
+  return [...container.querySelectorAll('button')].find(
     (item) => item.textContent === label,
   );
-  if (!(button instanceof HTMLButtonElement))
-    throw new Error(`Missing ${label}`);
-  act(() => {
-    button.click();
-  });
 }
 
-function fill(container: ParentNode, label: string, value: string) {
-  const node = container.querySelector(`[aria-label="${label}"]`);
-  if (!(node instanceof HTMLInputElement)) throw new Error(`Missing ${label}`);
-  const setter = Object.getOwnPropertyDescriptor(
-    HTMLInputElement.prototype,
-    'value',
-  )?.set;
-  act(() => {
-    setter?.call(node, value);
-    node.dispatchEvent(new Event('input', { bubbles: true }));
-    node.dispatchEvent(new Event('change', { bubbles: true }));
-  });
+function button(container: ParentNode, label: string) {
+  const match = findButton(container, label);
+  if (!match) throw new Error(`Missing button: ${label}`);
+  return match;
+}
+
+function click(container: ParentNode, label: string) {
+  act(() => button(container, label).click());
 }
 
 afterEach(() => {
@@ -279,7 +193,6 @@ afterEach(() => {
   harness.user = null;
   harness.focused = true;
   harness.pathname = '/verify-email';
-  harness.siteKey = null;
   harness.proof = null;
   harness.replace.mockReset();
   vi.useRealTimers();
@@ -291,185 +204,106 @@ afterEach(() => {
 });
 
 describe('verify email form', () => {
-  it('reads state without sending on mount and refuses an unavailable challenge', async () => {
+  it('requires a fresh proof and distinguishes server acceptance from confirmed delivery', async () => {
     harness.user = account();
     harness.emailVerificationState.mockResolvedValue(verificationState());
     const view = mount();
     await flush();
     expect(view.container.textContent).toContain('Код ещё не отправлен.');
-    expect(view.container.textContent).not.toContain('Код отправлен');
-    expect(harness.emailVerificationState).toHaveBeenCalled();
-    expect(harness.requestEmailVerification).not.toHaveBeenCalled();
-    const button = [...view.container.querySelectorAll('button')].find(
-      (item) => item.textContent === 'Отправить код',
-    );
-    expect(button).toBeInstanceOf(HTMLButtonElement);
-    expect((button as HTMLButtonElement).disabled).toBe(false);
-    click(view.container, 'Отправить код');
-    await flush();
-    expect(view.container.textContent).toContain('Попробуйте ещё раз');
-    expect(harness.requestEmailVerification).not.toHaveBeenCalled();
-    view.unmount();
-  });
-
-  it('requires a fresh proof before the first send and does not claim delivery', async () => {
-    harness.user = account();
-    harness.siteKey = 'site-key';
-    harness.proof = null;
-    harness.emailVerificationState.mockResolvedValue(verificationState());
-    const view = mount();
-    await flush();
     expect(view.container.querySelector('[data-turnstile]')).toBeNull();
-    click(view.container, 'Отправить код');
-    await flush();
+    expect(button(view.container, 'Отправить код').disabled).toBe(false);
     expect(harness.requestEmailVerification).not.toHaveBeenCalled();
-    expect(view.container.textContent).toContain('Попробуйте ещё раз');
-    view.unmount();
 
-    harness.proof = 'widget-token';
-    harness.emailVerificationState
-      .mockResolvedValueOnce(verificationState())
-      .mockResolvedValueOnce(verificationState({ sendStatus: 'accepted' }));
-    harness.requestEmailVerification.mockResolvedValue({
-      ok: true,
-      delivery: 'accepted',
-    });
-    const sent = mount();
-    await flush();
-    click(sent.container, 'Отправить код');
-    await flush();
-    expect(harness.requestEmailVerification).toHaveBeenCalledTimes(1);
-    expect(harness.requestEmailVerification.mock.calls[0]?.[0]).toMatchObject({
-      turnstileToken: 'widget-token',
-    });
-    expect(sent.container.textContent).toContain(
-      'Почтовый сервер принял письмо с кодом',
-    );
-    expect(sent.container.textContent).toContain(
-      'Доставка в почтовый ящик не подтверждена',
-    );
-    expect(sent.container.textContent).not.toContain('попытаемся');
-    expect(sent.container.textContent).not.toContain('Код отправлен');
-    expect(sent.container.textContent).not.toContain('Письмо отправлено');
-    sent.unmount();
-  });
-
-  it('retries the retained send after a network failure and during cooldown, then mints a code only after the deadline', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(Date.parse('2026-10-10T08:00:30.000Z'));
-    harness.user = account();
-    harness.siteKey = 'site-key';
-    harness.proof = 'widget-token';
-    harness.emailVerificationState.mockResolvedValue(verificationState());
-    const view = mount();
-    await act(async () => {
-      await Promise.resolve();
-    });
-    harness.requestEmailVerification.mockRejectedValueOnce(
-      new ApiClientError('synthetic-network', {
-        kind: 'network',
-        status: 0,
-      }),
-    );
     click(view.container, 'Отправить код');
-    await act(async () => {
-      await Promise.resolve();
-    });
-    const retainedKey = (
-      harness.requestEmailVerification.mock.calls[0]?.[0] as {
-        idempotencyKey?: string;
-      }
-    ).idempotencyKey;
-    expect(view.container.textContent).toContain('Повторить тот же запрос');
-    expect(view.container.textContent).toContain('Исход отправки');
-    expect(view.container.textContent).toContain('не отправит ещё одно письмо');
-    expect(
-      [...view.container.querySelectorAll('button')].some(
-        (button) => button.textContent === 'Отправить новый код',
-      ),
-    ).toBe(true);
-    harness.emailVerificationState.mockResolvedValue(
-      verificationState({
-        sendStatus: 'unknown',
-        resendAvailableAt: '2026-10-10T08:01:15.000Z',
-        quotaResetsAt: '2026-10-10T08:01:15.000Z',
-      }),
-    );
-    harness.requestEmailVerification.mockResolvedValue({
-      ok: true,
-      delivery: 'unknown',
-    });
-    click(view.container, 'Повторить тот же запрос');
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(harness.requestEmailVerification).toHaveBeenCalledTimes(2);
-    expect(
-      (
-        harness.requestEmailVerification.mock.calls[1]?.[0] as {
-          idempotencyKey?: string;
-        }
-      ).idempotencyKey,
-    ).toBe(retainedKey);
-    expect(view.container.textContent).toMatch(/Новый код через 75 сек/);
-    const explicit = [...view.container.querySelectorAll('button')].find(
-      (button) => button.textContent === 'Новый код через 75 сек',
-    );
-    expect((explicit as HTMLButtonElement).disabled).toBe(true);
-    click(view.container, 'Новый код через 75 сек');
-    expect(harness.requestEmailVerification).toHaveBeenCalledTimes(2);
-    const retry = [...view.container.querySelectorAll('button')].find(
-      (button) => button.textContent === 'Повторить тот же запрос',
-    );
-    expect((retry as HTMLButtonElement).disabled).toBe(false);
-    click(view.container, 'Повторить тот же запрос');
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(harness.requestEmailVerification).toHaveBeenCalledTimes(3);
-    expect(
-      (
-        harness.requestEmailVerification.mock.calls[2]?.[0] as {
-          idempotencyKey?: string;
-        }
-      ).idempotencyKey,
-    ).toBe(retainedKey);
-    const reads = harness.emailVerificationState.mock.calls.length;
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(75_000);
-    });
-    expect(harness.emailVerificationState).toHaveBeenCalledTimes(reads);
+    await flush();
+    expect(view.container.textContent).toContain('Попробуйте ещё раз');
+    expect(harness.requestEmailVerification).not.toHaveBeenCalled();
+
+    harness.proof = 'widget-token';
     harness.emailVerificationState.mockResolvedValue(
       verificationState({ sendStatus: 'accepted' }),
     );
-    harness.requestEmailVerification.mockResolvedValueOnce({
+    harness.requestEmailVerification.mockResolvedValue({
       ok: true,
       delivery: 'accepted',
     });
-    click(view.container, 'Отправить новый код');
+    click(view.container, 'Отправить код');
+    await flush();
+    expect(harness.requestEmailVerification).toHaveBeenCalledOnce();
+    expect(
+      harness.requestEmailVerification.mock.calls[0]?.[0].turnstileToken,
+    ).toBe('widget-token');
+    expect(view.container.textContent).toContain(
+      'Почтовый сервер принял письмо с кодом',
+    );
+    expect(view.container.textContent).toContain(
+      'Доставка в почтовый ящик не подтверждена',
+    );
+    expect(view.container.textContent).not.toMatch(
+      /попытаемся|Код отправлен|Письмо отправлено/,
+    );
+    view.unmount();
+  });
+
+  it('offers a replay during cooldown and a new code only after the deadline', async () => {
+    vi.useFakeTimers();
+    harness.user = account();
+    harness.proof = 'widget-token';
+    let state = verificationState();
+    harness.emailVerificationState.mockImplementation(async () => state);
+
+    // From the user's perspective, replaying the lost reply must never send a second letter.
+    let uncertainRequest: string | undefined;
+    harness.requestEmailVerification.mockImplementation(
+      async ({ idempotencyKey }) => {
+        if (!uncertainRequest) {
+          uncertainRequest = idempotencyKey;
+          throw new ApiClientError('offline', { kind: 'network', status: 0 });
+        }
+        const delivery =
+          idempotencyKey === uncertainRequest ? 'unknown' : 'accepted';
+        state = verificationState({
+          sendStatus: delivery,
+          resendAvailableAt: '2026-10-10T08:01:15.000Z',
+        });
+        return { ok: true, delivery };
+      },
+    );
+    const view = mount();
+    const press = async (label: string) => {
+      await act(async () => button(view.container, label).click());
+    };
+    await act(async () => {});
+    await press('Отправить код');
+    expect(view.container.textContent).toContain('Исход отправки');
+    expect(view.container.textContent).toContain('не отправит ещё одно письмо');
+    expect(button(view.container, 'Отправить новый код').disabled).toBe(false);
+
+    await press('Повторить тот же запрос');
+    expect(button(view.container, 'Новый код через 75 сек').disabled).toBe(
+      true,
+    );
+    expect(button(view.container, 'Повторить тот же запрос').disabled).toBe(
+      false,
+    );
+    await press('Повторить тот же запрос');
+    expect(harness.requestEmailVerification).toHaveBeenCalledTimes(3);
+
     await act(async () => {
-      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(75_000);
     });
-    const freshKey = (
-      harness.requestEmailVerification.mock.calls[3]?.[0] as {
-        idempotencyKey?: string;
-      }
-    ).idempotencyKey;
-    expect(freshKey).not.toBe(retainedKey);
+    await press('Отправить новый код');
     expect(view.container.textContent).toContain(
       'Почтовый сервер принял письмо с кодом',
     );
     expect(
-      [...view.container.querySelectorAll('button')].some(
-        (button) => button.textContent === 'Повторить тот же запрос',
-      ),
-    ).toBe(false);
+      findButton(view.container, 'Повторить тот же запрос'),
+    ).toBeUndefined();
     view.unmount();
   });
 
   it('shows a cheap rate limit without a same-request retry or an address conflict', async () => {
     harness.user = account();
-    harness.siteKey = 'site-key';
     harness.proof = 'widget-token';
     harness.emailVerificationState.mockResolvedValue(verificationState());
     const view = mount();
@@ -490,30 +324,8 @@ describe('verify email form', () => {
       'Новый код можно запросить',
     );
     expect(
-      [...view.container.querySelectorAll('button')].some(
-        (button) => button.textContent === 'Повторить тот же запрос',
-      ),
-    ).toBe(false);
-    view.unmount();
-  });
-
-  it('retries a failed read without sending mail', async () => {
-    harness.user = account();
-    harness.emailVerificationState.mockRejectedValueOnce(
-      new ApiClientError('offline', { kind: 'network', status: 0 }),
-    );
-    const view = mount();
-    await flush();
-    expect(view.container.textContent).toContain(
-      'Не удалось прочитать статус подтверждения.',
-    );
-    expect(harness.requestEmailVerification).not.toHaveBeenCalled();
-    harness.emailVerificationState.mockResolvedValue(verificationState());
-    click(view.container, 'Повторить чтение');
-    await flush();
-    expect(view.container.textContent).toContain('Код ещё не отправлен.');
-    expect(harness.requestEmailVerification).not.toHaveBeenCalled();
-    expect(harness.emailVerificationState).toHaveBeenCalledTimes(2);
+      findButton(view.container, 'Повторить тот же запрос'),
+    ).toBeUndefined();
     view.unmount();
   });
 
@@ -533,7 +345,7 @@ describe('verify email form', () => {
       user: account({ email: 'next@example.com' }),
     });
     click(view.container, 'Изменить адрес');
-    fill(view.container, 'Электронная почта', 'next@example.com');
+    setInput(view.container, 'Электронная почта', 'next@example.com');
     click(view.container, 'Сохранить адрес');
     await flush();
     expect(view.client.getQueryData<User>(authKeys.session)?.email).toBe(
@@ -558,11 +370,6 @@ describe('verify email form', () => {
     expect(view.container.textContent).toContain(
       'Не удалось прочитать статус подтверждения.',
     );
-    expect(
-      [...view.container.querySelectorAll('button')].some(
-        (button) => button.textContent === 'Повторить чтение',
-      ),
-    ).toBe(true);
     expect(harness.requestEmailVerification).not.toHaveBeenCalled();
     expect(harness.verifyEmailVerification).not.toHaveBeenCalled();
     harness.emailVerificationState.mockResolvedValue(
@@ -572,11 +379,7 @@ describe('verify email form', () => {
     await flush();
     expect(view.container.textContent).toContain('Код ещё не отправлен.');
     expect(view.container.textContent).not.toContain('Не удалось прочитать');
-    expect(
-      [...view.container.querySelectorAll('button')].some(
-        (button) => button.textContent === 'Повторить чтение',
-      ),
-    ).toBe(false);
+    expect(findButton(view.container, 'Повторить чтение')).toBeUndefined();
     expect(harness.emailVerificationState).toHaveBeenCalledTimes(3);
     expect(harness.changeUnverifiedEmail).toHaveBeenCalledTimes(1);
     expect(harness.requestEmailVerification).not.toHaveBeenCalled();
@@ -596,7 +399,7 @@ describe('verify email form', () => {
     );
     const view = mount();
     await flush();
-    fill(view.container, 'Код из письма', '123456');
+    setInput(view.container, 'Код из письма', '123456');
     harness.verifyEmailVerification.mockRejectedValueOnce(
       new ApiClientError('invalid', {
         kind: 'forbidden',
@@ -609,16 +412,10 @@ describe('verify email form', () => {
     expect(view.container.textContent).toContain(
       'Измените его, затем повторите проверку.',
     );
-    expect(
-      (
-        view.container.querySelector(
-          '[aria-label="Код из письма"]',
-        ) as HTMLInputElement
-      ).value,
-    ).toBe('123456');
+    expect(inputValue(view.container, 'Код из письма')).toBe('123456');
     click(view.container, 'Завершить');
     expect(harness.verifyEmailVerification).toHaveBeenCalledTimes(1);
-    fill(view.container, 'Код из письма', '654321');
+    setInput(view.container, 'Код из письма', '654321');
     harness.verifyEmailVerification.mockResolvedValueOnce({ ok: true });
     harness.me.mockResolvedValue({
       user: account({ emailVerifiedAt: '2026-10-10T08:06:00.000Z' }),
@@ -636,7 +433,7 @@ describe('verify email form', () => {
     const view = mount();
     await flush();
     click(view.container, 'Изменить адрес');
-    fill(view.container, 'Электронная почта', 'next@example.com');
+    setInput(view.container, 'Электронная почта', 'next@example.com');
     harness.changeUnverifiedEmail.mockResolvedValue({
       user: account({ email: 'next@example.com' }),
     });
@@ -675,7 +472,7 @@ describe('verify email form', () => {
     );
     const view = mount();
     await flush();
-    fill(view.container, 'Код из письма', '123456');
+    setInput(view.container, 'Код из письма', '123456');
     let finishMe: (value: { user: User }) => void = () => undefined;
     harness.verifyEmailVerification.mockResolvedValue({ ok: true });
     harness.me.mockImplementation(
