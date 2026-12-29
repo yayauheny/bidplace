@@ -27,7 +27,7 @@ import {
 } from '../../../../src/lib/query-cache';
 import { ForgotPasswordForm } from '../../../../src/features/auth/forgot-password-form';
 import { EmailLoginForm } from '../../../../src/features/auth/email-login-form';
-import { LoginForm } from '../../../../src/features/auth/auth-form';
+import { LoginForm } from '../../../../src/features/auth/login-form';
 import { useAuthFlowAction } from '../../../../src/features/auth/use-auth-flow-action';
 import { OnboardingForm } from '../../../../src/features/auth/onboarding-form';
 

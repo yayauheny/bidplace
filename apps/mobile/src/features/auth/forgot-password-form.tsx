@@ -9,6 +9,7 @@ import { designTokens } from '@bidplace/design-tokens';
 import { AppText, PrimaryButton, TextButton, TextField } from '../../components/ui';
 import { FigmaButton } from '../../components/figma/FigmaButton';
 import {
+  isAbortError,
   applyFormFailure,
   authRequestMessage,
   AUTH_RECOVERY_ACCEPTED_COPY,
@@ -38,15 +39,6 @@ function loginHref(redirectTo: SafeRedirect) {
     pathname: '/login' as const,
     params: redirectTo !== '/' ? { redirectTo } : undefined,
   };
-}
-
-function aborted(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'name' in error &&
-    error.name === 'AbortError'
-  );
 }
 
 function recoveryAttempt(error: unknown): RecoveryAttempt {
@@ -128,7 +120,7 @@ export function ForgotPasswordForm({ redirectTo = '/' }: ForgotPasswordFormProps
     try {
       issued = recoveryKeyFor(operation.current, values.email);
     } catch (error) {
-      if (!aborted(error)) {
+      if (!isAbortError(error)) {
         setSubmitError('Не удалось подготовить запрос. Повторите попытку.');
       }
       return;
@@ -146,7 +138,7 @@ export function ForgotPasswordForm({ redirectTo = '/' }: ForgotPasswordFormProps
         queryClient.getQueryData<{ id: string } | null>(authKeys.session)?.id ?? null;
       return (
         !controller.signal.aborted &&
-        !aborted(error) &&
+        !isAbortError(error) &&
         mounted.current &&
         focusedRef.current &&
         transport.current === controller &&

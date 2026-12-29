@@ -15,6 +15,7 @@ export {
   getErrorStatus,
   isInfrastructureError,
   isNotFoundError,
+  isAbortError,
   shouldClearSessionForError,
 } from './classify';
 export {

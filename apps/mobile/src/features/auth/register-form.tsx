@@ -1,23 +1,14 @@
-import {
-  Link,
-  useIsFocused,
-  useNavigation,
-  useRouter,
-  type Href,
-} from 'expo-router';
+import { useIsFocused, useNavigation, useRouter, type Href } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
-import { useWindowDimensions, View, type ViewStyle } from 'react-native';
+import { View } from 'react-native';
 import { designTokens } from '@bidplace/design-tokens';
-import { isAuthDialog } from '../../components/layout/auth-viewport-layout';
 import {
-  ApiErrorCode,
   newAccountSlugSchema,
   type User,
   type LegalDocumentId,
-  type LegalDocumentsResponse,
 } from '@bidplace/contracts';
 import {
   AppText,
@@ -25,11 +16,10 @@ import {
   TextButton,
   TextField,
 } from '../../components/ui';
-import { FigmaButton } from '../../components/figma/FigmaButton';
-import { MotionPressable } from '../../components/ui/MotionPressable';
 import { AuthConsentCheckbox } from './auth-consent-checkbox';
 import { AuthPasswordField } from './auth-password-field';
 import { AuthCodeField } from './auth-code-field';
+import { useAuthLegalDocuments } from './use-auth-legal-documents';
 import {
   createOperationKey,
   createRecoveryOperation,
@@ -46,13 +36,14 @@ import {
   registrationLegalConfirmation,
 } from './auth-dismissal';
 import { useAuthSheetComplete, useAuthSheetGuard } from './auth-sheet-context';
-import { ProviderButtons } from './provider-buttons';
 import {
-  AuthLegalText,
   RegistrationLegalText,
   registrationConsentLabel,
 } from './auth-legal-text';
-import { LegalDocumentViewer } from './legal-document-viewer';
+import {
+  legalDialogHostStyle,
+  LegalDocumentViewer,
+} from './legal-document-viewer';
 import { useAppTheme } from '../../providers/theme-provider';
 import { useApiClient } from '../../providers/api-provider';
 import {
@@ -63,11 +54,10 @@ import {
   useSlugAvailability,
   visibleSlugAvailability,
 } from './use-slug-availability';
-import { ApiClientError } from '@bidplace/api-client';
 import type { NicknameSuggestions } from './nickname-suggestion-generator';
 import { nicknameSuggestionGenerator } from './unique-names-generator-adapter';
-
 import {
+  isAbortError,
   applyFormFailure,
   authRequestMessage,
   getUserFacingErrorMessage,
@@ -79,14 +69,13 @@ import {
   readAuthEpoch,
 } from '../../lib/query-cache';
 import { usePrivateCacheEpoch } from '../../lib/use-private-cache-epoch';
-import {
-  loginFormSchema,
-  registerFormSchema,
-  type LoginFormValues,
-  type RegisterFormValues,
-} from './schemas';
+import { registerFormSchema, type RegisterFormValues } from './schemas';
 import type { SafeRedirect } from './auth-redirect';
 import { useInvisibleTurnstile } from './turnstile-widget';
+import {
+  NicknameAvailabilityStatus,
+  NicknameSuggestionList,
+} from './registration-nickname';
 
 const registrationConfirmationFields = [
   'agreementAccepted',
@@ -95,501 +84,6 @@ const registrationConfirmationFields = [
   'age18Confirmed',
 ] as const;
 
-function aborted(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'name' in error &&
-    error.name === 'AbortError'
-  );
-}
-
-type LoginSuccessReceipt = {
-  userId: string;
-  epochId: number;
-  controller: AbortController;
-};
-
-function loginValuesMatch(
-  held: { email: string; password: string } | null,
-  email: string,
-  password: string,
-): boolean {
-  return held !== null && held.email === email && held.password === password;
-}
-
-/** Closed dialog roots are empty views. Keep them out of parent gap measurement. */
-const dialogHostStyle: ViewStyle = {
-  position: 'absolute',
-  width: 0,
-  height: 0,
-};
-type AuthFormProps = { redirectTo?: SafeRedirect };
-export function LoginForm({ redirectTo = '/' }: AuthFormProps) {
-  const { width } = useWindowDimensions();
-  const desktop = isAuthDialog(width);
-  const actionSize = desktop ? 'authDialog' : 'auth';
-  const palette = useAppTheme();
-  const auth = useAuth();
-  const api = useApiClient();
-  const router = useRouter();
-  const queryClient = useQueryClient();
-  const focused = useIsFocused();
-  const navigation = useNavigation();
-  const [submitError, setSubmitError] = useState<string | null>(null);
-  const { getToken } = useInvisibleTurnstile('login');
-  const [challengeEmail, setChallengeEmail] = useState<string | null>(null);
-
-  const transport = useRef<AbortController | null>(null);
-  const loginReceipt = useRef<LoginSuccessReceipt | null>(null);
-  const submitting = useRef(false);
-  const mounted = useRef(true);
-  const focusedRef = useRef(focused);
-  const privateCacheEpoch = usePrivateCacheEpoch(queryClient);
-  const [legalOpen, setLegalOpen] = useState<LegalDocumentId | null>(null);
-  const [loginLegal, setLoginLegal] = useState<LegalDocumentsResponse | null>(
-    null,
-  );
-  const [legalError, setLegalError] = useState<string | null>(null);
-  const [legalPending, setLegalPending] = useState(false);
-  const legalTransport = useRef<AbortController | null>(null);
-  const form = useForm<LoginFormValues>({
-    resolver: zodResolver(loginFormSchema),
-    defaultValues: { email: '', password: '' },
-  });
-  const emailValue = form.watch('email');
-  const passwordValue = form.watch('password');
-  const normalizedEmail = emailValue.trim().toLowerCase();
-  const cooldown = useAuthCooldown(normalizedEmail);
-  const challenge =
-    challengeEmail !== null && challengeEmail === normalizedEmail;
-  const submittedValues = useRef<{ email: string; password: string } | null>(
-    null,
-  );
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      transport.current?.abort();
-      legalTransport.current?.abort();
-    };
-  }, []);
-  useEffect(() => {
-    focusedRef.current = focused;
-    if (!focused) transport.current?.abort();
-  }, [focused]);
-  useEffect(() => {
-    return navigation.addListener('blur', () => {
-      focusedRef.current = false;
-      transport.current?.abort();
-    });
-  }, [navigation]);
-  useEffect(() => {
-    const current = submittedValues.current;
-    if (!current || !transport.current) return;
-    if (current.email !== emailValue || current.password !== passwordValue)
-      transport.current.abort();
-  }, [emailValue, passwordValue]);
-  useEffect(() => {
-    if (challengeEmail === null || normalizedEmail === challengeEmail) return;
-    setChallengeEmail(null);
-    setSubmitError(null);
-  }, [challengeEmail, normalizedEmail]);
-  const complete = useAuthSheetComplete();
-  useAuthSheetGuard({
-    dirty: Boolean(emailValue || passwordValue),
-    busy: form.formState.isSubmitting,
-  });
-  const dropLoginReceipt = useCallback((controller?: AbortController) => {
-    const receipt = loginReceipt.current;
-    if (controller && receipt?.controller !== controller) return;
-    loginReceipt.current = null;
-    if (transport.current === receipt?.controller) {
-      transport.current = null;
-      submittedValues.current = null;
-    }
-  }, []);
-  const admitLoginReceipt = useCallback(
-    (receipt: LoginSuccessReceipt) => {
-      const { controller } = receipt;
-      if (
-        controller.signal.aborted ||
-        !mounted.current ||
-        !focusedRef.current
-      ) {
-        dropLoginReceipt(controller);
-        return;
-      }
-      if (transport.current !== controller) {
-        dropLoginReceipt(controller);
-        return;
-      }
-      if (
-        !loginValuesMatch(submittedValues.current, emailValue, passwordValue)
-      ) {
-        dropLoginReceipt(controller);
-        return;
-      }
-      const epoch = readAuthEpoch(queryClient);
-      const installed = queryClient.getQueryData<User | null>(authKeys.session);
-      if (
-        epoch.id !== receipt.epochId ||
-        !epoch.writesOpen ||
-        installed?.id !== receipt.userId
-      ) {
-        dropLoginReceipt(controller);
-        return;
-      }
-      loginReceipt.current = receipt;
-    },
-    [dropLoginReceipt, emailValue, passwordValue, queryClient],
-  );
-  useEffect(() => {
-    const receipt = loginReceipt.current;
-    if (!receipt) return;
-    const { controller } = receipt;
-    if (controller.signal.aborted || !mounted.current || !focusedRef.current) {
-      dropLoginReceipt(controller);
-      return;
-    }
-    if (transport.current !== controller) {
-      dropLoginReceipt(controller);
-      return;
-    }
-    if (!loginValuesMatch(submittedValues.current, emailValue, passwordValue)) {
-      dropLoginReceipt(controller);
-      return;
-    }
-    const epoch = readAuthEpoch(queryClient);
-    if (epoch.id !== receipt.epochId || !epoch.writesOpen) {
-      dropLoginReceipt(controller);
-      return;
-    }
-    const installed = queryClient.getQueryData<User | null>(authKeys.session);
-    if (installed?.id !== receipt.userId) {
-      dropLoginReceipt(controller);
-      return;
-    }
-    if (!auth.isAuthenticated || auth.user?.id !== receipt.userId) return;
-    if (form.formState.isSubmitting) return;
-    loginReceipt.current = null;
-    transport.current = null;
-    submittedValues.current = null;
-    if (complete) complete(redirectTo);
-    else router.replace(redirectTo as Href);
-  }, [
-    auth.isAuthenticated,
-    auth.user?.id,
-    complete,
-    dropLoginReceipt,
-    emailValue,
-    form.formState.isSubmitting,
-    passwordValue,
-    privateCacheEpoch,
-    queryClient,
-    redirectTo,
-    router,
-  ]);
-  const openLoginLegal = (id: LegalDocumentId) => {
-    setLegalOpen(id);
-    if (loginLegal || legalTransport.current) return;
-    setLegalError(null);
-    setLegalPending(true);
-    const controller = new AbortController();
-    legalTransport.current = controller;
-    void api.auth
-      .getLegalDocuments({ signal: controller.signal })
-      .then((documents) => {
-        if (!controller.signal.aborted && mounted.current)
-          setLoginLegal(documents);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted && mounted.current) {
-          setLegalError('Юридические документы пока не опубликованы.');
-        }
-      })
-      .finally(() => {
-        if (legalTransport.current === controller)
-          legalTransport.current = null;
-        if (!controller.signal.aborted && mounted.current)
-          setLegalPending(false);
-      });
-  };
-  const openPolicy = () => openLoginLegal('privacy');
-  const openRules = () => openLoginLegal('agreement');
-  const submitLogin = form.handleSubmit(async (values) => {
-    if (cooldown.pending()) return;
-    setSubmitError(null);
-    dropLoginReceipt();
-    transport.current?.abort();
-    const controller = new AbortController();
-    transport.current = controller;
-    submittedValues.current = {
-      email: values.email,
-      password: values.password,
-    };
-    const startedEpoch = currentAuthEpoch(queryClient);
-    try {
-      const token = challenge ? await getToken(controller.signal) : null;
-      if (
-        controller.signal.aborted ||
-        !mounted.current ||
-        !focusedRef.current ||
-        transport.current !== controller ||
-        currentAuthEpoch(queryClient) !== startedEpoch ||
-        form.getValues('email') !== values.email ||
-        form.getValues('password') !== values.password
-      )
-        return;
-      if (challenge && !token) {
-        setSubmitError('Попробуйте ещё раз');
-        return;
-      }
-      const response = await auth.login(
-        {
-          email: values.email,
-          password: values.password,
-          ...(token ? { turnstileToken: token } : {}),
-        },
-        { signal: controller.signal },
-      );
-      const installed = queryClient.getQueryData<User | null>(authKeys.session);
-      const epoch = readAuthEpoch(queryClient);
-      const sameValues = loginValuesMatch(
-        submittedValues.current,
-        emailValue,
-        passwordValue,
-      );
-      if (
-        controller.signal.aborted ||
-        !mounted.current ||
-        !focusedRef.current ||
-        transport.current !== controller ||
-        installed?.id !== response.user.id ||
-        !epoch.writesOpen ||
-        !sameValues
-      ) {
-        return;
-      }
-      admitLoginReceipt({
-        userId: response.user.id,
-        epochId: epoch.id,
-        controller,
-      });
-    } catch (error) {
-      if (controller.signal.aborted || aborted(error)) {
-        dropLoginReceipt(controller);
-        return;
-      }
-      if (
-        !mounted.current ||
-        !focusedRef.current ||
-        transport.current !== controller ||
-        currentAuthEpoch(queryClient) !== startedEpoch ||
-        form.getValues('email') !== values.email ||
-        form.getValues('password') !== values.password
-      )
-        return;
-      cooldown.apply(error);
-      const message = authRequestMessage(error);
-      if (
-        error instanceof ApiClientError &&
-        error.code === ApiErrorCode.TURNSTILE_REQUIRED &&
-        mounted.current &&
-        focusedRef.current &&
-        transport.current === controller
-      ) {
-        setChallengeEmail(values.email.trim().toLowerCase());
-      }
-      if (message) {
-        setSubmitError(message);
-        return;
-      }
-      const failure = readFormFailure(error, ['email', 'password']);
-      if (failure.disposition === 'passthrough') {
-        setSubmitError(getUserFacingErrorMessage(error, 'Не удалось войти'));
-        return;
-      }
-      applyFormFailure(form, failure, ['email', 'password']);
-      setSubmitError(failure.formMessage);
-    } finally {
-      if (
-        transport.current === controller &&
-        loginReceipt.current?.controller !== controller
-      ) {
-        transport.current = null;
-        submittedValues.current = null;
-      }
-    }
-  });
-  const submit = () => {
-    if (submitting.current || cooldown.pending()) return;
-    submitting.current = true;
-    void Promise.resolve(submitLogin()).finally(() => {
-      submitting.current = false;
-    });
-  };
-  if (!auth.ready)
-    return (
-      <AppText role="bodySmall" tone="secondary">
-        Подготавливаем форму…
-      </AppText>
-    );
-  if (auth.isAuthenticated)
-    return (
-      <View style={{ gap: designTokens.auth.formGap }}>
-        <AppText role="bodySmall">Перейдите к следующему шагу.</AppText>
-        <PrimaryButton
-          label="Перейти дальше"
-          size={actionSize}
-          width="full"
-          onPress={() => {
-            if (complete) complete(redirectTo);
-            else router.replace(redirectTo as Href);
-          }}
-        />
-      </View>
-    );
-  return (
-    <View
-      style={{
-        gap: desktop
-          ? designTokens.auth.dialogSectionGap
-          : designTokens.auth.loginGap,
-      }}
-    >
-      <View style={{ gap: designTokens.auth.loginFormGap }}>
-        <Controller
-          control={form.control}
-          name="email"
-          render={({ field }) => (
-            <TextField
-              ref={field.ref}
-              metrics="auth"
-              label="Электронная почта"
-              value={field.value ?? ''}
-              onChangeText={field.onChange}
-              onBlur={field.onBlur}
-              placeholder="Электронная почта"
-              autoComplete="email"
-              keyboardType="email-address"
-              error={form.formState.errors.email?.message}
-            />
-          )}
-        />
-        <View style={{ gap: designTokens.auth.titleGap }}>
-          <Controller
-            control={form.control}
-            name="password"
-            render={({ field }) => (
-              <AuthPasswordField
-                label="Пароль"
-                value={field.value}
-                onChangeText={field.onChange}
-                onBlur={field.onBlur}
-                autoComplete="current-password"
-                metrics="authPassword"
-                error={form.formState.errors.password?.message}
-                onSubmitEditing={() => void submit()}
-              />
-            )}
-          />
-          <Link
-            href={{
-              pathname: '/forgot-password',
-              params: redirectTo !== '/' ? { redirectTo } : undefined,
-            }}
-            asChild
-          >
-            <MotionPressable
-              accessibilityRole="link"
-              accessibilityLabel="Забыли пароль?"
-              onPress={() => undefined}
-              style={{ alignSelf: 'flex-end' }}
-            >
-              <AppText
-                role="fieldError"
-                style={{ color: palette.textSubdued, fontSize: 12 }}
-              >
-                Забыли пароль?
-              </AppText>
-            </MotionPressable>
-          </Link>
-        </View>
-        {submitError ? (
-          <AppText
-            role="bodySmall"
-            tone="danger"
-            accessibilityLiveRegion="polite"
-          >
-            {submitError}
-          </AppText>
-        ) : null}
-        <PrimaryButton
-          label={
-            cooldown.seconds > 0
-              ? `Повторить через ${cooldown.seconds} с`
-              : 'Войти'
-          }
-          disabled={cooldown.seconds > 0}
-          size={actionSize}
-          width="full"
-          loading={form.formState.isSubmitting}
-          onPress={submit}
-        />
-        <FigmaButton
-          label="Войти по коду из письма"
-          variant="outline"
-          size={actionSize}
-          width="full"
-          href={{ pathname: '/email-login', params: { redirectTo } }}
-        />
-        <FigmaButton
-          label="Регистрация"
-          variant="ghost"
-          size={actionSize}
-          width="full"
-          href={{
-            pathname: '/register',
-            params: redirectTo !== '/' ? { redirectTo } : undefined,
-          }}
-        />
-      </View>
-      {!desktop ? (
-        <AppText
-          role="authOr"
-          style={{ textAlign: 'center', color: palette.textSubdued }}
-        >
-          или
-        </AppText>
-      ) : null}
-      <ProviderButtons returnPath={redirectTo} size={actionSize} />
-      <AuthLegalText
-        variant="login"
-        textAlign="center"
-        onOpenPolicy={openPolicy}
-        onOpenRules={openRules}
-      />
-      {legalError ? (
-        <AppText
-          role="bodySmall"
-          tone="danger"
-          accessibilityLiveRegion="polite"
-        >
-          {legalError}
-        </AppText>
-      ) : null}
-      <View pointerEvents="box-none" style={dialogHostStyle}>
-        <LegalDocumentViewer
-          selected={legalOpen}
-          documents={loginLegal}
-          loading={legalPending}
-          onClose={() => setLegalOpen(null)}
-        />
-      </View>
-    </View>
-  );
-}
 type RegistrationStep = 'email' | 'nickname' | 'password' | 'proof';
 
 const registrationCopy: Record<
@@ -614,68 +108,11 @@ const registrationCopy: Record<
   },
 };
 
-function nicknameAvailabilityError(error: unknown) {
-  if (error instanceof ApiClientError && error.kind === 'rate_limited') {
-    return 'Слишком много проверок. Подождите и попробуйте снова.';
-  }
-  if (
-    error instanceof ApiClientError &&
-    (error.kind === 'network' ||
-      error.kind === 'server' ||
-      error.kind === 'unexpected_response')
-  ) {
-    return 'Не удалось проверить никнейм. Проверьте соединение и повторите.';
-  }
-  return 'Не удалось проверить никнейм. Попробуйте ещё раз.';
-}
-
-function NicknameSuggestionList({
-  suggestions,
-  onSelect,
+export function RegisterForm({
+  redirectTo = '/',
 }: {
-  suggestions: NicknameSuggestions;
-  onSelect: (suggestion: string) => void;
+  redirectTo?: SafeRedirect;
 }) {
-  const palette = useAppTheme();
-  return (
-    <View
-      nativeID="nickname-suggestions"
-      style={{ gap: designTokens.space.x2, width: '100%' }}
-    >
-      <AppText
-        role="metadata"
-        style={{
-          color: palette.fieldLabel,
-          textAlign: 'center',
-          ...designTokens.typography.authSuggestionLabel,
-        }}
-      >
-        Предложения:
-      </AppText>
-      <View
-        style={{
-          flexDirection: 'row',
-          flexWrap: 'wrap',
-          justifyContent: 'center',
-          gap: designTokens.space.x1,
-        }}
-      >
-        {suggestions.map((suggestion) => (
-          <FigmaButton
-            key={suggestion}
-            label={suggestion}
-            accessibilityHint="Заполнить поле никнейма"
-            variant="outline"
-            size="suggestion"
-            onPress={() => onSelect(suggestion)}
-          />
-        ))}
-      </View>
-    </View>
-  );
-}
-
-export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
   const palette = useAppTheme();
   const auth = useAuth();
   const api = useApiClient();
@@ -712,15 +149,11 @@ export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
   const navigation = useNavigation();
   const focusedRef = useRef(focused);
   const wasFocused = useRef(focused);
-  const [legalDocuments, setLegalDocuments] =
-    useState<LegalDocumentsResponse | null>(null);
-  const [registrationLegalPending, setRegistrationLegalPending] =
-    useState(false);
+  const legal = useAuthLegalDocuments(
+    auth.ready && !auth.isAuthenticated && focused,
+  );
   const [registrationLegalOpen, setRegistrationLegalOpen] =
     useState<LegalDocumentId | null>(null);
-  const legalRequest = useRef(0);
-  const legalInitialRead = useRef(false);
-  const registrationLegalTransport = useRef<AbortController | null>(null);
   const [suggestions, setSuggestions] = useState<NicknameSuggestions>(() =>
     nicknameSuggestionGenerator.generate(),
   );
@@ -756,6 +189,11 @@ export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
     watched.slug,
     slugAvailabilityResult,
   );
+  const invalidateNicknameAdvance = useCallback(() => {
+    nicknameAdvanceOperation.current += 1;
+    nicknameAdvancePending.current = false;
+    invalidateSlugAvailability();
+  }, [invalidateSlugAvailability]);
   const complete = useAuthSheetComplete();
   const sessionUser = () =>
     queryClient.getQueryData<User | null>(authKeys.session) ?? null;
@@ -833,11 +271,6 @@ export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
     return () => {
       mounted.current = false;
       registerTransport.current?.abort();
-      if (registrationLegalTransport.current) {
-        registrationLegalTransport.current.abort();
-        registrationLegalTransport.current = null;
-        legalInitialRead.current = false;
-      }
     };
   }, []);
   useEffect(() => {
@@ -854,9 +287,7 @@ export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
       focusedRef.current = false;
       registerTransport.current?.abort();
       sessionOperation.current += 1;
-      nicknameAdvanceOperation.current += 1;
-      nicknameAdvancePending.current = false;
-      invalidateSlugAvailability();
+      invalidateNicknameAdvance();
     };
     const markFocused = () => {
       focusedRef.current = true;
@@ -867,89 +298,33 @@ export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
       unblur();
       unfocus();
     };
-  }, [invalidateSlugAvailability, navigation]);
+  }, [invalidateNicknameAdvance, navigation]);
   useEffect(() => {
     if (wasFocused.current && !focused) {
       focusedRef.current = false;
       registerTransport.current?.abort();
       sessionOperation.current += 1;
-      nicknameAdvanceOperation.current += 1;
-      nicknameAdvancePending.current = false;
-      invalidateSlugAvailability();
+      invalidateNicknameAdvance();
     }
     if (focused) focusedRef.current = true;
     wasFocused.current = focused;
-  }, [focused, invalidateSlugAvailability]);
+  }, [focused, invalidateNicknameAdvance]);
   useEffect(() => {
     if (seenAuthEpoch.current === authEpoch) return;
     seenAuthEpoch.current = authEpoch;
     if (registerSessionChangeIsOwn(queryClient, authEpoch)) return;
     sessionOperation.current += 1;
-    nicknameAdvanceOperation.current += 1;
-    nicknameAdvancePending.current = false;
-    invalidateSlugAvailability();
+    invalidateNicknameAdvance();
     setRegistrationLegalOpen(null);
     // Guest bootstrap can rotate the epoch before any registration attempt.
     if (mounted.current && Object.values(form.getValues()).some(Boolean)) {
       setSubmitError('Сессия изменилась. Повторите регистрацию.');
     }
-  }, [authEpoch, form, invalidateSlugAvailability, queryClient]);
+  }, [authEpoch, form, invalidateNicknameAdvance, queryClient]);
 
-  const loadRegistrationLegal = useCallback(() => {
-    if (registrationLegalTransport.current) return;
-    const request = ++legalRequest.current;
-    const controller = new AbortController();
-    registrationLegalTransport.current = controller;
-    setLegalDocuments(null);
-    setRegistrationLegalPending(true);
-    void api.auth
-      .getLegalDocuments({ signal: controller.signal })
-      .then((documents) => {
-        if (
-          !mounted.current ||
-          controller.signal.aborted ||
-          request !== legalRequest.current
-        )
-          return;
-        setLegalDocuments(documents);
-        setRegistrationLegalPending(false);
-      })
-      .catch(() => {
-        if (
-          !mounted.current ||
-          controller.signal.aborted ||
-          request !== legalRequest.current
-        )
-          return;
-        setLegalDocuments(null);
-        setRegistrationLegalPending(false);
-      })
-      .finally(() => {
-        if (registrationLegalTransport.current === controller)
-          registrationLegalTransport.current = null;
-      });
-  }, [api]);
-  useEffect(() => {
-    if (
-      auth.ready &&
-      !auth.isAuthenticated &&
-      focused &&
-      !legalInitialRead.current
-    ) {
-      legalInitialRead.current = true;
-      loadRegistrationLegal();
-    }
-  }, [
-    auth.ready,
-    auth.isAuthenticated,
-    focused,
-    legalDocuments,
-    loadRegistrationLegal,
-  ]);
   const openRegistrationLegal = (id: LegalDocumentId) => {
     setRegistrationLegalOpen(id);
-    if (!legalDocuments && !registrationLegalTransport.current)
-      loadRegistrationLegal();
+    if (!legal.documents) void legal.reload();
   };
 
   const requestRegistrationCode = async (
@@ -984,7 +359,7 @@ export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
       (step === 'proof' && verifyCooldown.pending())
     )
       return;
-    if (!legalDocuments || !registrationLegalConfirmation(legalDocuments))
+    if (!legal.documents || !registrationLegalConfirmation(legal.documents))
       return;
     setSubmitError(null);
     const operation = sessionOperation.current;
@@ -1031,7 +406,7 @@ export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
         emailProved.current = true;
       }
       const response = await auth.register(
-        registerSubmission(values, legalDocuments),
+        registerSubmission(values, legal.documents),
         { signal: controller.signal },
       );
       if (controller.signal.aborted || !routeOwns(operation)) return;
@@ -1046,7 +421,7 @@ export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
         controller,
       };
     } catch (error) {
-      if (controller.signal.aborted || aborted(error)) return;
+      if (controller.signal.aborted || isAbortError(error)) return;
       if (!anonymousOwns(operation, epoch)) return;
       if (step === 'password' && !emailProved.current)
         sendCooldown.apply(error);
@@ -1055,7 +430,7 @@ export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
         for (const key of registrationConfirmationFields)
           form.setValue(key, false);
         setStep('email');
-        loadRegistrationLegal();
+        void legal.reload();
         setSubmitError(
           'Условия обновились. Ознакомьтесь с новой редакцией и подтвердите её.',
         );
@@ -1075,9 +450,7 @@ export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
       }
       applyFormFailure(form, failure, ['email', 'slug', 'password']);
       if (failure.fields.slug) {
-        nicknameAdvanceOperation.current += 1;
-        nicknameAdvancePending.current = false;
-        invalidateSlugAvailability();
+        invalidateNicknameAdvance();
         setStep('nickname');
       }
       if (failure.fields.email) setStep('email');
@@ -1151,7 +524,7 @@ export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
       registerSubmitting.current = false;
     });
   };
-  const legalReady = registrationLegalConfirmation(legalDocuments) !== null;
+  const legalReady = registrationLegalConfirmation(legal.documents) !== null;
   const registrationConsentsReady =
     legalReady && registrationConfirmationFields.every((key) => watched[key]);
   const goNext = async () => {
@@ -1236,28 +609,6 @@ export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
       </View>
     );
   const copy = registrationCopy[step];
-  const nicknameStatus =
-    step === 'nickname' && slugAvailability
-      ? slugAvailability.status === 'checking'
-        ? {
-            color: palette.textSubdued,
-            text: 'Проверяем никнейм…',
-          }
-        : slugAvailability.status === 'available'
-          ? {
-              color: palette.usernameAvailable,
-              text: `@${slugAvailability.slug} доступен`,
-            }
-          : slugAvailability.status === 'taken'
-            ? {
-                color: palette.usernameTaken,
-                text: `@${slugAvailability.slug} недоступен`,
-              }
-            : {
-                color: palette.usernameTaken,
-                text: nicknameAvailabilityError(slugAvailability.error),
-              }
-      : null;
   const stepWait =
     step === 'password'
       ? sendCooldown.seconds
@@ -1326,31 +677,7 @@ export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
           {copy.caption}
         </AppText>
         {step === 'nickname' ? (
-          <View
-            nativeID="nickname-status-slot"
-            style={{
-              // Reserve exactly one authStatus line so an appearing status
-              // doesn't shift the field/button; minHeight still lets long
-              // errors wrap and grow the area.
-              minHeight: designTokens.typography.authStatus.lineHeight,
-              width: '100%',
-              alignItems: 'center',
-            }}
-          >
-            {nicknameStatus ? (
-              <AppText
-                nativeID="nickname-availability-status"
-                role="authStatus"
-                accessibilityLiveRegion="polite"
-                style={{
-                  color: nicknameStatus.color,
-                  textAlign: 'center',
-                }}
-              >
-                {nicknameStatus.text}
-              </AppText>
-            ) : null}
-          </View>
+          <NicknameAvailabilityStatus result={slugAvailability} />
         ) : null}
       </View>
       {step === 'nickname' ? (
@@ -1367,9 +694,7 @@ export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
                   iconColor={palette.fieldIcon}
                   value={field.value}
                   onChangeText={(value) => {
-                    nicknameAdvanceOperation.current += 1;
-                    nicknameAdvancePending.current = false;
-                    invalidateSlugAvailability();
+                    invalidateNicknameAdvance();
                     field.onChange(value.replace(/^@+/, ''));
                   }}
                   onBlur={field.onBlur}
@@ -1386,9 +711,7 @@ export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
           <NicknameSuggestionList
             suggestions={suggestions}
             onSelect={(suggestion) => {
-              nicknameAdvanceOperation.current += 1;
-              nicknameAdvancePending.current = false;
-              invalidateSlugAvailability();
+              invalidateNicknameAdvance();
               form.clearErrors('slug');
               form.setValue('slug', suggestion, {
                 shouldDirty: true,
@@ -1496,10 +819,10 @@ export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
           {nextAction}
           {step === 'email' ? (
             <View style={{ gap: designTokens.space.x3 }}>
-              {!legalReady && !registrationLegalPending ? (
+              {!legalReady && legal.status !== 'pending' ? (
                 <TextButton
                   label="Загрузить условия ещё раз"
-                  onPress={loadRegistrationLegal}
+                  onPress={legal.reload}
                 />
               ) : null}
               <AuthConsentCheckbox
@@ -1528,11 +851,11 @@ export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
               </AuthConsentCheckbox>
             </View>
           ) : null}
-          <View pointerEvents="box-none" style={dialogHostStyle}>
+          <View pointerEvents="box-none" style={legalDialogHostStyle}>
             <LegalDocumentViewer
               selected={registrationLegalOpen}
-              documents={legalDocuments}
-              loading={registrationLegalPending}
+              documents={legal.documents}
+              loading={legal.status === 'pending'}
               onClose={() => setRegistrationLegalOpen(null)}
             />
           </View>

@@ -406,7 +406,7 @@ vi.mock('../../../../src/features/auth/turnstile-widget', () => ({
   }),
 }));
 import { AuthProvider, useAuth } from '../../../../src/providers/auth-provider';
-import { RegisterForm } from '../../../../src/features/auth/auth-form';
+import { RegisterForm } from '../../../../src/features/auth/register-form';
 
 function client() {
   if (!harness.client) throw new Error('Missing query client');

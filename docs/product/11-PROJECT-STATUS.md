@@ -5,6 +5,12 @@
 [план запуска](../launch/README.md). Прежние записи о реализации и проверках ниже
 сохранены как история до DB-first, не подтверждение новой схемы или green сборки.
 
+## 2026-12-29 — Login and registration form owners
+
+**Implemented:** the login and registration routes import their own forms. Nickname feedback has a presentation owner, and both forms reuse the published-document read without sharing session state. Registration retries an interrupted initial read after a React effect restart; a failed read still needs an explicit retry. The history regression starts with an installed session so it tests the history event rather than query notification timing.
+
+**Needs verification:** the DB-first `requireRegistrationVersion` and form require published versions before registration; the historical DEC-125 design text permits submission after a failed document read. This refactor keeps current enforcement. Confirm the intended rule before changing the contract or publishing the service.
+
 ## 2026-12-29 — Button contract test consolidation
 
 **Implemented:** shared button/style runtime checks were reduced from 32 to 20 without changing application code or design, with valid/invalid action combinations checked by mobile TypeScript and real wrapper target assertions retained. The existing rendered SVG matrix and focus/reduced-motion scenarios passed 10/10 across Chromium/WebKit, using the accepted foreground color for non-solid variants; they remain required in the default sharded release browser matrix, outside `browser:current`. **Needs verification:** an inactive `FigmaButton` with `href` still navigates on pointer/Enter in both browsers, and loading lacks web `aria-busy`. Repair the real shared-control behavior and cover actual inactive and active actions; no test-only workaround.

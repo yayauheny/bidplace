@@ -1,6 +1,6 @@
 import { useLocalSearchParams } from 'expo-router';
 import { AppText } from '../../components/ui';
-import { LoginForm } from '../../features/auth/auth-form';
+import { LoginForm } from '../../features/auth/login-form';
 import { getSafeRedirect } from '../../features/auth/auth-redirect';
 import { AuthViewport } from '../../components/layout';
 export default function LoginScreen() {
