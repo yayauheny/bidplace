@@ -17,6 +17,7 @@ export class CommerceTickService implements OnModuleInit {
   onModuleInit() {
     this.tick.register({
       name: 'commerce.settle',
+      window: 'first-half',
       run: (_now, { deadline }) => this.runDue(deadline),
     });
   }

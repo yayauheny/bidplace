@@ -2,7 +2,10 @@ import { Logger } from '@nestjs/common';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaService } from '../../../../src/core/database';
 import { SystemClock } from '../../../../src/core/time/clock';
-import { TickService, type TickJob } from '../../../../src/core/tick/tick.service';
+import {
+  TickService,
+  type TickJob,
+} from '../../../../src/core/tick/tick.service';
 
 function setup() {
   const prisma = {
@@ -164,6 +167,32 @@ describe('TickService', () => {
     expect(remaining).not.toHaveBeenCalled();
     expect(prisma.$executeRaw).not.toHaveBeenCalled();
     expect((await service.run()).skipped).toBe(false);
+  });
+
+  it('leaves time for cleanup when a first-half job uses its entire slice, without publishing a successful heartbeat', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { service, prisma } = setup();
+    const calls: string[] = [];
+    service.register({
+      name: 'cleanup',
+      run: async (_now, { deadline }) => {
+        expect(Date.now()).toBeLessThan(deadline);
+        calls.push('cleanup');
+        return 1;
+      },
+    });
+    service.register({
+      name: 'settle',
+      window: 'first-half',
+      run: async (_now, { deadline }) => {
+        calls.push('settle');
+        vi.setSystemTime(deadline);
+        return 3;
+      },
+    });
+    expect((await service.run()).completed).toBe(false);
+    expect(calls).toEqual(['settle', 'cleanup']);
+    expect(prisma.$executeRaw).not.toHaveBeenCalled();
   });
 
   it('does not publish success when the last job consumes the deadline', async () => {

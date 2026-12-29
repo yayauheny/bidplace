@@ -7,6 +7,8 @@ import {
 import { PrismaService } from '../database';
 import { Clock } from '../time';
 
+const TICK_BUDGET_MS = 20_000;
+
 export type RevocationHealth = {
   pending: number;
   overdue: number;
@@ -16,6 +18,7 @@ export type RevocationHealth = {
 type TickJobOutcome = { processed: number; revocationHealth: RevocationHealth };
 export type TickJob = {
   name: string;
+  window?: 'first-half';
   run(
     now: Date,
     budget: { deadline: number },
@@ -35,7 +38,8 @@ export type TickResult = {
 @Injectable()
 export class TickService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger(TickService.name);
-  private readonly jobs: TickJob[] = [];
+  private readonly firstHalfJobs: TickJob[] = [];
+  private readonly regularJobs: TickJob[] = [];
   private running = false;
   private timer: ReturnType<typeof setInterval> | undefined;
 
@@ -45,7 +49,8 @@ export class TickService implements OnApplicationBootstrap, OnModuleDestroy {
   ) {}
 
   register(job: TickJob): void {
-    this.jobs.push(job);
+    if (job.window === 'first-half') this.firstHalfJobs.push(job);
+    else this.regularJobs.push(job);
   }
 
   onApplicationBootstrap(): void {
@@ -64,16 +69,22 @@ export class TickService implements OnApplicationBootstrap, OnModuleDestroy {
   async run(now = this.clock.now()): Promise<TickResult> {
     if (this.running) return { skipped: true, completed: false, jobs: [] };
     this.running = true;
-    const deadline = this.clock.now().getTime() + 20_000;
+    const deadline = this.clock.now().getTime() + TICK_BUDGET_MS;
+    let windowExhausted = false;
     const jobs: TickResult['jobs'] = [];
     try {
-      for (const job of this.jobs) {
-        if (this.clock.now().getTime() >= deadline) {
+      for (const job of [...this.firstHalfJobs, ...this.regularJobs]) {
+        const jobDeadline =
+          job.window === 'first-half'
+            ? deadline - TICK_BUDGET_MS / 2
+            : deadline;
+        if (this.clock.now().getTime() >= jobDeadline) {
+          windowExhausted = true;
           jobs.push({ name: job.name, processed: 0, failed: false });
           continue;
         }
         try {
-          const outcome = await job.run(now, { deadline });
+          const outcome = await job.run(now, { deadline: jobDeadline });
           if (typeof outcome === 'number') {
             jobs.push({ name: job.name, processed: outcome, failed: false });
           } else {
@@ -90,10 +101,15 @@ export class TickService implements OnApplicationBootstrap, OnModuleDestroy {
           this.logger.error(`Tick job failed: ${job.name}`);
           jobs.push({ name: job.name, processed: 0, failed: true });
         }
+        if (this.clock.now().getTime() >= jobDeadline) windowExhausted = true;
       }
       const deadlineExhausted = this.clock.now().getTime() >= deadline;
-      const completed = !jobs.some((job) => job.failed) && !deadlineExhausted;
+      const completed =
+        !jobs.some((job) => job.failed) &&
+        !deadlineExhausted &&
+        !windowExhausted;
       if (deadlineExhausted) this.logger.warn('Tick deadline exhausted');
+      else if (windowExhausted) this.logger.warn('Tick job budget exhausted');
       if (completed) {
         await this.prisma.$executeRaw`
           INSERT INTO system_heartbeats (name, at) VALUES ('tick', now())

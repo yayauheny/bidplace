@@ -5,6 +5,10 @@
 [план запуска](../launch/README.md). Прежние записи о реализации и проверках ниже
 сохранены как история до DB-first, не подтверждение новой схемы или green сборки.
 
+## 2026-12-29 — Auction settlement under a media backlog
+
+**Implemented locally:** the private and scheduled tick offers expired auctions the first half of its existing 20-second budget, leaving the rest for maintenance. `commerce-tick.integration` checks that consecutive slow cleanups do not leave a winning bid without an order, without a visitor opening the lot. `tick.service` checks the reverse budget boundary and heartbeat. Live cron/provider latency remains unverified.
+
 ## 2026-12-29 — Bid amount feedback
 
 **Implemented:** `BidSheet` keeps the buyer’s input when an auction quote rises and explains invalid amounts at the field. The action never shows an earlier amount or resubmits an unchanged quote the server just refused while its replacement is loading, even after closing and reopening the sheet. The commerce browser journey covers two competing buyers: one stale bid is refused, then one corrected, confirmed bid is accepted. API, monetary rules and idempotent retry ownership are unchanged.
