@@ -1,6 +1,11 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useState, type ReactNode } from 'react';
+import { getApiErrorCode } from '@bidplace/api-client';
 import { View } from 'react-native';
-import { COMMERCE_LIMITS, type PublicLot } from '@bidplace/contracts';
+import {
+  ApiErrorCode,
+  COMMERCE_LIMITS,
+  type PublicLot,
+} from '@bidplace/contracts';
 
 import { designTokens } from '@bidplace/design-tokens';
 
@@ -15,29 +20,45 @@ import { commerceActionError, type AttemptResult } from './use-lot-actions';
 const OBLIGATION =
   'Ставка является обязательством купить работу в случае победы. Размещая её, вы соглашаетесь с условиями торгов.';
 
+type BidActions = {
+  pending: boolean;
+  error: unknown;
+  onClearError: () => void;
+  onClose: () => void;
+  onSubmit: (amountMinor: number) => Promise<AttemptResult<null>>;
+};
+
 export function BidSheet({
   open,
   lot,
-  pending,
   recovery,
-  error,
-  onClose,
-  onSubmit,
-}: {
+  ...actions
+}: BidActions & {
   open: boolean;
   lot: PublicLot | null;
-  pending: boolean;
   recovery?: ReactNode;
-  error: unknown;
-  onClose: () => void;
-  onSubmit: (amountMinor: number) => Promise<AttemptResult<null>>;
 }) {
+  const rejectedQuote =
+    getApiErrorCode(actions.error) === ApiErrorCode.BID_TOO_LOW;
+  const clearTransientError = useEffectEvent(() => {
+    if (actions.error && !rejectedQuote) actions.onClearError();
+  });
+  const clearRefusedQuote = useEffectEvent(() => {
+    if (rejectedQuote) actions.onClearError();
+  });
+  useEffect(() => {
+    if (open) clearTransientError();
+  }, [open]);
+  // The form remounts on reopen; only the server can replace its stale quote.
+  useEffect(() => {
+    clearRefusedQuote();
+  }, [lot?.serverNow]);
   return (
     <AppDialog
       presentation="sheet"
       open={open}
       title="Участие в торгах"
-      onClose={onClose}
+      onClose={actions.onClose}
     >
       {open && recovery ? (
         recovery
@@ -47,10 +68,8 @@ export function BidSheet({
           lot={lot}
           minimum={lot.minimumBidMinor}
           step={lot.bidStepMinor}
-          pending={pending}
-          error={error}
-          onClose={onClose}
-          onSubmit={onSubmit}
+          rejectedQuote={rejectedQuote}
+          {...actions}
         />
       ) : null}
     </AppDialog>
@@ -61,26 +80,28 @@ function BidForm({
   lot,
   minimum,
   step,
+  rejectedQuote,
   pending,
   error,
+  onClearError,
   onClose,
   onSubmit,
-}: {
+}: BidActions & {
   lot: PublicLot;
   minimum: number;
   step: number;
-  pending: boolean;
-  error: unknown;
-  onClose: () => void;
-  onSubmit: (amountMinor: number) => Promise<AttemptResult<null>>;
+  rejectedQuote: boolean;
 }) {
-  const [amountMinor, setAmountMinor] = useState(minimum);
   const [draft, setDraft] = useState(majorText(minimum));
   const [confirming, setConfirming] = useState(false);
   // A higher live quote never changes the amount the buyer actually typed.
   const parsed = parseMoneyInput(draft, lot.currency);
-  const amount = parsed ?? amountMinor;
-  const overLimit = parsed !== null && parsed > COMMERCE_LIMITS.maxAmountMinor;
+  const fieldError =
+    amountError(parsed, minimum, lot.currency) ??
+    (rejectedQuote
+      ? 'Дождитесь нового минимума или измените сумму.'
+      : undefined);
+  const stepFrom = parsed ?? minimum;
   const message = commerceActionError(error, 'Не удалось отправить ставку.');
   const stepText = majorText(step);
   return (
@@ -96,17 +117,8 @@ function BidForm({
         <SecondaryButton
           label={`−${stepText}`}
           accessibilityHint="Уменьшить ставку на шаг"
-          disabled={pending || amountMinor <= minimum}
-          onPress={() =>
-            setAmount(
-              steppedAmount({
-                minimumMinor: minimum,
-                stepMinor: step,
-                amountMinor,
-                direction: -1,
-              }),
-            )
-          }
+          disabled={pending || stepFrom <= minimum}
+          onPress={() => changeByStep(-1)}
         />
         <View style={{ flex: 1 }}>
           <TextField
@@ -114,67 +126,62 @@ function BidForm({
             value={draft}
             editable={!pending}
             inputMode="decimal"
-            onChangeText={(text) => {
-              setDraft(text);
-              setConfirming(false);
-              const next = parseMoneyInput(text, lot.currency);
-              if (next != null) setAmountMinor(next);
-            }}
+            error={fieldError}
+            onChangeText={changeDraft}
           />
         </View>
         <SecondaryButton
           label={`+${stepText}`}
           accessibilityHint="Увеличить ставку на шаг"
-          disabled={pending || amountMinor >= COMMERCE_LIMITS.maxAmountMinor}
-          onPress={() =>
-            setAmount(
-              steppedAmount({
-                minimumMinor: minimum,
-                stepMinor: step,
-                amountMinor,
-                direction: 1,
-              }),
-            )
-          }
+          disabled={pending || stepFrom >= COMMERCE_LIMITS.maxAmountMinor}
+          onPress={() => changeByStep(1)}
         />
       </View>
-      <AppText role="caption">
-        {`Минимум ${formatMoney(minimum, lot.currency)}, шаг ${formatMoney(step, lot.currency)}`}
-      </AppText>
-      {overLimit ? (
-        <AppText role="caption" tone="danger">
-          Максимальная ставка:{' '}
-          {formatMoney(COMMERCE_LIMITS.maxAmountMinor, lot.currency)}.
-        </AppText>
-      ) : null}
       {message ? (
-        <AppText role="bodySmall" tone="danger">
+        <AppText role="bodySmall" tone="danger" accessibilityRole="alert">
           {message}
         </AppText>
-      ) : null}
+      ) : (
+        <AppText role="caption">
+          {`Минимум ${formatMoney(minimum, lot.currency)}, шаг ${formatMoney(step, lot.currency)}`}
+        </AppText>
+      )}
       <PrimaryButton
         label={
-          confirming
-            ? `Подтвердите ставку ${formatMoney(amount, lot.currency)}`
-            : `Сделать ставку ${formatMoney(amount, lot.currency)}`
+          fieldError || parsed === null
+            ? 'Сделать ставку'
+            : `${confirming ? 'Подтвердите ставку' : 'Сделать ставку'} ${formatMoney(parsed, lot.currency)}`
         }
         width="full"
         loading={pending}
-        disabled={pending || parsed == null || parsed < minimum || overLimit}
+        disabled={pending || Boolean(fieldError)}
         onPress={() => void submit()}
       />
       <AppText role="caption">{OBLIGATION}</AppText>
     </View>
   );
 
-  function setAmount(next: number) {
-    setAmountMinor(next);
-    setDraft(majorText(next));
+  function changeDraft(next: string) {
+    setDraft(next);
     setConfirming(false);
+    if (error) onClearError();
+  }
+
+  function changeByStep(direction: -1 | 1) {
+    changeDraft(
+      majorText(
+        steppedAmount({
+          minimumMinor: minimum,
+          stepMinor: step,
+          amountMinor: stepFrom,
+          direction,
+        }),
+      ),
+    );
   }
 
   async function submit() {
-    if (parsed == null || parsed < minimum || overLimit || pending) return;
+    if (parsed === null || fieldError || pending) return;
     const decision = bidPress({
       amountMinor: parsed,
       minimumMinor: minimum,
@@ -185,6 +192,18 @@ function BidForm({
     const result = await onSubmit(parsed);
     if (result.status === 'accepted') onClose();
   }
+}
+
+function amountError(
+  amount: number | null,
+  minimum: number,
+  currency: PublicLot['currency'],
+) {
+  if (amount === null)
+    return 'Введите сумму числом: не более двух знаков после запятой.';
+  if (amount < minimum) return `Минимум: ${formatMoney(minimum, currency)}.`;
+  if (amount > COMMERCE_LIMITS.maxAmountMinor)
+    return `Максимальная ставка: ${formatMoney(COMMERCE_LIMITS.maxAmountMinor, currency)}.`;
 }
 
 function majorText(minor: number): string {

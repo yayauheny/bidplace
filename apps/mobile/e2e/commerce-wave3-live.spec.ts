@@ -250,13 +250,83 @@ test('seller lists a work, participants settle a purchase and an auction without
       const sheet = buyer.page.getByRole('dialog', {
         name: 'Участие в торгах',
       });
-      const displayed = await sheet
-        .getByRole('textbox', { name: 'Сумма ставки' })
-        .inputValue();
-      const amount = Math.round(Number(displayed.replace(',', '.')) * 100) * 3;
-      await sheet
-        .getByRole('textbox', { name: 'Сумма ставки' })
-        .fill(String(amount / 100));
+      await buyer.page.setViewportSize({ width: 390, height: 844 });
+      const field = sheet.getByRole('textbox', { name: 'Сумма ставки' });
+      const displayed = await field.inputValue();
+      const firstMinor = Math.round(Number(displayed.replace(',', '.')) * 100);
+      for (const draft of ['', '12,', 'текст']) {
+        await field.fill(draft);
+        await expect(field).toHaveValue(draft);
+        await expect(field).toHaveAccessibleDescription(/Введите сумму/);
+        await expect(
+          sheet.getByRole('button', { name: 'Сделать ставку', exact: true }),
+        ).toBeDisabled();
+      }
+      await field.fill('1000001');
+      await expect(field).toHaveAccessibleDescription(/Максимальная ставка:/);
+      await field.fill(displayed);
+      const bidsUrl = `${e2eApiBaseURL}/api/listings/${fixture.auction.listingId}/bids`;
+      await other.page.goto('/product/' + fixture.auction.publicId);
+      await button(other.page, 'Сделать ставку').click();
+      const rivalSheet = other.page.getByRole('dialog', {
+        name: 'Участие в торгах',
+      });
+      // Hold the submitted quote until another signed-in buyer has placed a real bid.
+      await buyer.page.route(bidsUrl, async (route) => {
+        if (route.request().method() === 'POST') {
+          const competingBid = other.page.waitForResponse(
+            (r) => r.url() === bidsUrl && r.request().method() === 'POST',
+          );
+          await rivalSheet
+            .getByRole('button', { name: /^Сделать ставку / })
+            .click();
+          expect((await competingBid).status()).toBe(200);
+        }
+        await route.continue();
+      });
+      const quoteUrl = `${e2eApiBaseURL}/api/works/${fixture.auction.publicId}/lot`;
+      let releaseQuote!: () => void;
+      const heldQuote = new Promise<void>((resolve) => {
+        releaseQuote = resolve;
+      });
+      await buyer.page.route(quoteUrl, async (route) => {
+        await heldQuote;
+        await route.continue();
+      });
+      const refused = buyer.page.waitForResponse(
+        (r) => r.url() === bidsUrl && r.request().method() === 'POST',
+      );
+      await sheet.getByRole('button', { name: /^Сделать ставку / }).click();
+      expect(await (await refused).json()).toMatchObject({
+        code: 'BID_TOO_LOW',
+      });
+      await buyer.page.unroute(bidsUrl);
+      try {
+        await expect(sheet.getByRole('alert')).toHaveText(
+          'Ставка ниже минимальной.',
+        );
+        const submit = sheet.getByRole('button', { name: /^Сделать ставку/ });
+        await expect(submit).toBeDisabled();
+        await sheet.getByRole('button', { name: 'Закрыть окно' }).click();
+        await expect(sheet).not.toBeVisible();
+        await button(buyer.page, 'Сделать ставку').click();
+        await expect(submit).toBeDisabled();
+      } finally {
+        releaseQuote();
+      }
+      await expect(field).toHaveValue(displayed);
+      await expect(field).toHaveAccessibleDescription('Минимум: 10,50 BYN.');
+      await expect(sheet.getByRole('alert')).toHaveCount(0);
+      await buyer.page.screenshot({
+        path: info.outputPath('bid-quote-error.png'),
+      });
+      await expect(
+        sheet.getByRole('button', { name: 'Сделать ставку', exact: true }),
+      ).toBeDisabled();
+      const amount = firstMinor * 3;
+      await field.fill(String(amount / 100));
+      await expect(field).not.toHaveAttribute('aria-invalid', 'true');
+      await expect(sheet.getByRole('alert')).toHaveCount(0);
       await sheet.getByRole('button', { name: /^Сделать ставку / }).click();
       const placed = buyer.page.waitForResponse(
         (r) => r.url().endsWith('/bids') && r.request().method() === 'POST',
@@ -276,6 +346,7 @@ test('seller lists a work, participants settle a purchase and an auction without
       await expect(
         buyer.page.getByText('Ваша ставка лидирует', { exact: true }),
       ).toBeVisible();
+      expect((await bid.json()).lot.bidCount).toBe(2);
       await buyer.page.screenshot({
         path: info.outputPath('auction-leading.png'),
       });

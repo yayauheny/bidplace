@@ -5,6 +5,10 @@
 Полный прежний журнал, включая ограничения ранних экранов:
 история.
 
+## 2026-12-29 — Bid amount feedback
+
+At 390px, the auction sheet uses the existing text-field error state (`292:5040`) for an incomplete amount or a value outside the current range. A server rejection is announced separately; an unchanged refused quote cannot be resubmitted, including after reopening the sheet. Editing or receiving a fresh quote clears that rejection. No new control, desktop layout or native visual acceptance.
+
 ## 2026-12-29 — Inactive text-button links
 
 The shared FigmaButton no longer renders an active navigation link when disabled

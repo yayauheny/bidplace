@@ -5,6 +5,10 @@
 [план запуска](../launch/README.md). Прежние записи о реализации и проверках ниже
 сохранены как история до DB-first, не подтверждение новой схемы или green сборки.
 
+## 2026-12-29 — Bid amount feedback
+
+**Implemented:** `BidSheet` keeps the buyer’s input when an auction quote rises and explains invalid amounts at the field. The action never shows an earlier amount or resubmits an unchanged quote the server just refused while its replacement is loading, even after closing and reopening the sheet. The commerce browser journey covers two competing buyers: one stale bid is refused, then one corrected, confirmed bid is accepted. API, monetary rules and idempotent retry ownership are unchanged.
+
 ## 2026-12-29 — Work draft field names
 
 **Implemented:** the nine optional text inputs in `ProductDraftAboutStep` show their own names instead of nine identical hints. The 390px work-creation browser test checks visible names before entry, floating labels on focus and five saved values after reload in Chromium and WebKit. Draft validation, API fields and storage are unchanged.
