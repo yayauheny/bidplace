@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-import { act, createElement, type ReactNode } from 'react';
+import { StrictMode, act, createElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -32,6 +32,7 @@ const harness = vi.hoisted(() => ({
   releaseRegister: null as null | (() => void),
   emitBlur: () => undefined as void,
   legalReads: 0,
+  legalSignals: [] as AbortSignal[],
   registers: 0,
   emailRequests: 0,
   emailRequestKeys: [] as string[],
@@ -260,7 +261,8 @@ vi.mock('../../../../src/providers/api-provider', () => ({
       },
       verifyRegistrationEmail: async () => ({ ok: true }),
       slugAvailability: harness.slugAvailability,
-      getLegalDocuments: async () => {
+      getLegalDocuments: async ({ signal }: { signal: AbortSignal }) => {
+        harness.legalSignals.push(signal);
         harness.legalReads += 1;
         if (harness.failLegalOnce && harness.legalReads === 1) {
           throw new Error('legal unavailable');
@@ -442,7 +444,7 @@ function Host() {
   );
 }
 
-function mount() {
+function mount(strict = false) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -452,13 +454,8 @@ function mount() {
   document.body.append(container);
   const root: Root = createRoot(container);
   act(() => {
-    root.render(
-      createElement(
-        QueryClientProvider,
-        { client: queryClient },
-        createElement(Host),
-      ),
-    );
+    const app = createElement(QueryClientProvider, { client: queryClient }, createElement(Host));
+    root.render(strict ? createElement(StrictMode, null, app) : app);
   });
   return {
     container,
@@ -592,6 +589,7 @@ afterEach(() => {
   harness.holdRegister = false;
   harness.releaseRegister = null;
   harness.legalReads = 0;
+  harness.legalSignals = [];
   harness.registers = 0;
   harness.emailRequests = 0;
   harness.emailRequestKeys = [];
@@ -634,8 +632,8 @@ describe('registration consent attempt', () => {
     view.unmount();
   });
 
-  it('loads published versions and renders one unchecked confirmation', async () => {
-    const view = mount();
+  it('loads the current legal versions after a Strict Mode effect restart and leaves consent unchecked', async () => {
+    const view = mount(true);
     // Read the actual published versions before allowing confirmation.
     await until(view.container, () => {
       const box = view.container.querySelector('[role="checkbox"]');
@@ -649,7 +647,7 @@ describe('registration consent attempt', () => {
         (node) => node.getAttribute('aria-checked') === 'false',
       ),
     ).toBe(true);
-    expect(harness.legalReads).toBe(1);
+    expect(harness.legalSignals.map((signal) => signal.aborted)).toEqual([true, false]);
     const links = [...view.container.querySelectorAll('[role="link"]')];
     expect(links).toHaveLength(3);
     expect(links.map((node) => node.textContent)).toEqual([

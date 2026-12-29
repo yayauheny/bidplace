@@ -833,7 +833,11 @@ export function RegisterForm({ redirectTo = '/' }: AuthFormProps) {
     return () => {
       mounted.current = false;
       registerTransport.current?.abort();
-      registrationLegalTransport.current?.abort();
+      if (registrationLegalTransport.current) {
+        registrationLegalTransport.current.abort();
+        registrationLegalTransport.current = null;
+        legalInitialRead.current = false;
+      }
     };
   }, []);
   useEffect(() => {
