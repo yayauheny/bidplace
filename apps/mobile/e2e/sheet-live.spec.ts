@@ -82,7 +82,7 @@ test('live Home keeps loaded images through login, and author share closes by he
   await page.goto('/');
   const home = page.getByTestId('home-scroll');
   await expect(
-    page.getByText('Открытие недели', { exact: true }),
+    page.getByTestId('home-scroll'),
   ).toBeVisible();
   await expect
     .poll(() =>
@@ -184,29 +184,27 @@ test('live catalog, Back and author navigation stay usable', async ({
 }) => {
   await page.setViewportSize({ width: 390, height: 874 });
   await page.goto('/');
-  await page
+  await page.locator('#home-new-works')
     .getByRole('button', { name: 'Смотреть все', exact: true })
-    .first()
     .click();
-  await expect(page).toHaveURL(/\/works/);
+  await expect(page).toHaveURL(/\/explore\?section=works$/);
   await expect(
-    page.getByText('Каталог работ на Bidplace', { exact: true }),
-  ).toBeVisible();
+    page.getByRole('tab', { name: 'Работы', exact: true }),
+  ).toHaveAttribute('aria-selected', 'true');
   await page.getByRole('button', { name: /Фильтры/ }).click();
   const filters = page.getByRole('dialog', { name: 'Фильтры', exact: true });
   await expect(filters).toBeVisible();
   await pull(page, filters.locator('[data-sheet-drag-handle]').first(), 130);
   await expect(filters).not.toBeVisible();
-  await expect(page).toHaveURL(/\/works/);
+  await expect(page).toHaveURL(/\/explore\?section=works$/);
   await page.goBack();
   await expect(
-    page.getByText('Открытие недели', { exact: true }),
+    page.getByTestId('home-scroll'),
   ).toBeVisible();
-  await page
+  await page.locator('#home-new-authors')
     .getByRole('button', { name: 'Смотреть все', exact: true })
-    .nth(1)
     .click();
-  await expect(page).toHaveURL(/\/authors/);
+  await expect(page).toHaveURL(/\/explore\?section=authors$/);
 });
 
 test('auth sheet transitions keep background dimming constant in both directions', async ({
@@ -216,7 +214,7 @@ test('auth sheet transitions keep background dimming constant in both directions
   await page.goto('/');
   const home = page.getByTestId('home-scroll');
   await expect(
-    page.getByText('Открытие недели', { exact: true }),
+    page.getByTestId('home-scroll'),
   ).toBeVisible();
   await home.evaluate((node) => {
     node.scrollTop = 120;
@@ -391,7 +389,7 @@ test('search tabs and query changes retain the loaded Home background', async ({
   await page.goto('/');
   const home = page.getByTestId('home-scroll');
   await expect(
-    page.getByText('Открытие недели', { exact: true }),
+    page.getByTestId('home-scroll'),
   ).toBeVisible();
   await home.evaluate((node) => {
     node.scrollTop = 120;

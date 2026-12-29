@@ -1,3 +1,9 @@
+import {
+  homeBackdropPayload,
+  homePayload,
+  homeAuthorPhotoId,
+  homeWorkImageId as workImageId,
+} from './support/home-fixtures';
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { e2eEvidenceDir } from './support/evidence-dir';
@@ -10,7 +16,6 @@ declare global {
   }
 }
 
-const workImageId = '10000000-0000-4000-8000-000000000001';
 test('login preserves the loaded page images and scroll', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.route('**/api/auth/me', async (route) => {
@@ -19,75 +24,7 @@ test('login preserves the loaded page images and scroll', async ({ page }) => {
   await page.route('**/api/portfolio/home', async (route) => {
     await route.fulfill({
       status: 200,
-      json: {
-        curatorSelection: null,
-        newWorks: [
-          {
-            work: {
-              id: '10000000-0000-4000-8000-000000000002',
-              publicId: 'ABCDEFGHIJK',
-              title: 'Работа с живым фоном',
-              story: null,
-              categoryId: '10000000-0000-4000-8000-000000000003',
-              technique: null,
-              materials: null,
-              dimensions: null,
-              year: 2026,
-              uniqueness: null,
-              images: [
-                {
-                  id: workImageId,
-                  position: 0,
-                  url: `/api/images/${workImageId}`,
-                  mimeType: 'image/svg+xml',
-                  byteLength: 1,
-                  checksum: 'a'.repeat(64),
-                  width: 264,
-                  height: 352,
-                },
-              ],
-              publishedAt: '2026-09-10T00:00:00.000Z',
-              sharePath: '/works/ABCDEFGHIJK',
-            },
-            author: {
-              id: '10000000-0000-4000-8000-000000000004',
-              slug: 'test-author',
-              fullName: 'Тестовый автор',
-              country: 'Беларусь',
-              city: 'Минск',
-              discipline: 'Живопись',
-              practice: null,
-              biography: null,
-              profilePhotoUrl: '/api/sellers/test-author/photo',
-              telegramUrl: null,
-              instagramUrl: null,
-              websiteUrl: null,
-              shortDescription: 'Описание автора',
-              achievements: [],
-              sharePath: '/authors/test-author',
-            },
-          },
-        ],
-        newAuthors: [
-          {
-            id: '10000000-0000-4000-8000-000000000006',
-            slug: 'frost-author',
-            fullName: 'Автор с ореолом',
-            country: 'Беларусь',
-            city: 'Минск',
-            discipline: 'Керамика',
-            practice: null,
-            biography: null,
-            profilePhotoUrl: '/api/sellers/frost-author/photo',
-            telegramUrl: null,
-            instagramUrl: null,
-            websiteUrl: null,
-            shortDescription: 'Описание автора',
-            achievements: [],
-            sharePath: '/authors/frost-author',
-          },
-        ],
-      },
+      json: homeBackdropPayload(),
     });
   });
   await page.route(`**/api/images/${workImageId}`, async (route) => {
@@ -97,7 +34,7 @@ test('login preserves the loaded page images and scroll', async ({ page }) => {
       body: `<svg xmlns="http://www.w3.org/2000/svg" width="264" height="352"><rect width="264" height="352" fill="#cf2b00"/><path d="M0 0h132v352H0z" fill="#148bd1"/><path d="M0 230h264v30H0z" fill="#fff"/></svg>`,
     });
   });
-  await page.route('**/api/sellers/frost-author/photo', async (route) => {
+  await page.route(`**/api/images/${homeAuthorPhotoId}`, async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'image/svg+xml',
@@ -156,7 +93,9 @@ test('login preserves the loaded page images and scroll', async ({ page }) => {
       window.__images.every((i: HTMLImageElement) => i.isConnected),
     ),
   ).toBe(true);
-  const close = page.getByRole('button', { name: 'Закрыть', exact: true }).first();
+  const close = page
+    .getByRole('button', { name: 'Закрыть', exact: true })
+    .first();
   await close.focus();
   await close.press('Enter');
   await expect(page).toHaveURL(/\/$/);
@@ -180,7 +119,7 @@ test('sheet closes by its header, not by dragging its form', async ({
   );
   await page.route('**/api/portfolio/home', (route) =>
     route.fulfill({
-      json: { curatorSelection: null, newWorks: [], newAuthors: [] },
+      json: homePayload({ newWorks: [], newAuthors: [] }),
     }),
   );
   await page.goto('/login');
@@ -224,7 +163,7 @@ test('busy login keeps the same dismissal guard for a header swipe', async ({
   );
   await page.route('**/api/portfolio/home', (route) =>
     route.fulfill({
-      json: { curatorSelection: null, newWorks: [], newAuthors: [] },
+      json: homePayload({ newWorks: [], newAuthors: [] }),
     }),
   );
   let started = false;
@@ -270,7 +209,7 @@ test('empty home bounds its action column without shrinking the page container',
   await page.route('**/api/portfolio/home', (route) =>
     route.fulfill({
       status: 200,
-      json: { curatorSelection: null, newWorks: [], newAuthors: [] },
+      json: homePayload({ newWorks: [], newAuthors: [] }),
     }),
   );
   await page.goto('/');
@@ -291,11 +230,20 @@ test('empty home bounds its action column without shrinking the page container',
         column.getByRole('button', { name, exact: true }),
       ).toBeVisible();
     }
-    expect((await page.getByTestId('home-scroll').boundingBox())!.width).toBe(width);
-    const contentWidth = await page.getByTestId('home-scroll').getByTestId('page-content-column').evaluate(node => {
-      const style = getComputedStyle(node);
-      return node.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-    });
+    expect((await page.getByTestId('home-scroll').boundingBox())!.width).toBe(
+      width,
+    );
+    const contentWidth = await page
+      .getByTestId('home-scroll')
+      .getByTestId('page-content-column')
+      .evaluate((node) => {
+        const style = getComputedStyle(node);
+        return (
+          node.getBoundingClientRect().width -
+          parseFloat(style.paddingLeft) -
+          parseFloat(style.paddingRight)
+        );
+      });
     expect(contentWidth).toBeLessThanOrEqual(1280);
     expect(
       await page.evaluate(
@@ -318,7 +266,7 @@ test('sheet drag cancels to rest and continues downward after slow and fast rele
   );
   await page.route('**/api/portfolio/home', (route) =>
     route.fulfill({
-      json: { curatorSelection: null, newWorks: [], newAuthors: [] },
+      json: homePayload({ newWorks: [], newAuthors: [] }),
     }),
   );
   for (const speed of ['slow', 'fast'] as const) {
@@ -380,11 +328,9 @@ test('sheet drag cancels to rest and continues downward after slow and fast rele
     expect(Math.min(...frames)).toBeGreaterThanOrEqual(releasedTop - 1);
     for (let index = 1; index < frames.length; index++)
       expect(frames[index]).toBeGreaterThanOrEqual(frames[index - 1] - 1);
-    await test
-      .info()
-      .attach(`sheet-${speed}-frames`, {
-        body: JSON.stringify({ releasedTop, frames }),
-        contentType: 'application/json',
-      });
+    await test.info().attach(`sheet-${speed}-frames`, {
+      body: JSON.stringify({ releasedTop, frames }),
+      contentType: 'application/json',
+    });
   }
 });

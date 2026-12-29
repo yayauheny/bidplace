@@ -10,9 +10,7 @@ const DOCK_PROFILE =
 async function openSheetFromDock(page: Page) {
   await page.setViewportSize({ width: 390, height: 874 });
   await page.goto('/');
-  await page
-    .getByText('Открытие недели', { exact: true })
-    .waitFor({ state: 'visible' });
+  await expect(page.getByTestId('home-scroll')).toBeVisible();
   const profile = page.locator(DOCK_PROFILE);
   await profile.focus();
   await expect(profile).toBeFocused();
@@ -60,9 +58,7 @@ test('opening from another dock item restores focus to that item', async ({
   // The plus item routes guests to the same auth sheet via a different trigger.
   await page.setViewportSize({ width: 390, height: 874 });
   await page.goto('/');
-  await page
-    .getByText('Открытие недели', { exact: true })
-    .waitFor({ state: 'visible' });
+  await expect(page.getByTestId('home-scroll')).toBeVisible();
   const plus = page
     .getByTestId('figma-floating-dock')
     .getByLabel('Добавить', { exact: true });

@@ -1,3 +1,8 @@
+import {
+  homeBackdropPayload,
+  homeAuthorPhotoId,
+  homeWorkImageId as workImageId,
+} from './support/home-fixtures';
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
@@ -5,7 +10,6 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import { e2eEvidenceDir } from './support/evidence-dir';
 
-const workImageId = '10000000-0000-4000-8000-000000000001';
 const artifactDir = resolve(e2eEvidenceDir, 'stabilization');
 
 test('cover frost keeps Figma regions and samples artwork once on web', async ({
@@ -21,75 +25,7 @@ test('cover frost keeps Figma regions and samples artwork once on web', async ({
   await page.route('**/api/portfolio/home', async (route) => {
     await route.fulfill({
       status: 200,
-      json: {
-        curatorSelection: null,
-        newWorks: [
-          {
-            work: {
-              id: '10000000-0000-4000-8000-000000000002',
-              publicId: 'ABCDEFGHIJK',
-              title,
-              story: null,
-              categoryId: '10000000-0000-4000-8000-000000000003',
-              technique: null,
-              materials: null,
-              dimensions: null,
-              year: 2026,
-              uniqueness: null,
-              images: [
-                {
-                  id: workImageId,
-                  position: 0,
-                  url: `/api/images/${workImageId}`,
-                  mimeType: 'image/svg+xml',
-                  byteLength: 1,
-                  checksum: 'a'.repeat(64),
-                  width: 264,
-                  height: 352,
-                },
-              ],
-              publishedAt: '2026-09-10T00:00:00.000Z',
-              sharePath: '/works/ABCDEFGHIJK',
-            },
-            author: {
-              id: '10000000-0000-4000-8000-000000000004',
-              slug: 'test-author',
-              fullName: 'Тестовый автор',
-              country: 'Беларусь',
-              city: 'Минск',
-              discipline: 'Живопись',
-              practice: null,
-              biography: null,
-              profilePhotoUrl: '/api/sellers/test-author/photo',
-              telegramUrl: null,
-              instagramUrl: null,
-              websiteUrl: null,
-              shortDescription: 'Описание автора',
-              achievements: [],
-              sharePath: '/authors/test-author',
-            },
-          },
-        ],
-        newAuthors: [
-          {
-            id: '10000000-0000-4000-8000-000000000006',
-            slug: 'frost-author',
-            fullName: 'Автор с ореолом',
-            country: 'Беларусь',
-            city: 'Минск',
-            discipline: 'Керамика',
-            practice: null,
-              biography: null,
-            profilePhotoUrl: '/api/sellers/frost-author/photo',
-            telegramUrl: null,
-            instagramUrl: null,
-            websiteUrl: null,
-            shortDescription: 'Описание автора',
-            achievements: [],
-            sharePath: '/authors/frost-author',
-          },
-        ],
-      },
+      json: homeBackdropPayload({ title }),
     });
   });
   await page.route(`**/api/images/${workImageId}`, async (route) => {
@@ -100,7 +36,7 @@ test('cover frost keeps Figma regions and samples artwork once on web', async ({
       body: `<svg xmlns="http://www.w3.org/2000/svg" width="264" height="352"><rect width="264" height="352" fill="#cf2b00"/><path d="M0 0h132v352H0z" fill="#148bd1"/><path d="M0 230h264v30H0z" fill="#fff"/></svg>`,
     });
   });
-  await page.route('**/api/sellers/frost-author/photo', async (route) => {
+  await page.route(`**/api/images/${homeAuthorPhotoId}`, async (route) => {
     authorImageRequests += 1;
     await route.fulfill({
       status: 200,
@@ -174,12 +110,18 @@ test('cover frost keeps Figma regions and samples artwork once on web', async ({
   await expect(workCard).toHaveCSS('border-radius', '24px');
   await expect(authorCard).toHaveCSS('border-radius', '24px');
 
-  await authorCard.screenshot({ path: resolve(artifactDir, `${engine(page)}-author-frost-390.png`) });
+  await authorCard.screenshot({
+    path: resolve(artifactDir, `${engine(page)}-author-frost-390.png`),
+  });
   const frostShot = await workFrost.screenshot();
   await workCard.screenshot({
     path: resolve(artifactDir, `${engine(page)}-cover-frost-390.png`),
   });
-  expectPngMatchesBox(frostShot, await workFrost.boundingBox(), await deviceScale(page));
+  expectPngMatchesBox(
+    frostShot,
+    await workFrost.boundingBox(),
+    await deviceScale(page),
+  );
 
   // Chromium composites backdrop-filter into element screenshots. WebKit does
   // not, so pixel inequality of blur-on vs blur-off is only deterministic there.
@@ -206,7 +148,9 @@ test('cover frost keeps Figma regions and samples artwork once on web', async ({
   title = 'Длинное название работы, которое занимает две строки в карточке';
   await page.reload();
   await expect(page.getByText(title)).toBeVisible();
-  await expect.poll(async () => (await readFrost(workFrost)).zoneHeight).toBe(100);
+  await expect
+    .poll(async () => (await readFrost(workFrost)).zoneHeight)
+    .toBe(100);
   await workCard.screenshot({
     path: resolve(artifactDir, `${engine(page)}-cover-frost-long-title.png`),
   });
@@ -217,7 +161,7 @@ test('cover frost keeps Figma regions and samples artwork once on web', async ({
     await imageGate;
     await route.fulfill({ status: 503, body: 'Image unavailable' });
   });
-  await page.route('**/api/sellers/frost-author/photo*', async (route) => {
+  await page.route(`**/api/images/${homeAuthorPhotoId}*`, async (route) => {
     await imageGate;
     await route.fulfill({ status: 503, body: 'Image unavailable' });
   });
@@ -278,10 +222,14 @@ async function readFrost(locator: Locator) {
       const layer = getComputedStyle(child);
       const radius = Number.parseFloat(layer.borderRadius);
       const fill = layer.backgroundColor;
-      const isTransparent = fill === 'rgba(0, 0, 0, 0)' || fill === 'transparent';
+      const isTransparent =
+        fill === 'rgba(0, 0, 0, 0)' || fill === 'transparent';
       const isGradient = layer.backgroundImage.includes('linear-gradient');
       const isBlur = layer.backdropFilter.startsWith('blur(');
-      return radius > 0 || (Boolean(fill) && !isTransparent && !isGradient && !isBlur);
+      return (
+        radius > 0 ||
+        (Boolean(fill) && !isTransparent && !isGradient && !isBlur)
+      );
     });
 
     return {
@@ -324,15 +272,17 @@ function expectPngMatchesBox(
   scale: number,
 ) {
   expect(box).not.toBeNull();
-  expect(png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))).toBe(
-    true,
-  );
+  expect(
+    png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
+  ).toBe(true);
   const width = png.readUInt32BE(16);
   const height = png.readUInt32BE(20);
   expect(width).toBeGreaterThan(0);
   expect(height).toBeGreaterThan(0);
-  expect(Math.abs(width - Math.round(box!.width * scale))).toBeLessThanOrEqual(1);
-  expect(Math.abs(height - Math.round(box!.height * scale))).toBeLessThanOrEqual(
+  expect(Math.abs(width - Math.round(box!.width * scale))).toBeLessThanOrEqual(
     1,
   );
+  expect(
+    Math.abs(height - Math.round(box!.height * scale)),
+  ).toBeLessThanOrEqual(1);
 }

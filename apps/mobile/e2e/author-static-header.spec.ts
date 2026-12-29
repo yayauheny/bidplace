@@ -2,65 +2,57 @@ import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { expect, test, type Page } from '@playwright/test';
+import {
+  portfolioAuthorCardSchema,
+  portfolioAuthorDetailResponseSchema,
+} from '@bidplace/contracts';
 import { e2eEvidenceDir } from './support/evidence-dir';
 
-const checksum = 'a'.repeat(64);
+const avatarUrl = '/api/images/10000000-0000-4000-8000-000000000057';
 const categoryId = '10000000-0000-4000-8000-000000000099';
 const secondCategoryId = '10000000-0000-4000-8000-000000000098';
 const w1EvidenceDir = resolve(e2eEvidenceDir, 'portfolio-design');
 mkdirSync(w1EvidenceDir, { recursive: true });
 
 function authorFixture(slug: string, socials: 0 | 2 | 3, works: number) {
-  const author = {
+  const card = {
     id: '10000000-0000-4000-8000-000000000004',
     slug,
     fullName: 'Анна Морозова',
     country: 'BY',
     city: 'Минск',
     discipline: 'Живопись,Картины,Масло',
-    practice: 'Практика автора',
-    profilePhotoUrl: `/api/sellers/${slug}/photo`,
-    telegramUrl: socials >= 1 ? 'https://t.me/anna' : null,
-    instagramUrl: socials >= 2 ? 'https://instagram.com/anna' : null,
-    websiteUrl: socials >= 3 ? 'https://anna.example' : null,
-    shortDescription: 'Короткая биография для проверки шапки.',
-    biography: null,
-    achievements: [],
+    profilePhotoUrl: avatarUrl,
     sharePath: `/authors/${slug}`,
   };
-  return {
-    author,
-    works: Array.from({ length: works }, (_, index) => ({
-      work: {
-        id: `20000000-0000-4000-8000-00000000000${index + 1}`,
-        publicId: `motionWork${index}`,
-        title: `Работа ${index + 1}`,
-        story: null,
-        categoryId,
-        technique: 'Масло',
-        materials: 'Холст',
-        dimensions: '40x50',
-        year: 2024,
-        uniqueness: null,
-        images: [
-          {
-            id: `30000000-0000-4000-8000-00000000000${index + 1}`,
-            position: 0,
-            url: `/api/images/30000000-0000-4000-8000-00000000000${index + 1}`,
-            mimeType: 'image/svg+xml',
-            byteLength: 120,
-            checksum,
-            width: 366,
-            height: 488,
-          },
-        ],
-        publishedAt: '2026-01-01T00:00:00.000Z',
-        sharePath: `/works/motionWork${index}`,
-      },
-      author,
-    })),
-    pagination: { page: 1, limit: 20, total: works },
-  };
+  return portfolioAuthorDetailResponseSchema.parse({
+    author: {
+      ...card,
+      biography: 'Короткая биография для проверки шапки.',
+      telegramUrl: socials >= 1 ? 'https://t.me/anna' : null,
+      instagramUrl: socials >= 2 ? 'https://instagram.com/anna' : null,
+      websiteUrl: socials >= 3 ? 'https://anna.example' : null,
+      publicEmail: null,
+    },
+    works: Array.from({ length: works }, (_, index) => {
+      const suffix = String(index + 1).padStart(12, '0');
+      const imageId = `30000000-0000-4000-8000-${suffix}`;
+      const publicId = 'motion' + String(index).padStart(5, '0');
+      return {
+        work: {
+          id: `20000000-0000-4000-8000-${suffix}`,
+          publicId,
+          title: `Работа ${index + 1}`,
+          categoryId,
+          images: [{ id: imageId, previewUrl: `/api/images/${imageId}`, width: 366, height: 488 }],
+          publishedAt: '2026-01-01T00:00:00.000Z',
+          sharePath: `/works/${publicId}`,
+        },
+        author: card,
+      };
+    }),
+    pagination: { page: 1, limit: 20, hasMore: false },
+  });
 }
 
 async function mockAuthor(
@@ -81,13 +73,13 @@ async function mockAuthor(
             id: categoryId,
             slug: 'sculpture',
             name: 'Скульптура',
-            description: null,
+            active: true,
           },
           {
             id: secondCategoryId,
             slug: 'painting',
             name: 'Живопись',
-            description: null,
+            active: true,
           },
         ],
       },
@@ -107,21 +99,17 @@ async function mockAuthor(
   await page.route('**/api/authors?**', (route) =>
     route.fulfill({
       json: {
-        authors: [{ author: payload.author, workCount: works }],
-        pagination: { page: 1, limit: 20, total: 1 },
+        authors: [{ author: portfolioAuthorCardSchema.strip().parse(payload.author), workCount: works }],
+        pagination: { page: 1, limit: 20, hasMore: false },
       },
-    }),
-  );
-  await page.route(`**/api/sellers/${slug}/photo`, (route) =>
-    route.fulfill({
-      contentType: 'image/svg+xml',
-      body: '<svg xmlns="http://www.w3.org/2000/svg" width="112" height="112"><rect width="112" height="112" fill="#cd3518"/></svg>',
     }),
   );
   await page.route('**/api/images/**', (route) =>
     route.fulfill({
       contentType: 'image/svg+xml',
-      body: '<svg xmlns="http://www.w3.org/2000/svg" width="366" height="488"><rect width="366" height="488" fill="#177bc4"/></svg>',
+      body: new URL(route.request().url()).pathname === avatarUrl
+        ? '<svg xmlns="http://www.w3.org/2000/svg" width="112" height="112"><rect width="112" height="112" fill="#cd3518"/></svg>'
+        : '<svg xmlns="http://www.w3.org/2000/svg" width="366" height="488"><rect width="366" height="488" fill="#177bc4"/></svg>',
     }),
   );
 }
@@ -306,29 +294,15 @@ test.describe('static public creator header', () => {
       .toBeNull();
   });
 
-  test('shows honest placeholders for following and liking', async ({
-    page,
-  }) => {
+  test('a guest sees published works without deferred likes, follows or editing', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 860 });
     await mockAuthor(page, 'static-placeholder', 2, 2);
     await page.goto('/seller/static-placeholder');
-
-    await page
-      .getByRole('button', { name: 'Подписаться', exact: true })
-      .click();
-    await expect(page.getByText('Скоро появится')).toBeVisible();
-    await page.getByRole('button', { name: 'Понятно' }).click();
-
-    await page
-      .getByRole('button', { name: /Нравится работа/ })
-      .first()
-      .click();
-    await expect(
-      page.getByText('Избранные работы пока недоступны.'),
-    ).toBeVisible();
-    await expect(
-      page.getByRole('link', { name: /Редактировать работу/ }),
-    ).toHaveCount(0);
+    await expect(page.getByTestId('creator-handle')).toHaveText('@static-placeholder');
+    await expect(page.getByRole('link', { name: /Работа 1/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Подписаться', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /Нравится работа/ })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: /Редактировать работу/ })).toHaveCount(0);
   });
 
   test('pins the same action bar after the identity scrolls away and leaves room above the dock', async ({
@@ -396,11 +370,11 @@ test.describe('static public creator header', () => {
     );
 
     await page.getByRole('button', { name: 'Назад' }).click();
-    await expect(page).toHaveURL(/\/authors(?:\?|$)/);
+    await expect(page).toHaveURL(/\/explore\?section=authors(?:&sort=added)?$/);
     await page.getByText('@static-tabs', { exact: true }).click();
     await expect(page).toHaveURL(/\/seller\/static-tabs/);
     await page.getByRole('button', { name: 'Назад', exact: true }).click();
-    await expect(page).toHaveURL(/\/authors(?:\?|$)/);
+    await expect(page).toHaveURL(/\/explore\?section=authors(?:&sort=added)?$/);
   });
 });
 
@@ -425,10 +399,10 @@ test.describe('shared public desktop navigation', () => {
       await page.screenshot({ path: `${w1EvidenceDir}/desktop-navigation-${test.info().project.name}-${width}.png` });
     }
     await page.getByTestId('desktop-navigation').getByRole('link', { name: 'Авторы', exact: true }).click();
-    await expect(page).toHaveURL(/\/authors$/);
+    await expect(page).toHaveURL(/\/explore\?section=authors$/);
     await expect(page.getByTestId('desktop-navigation')).toBeVisible();
     await page.getByTestId('desktop-navigation').getByRole('link', { name: 'Работы', exact: true }).click();
-    await expect(page).toHaveURL(/\/works$/);
+    await expect(page).toHaveURL(/\/explore\?section=works$/);
     await expect(page.getByTestId('desktop-navigation')).toBeVisible();
     await page.getByTestId('desktop-navigation').getByRole('link', { name: 'bidplace — на главную' }).click();
     await expect(page).toHaveURL(/\/$/);
@@ -563,13 +537,13 @@ test.describe('shared footer and responsive brand', () => {
     await expect(page.getByTestId('site-footer')).toHaveCount(1);
   });
 
-  test('uses shared navigation buttons and honest header placeholders', async ({ page }) => {
+  test('uses shared navigation buttons without deferred cart or notifications', async ({ page }) => {
     await mockAuthor(page, 'footer-header', 0, 0);
     await page.setViewportSize({ width: 1024, height: 900 });
     await page.goto('/seller/footer-header');
     const header = page.getByTestId('desktop-navigation');
     await expect(header).toBeVisible();
-    const controls = [header.getByRole('link', { name: 'Работы', exact: true }), header.getByRole('link', { name: 'Авторы', exact: true }), header.getByRole('button', { name: 'Поиск', exact: true }), header.getByRole('button', { name: 'Корзина', exact: true }), header.getByRole('button', { name: 'Уведомления', exact: true }), header.getByRole('button', { name: 'Профиль', exact: true }), header.getByRole('button', { name: 'Создать', exact: true })];
+    const controls = [header.getByRole('link', { name: 'Работы', exact: true }), header.getByRole('link', { name: 'Авторы', exact: true }), header.getByRole('button', { name: 'Поиск', exact: true }), header.getByRole('button', { name: 'Профиль', exact: true }), header.getByRole('button', { name: 'Создать', exact: true })];
     let previousRight = 0;
     for (const control of controls) {
       const box = await control.boundingBox();
@@ -579,43 +553,16 @@ test.describe('shared footer and responsive brand', () => {
     }
     expect(previousRight).toBeLessThanOrEqual(1024);
     for (const name of ['Корзина', 'Уведомления']) {
-      const opener = header.getByRole('button', { name, exact: true });
-      await opener.click();
-      await expect(page.getByRole('dialog', { name, exact: true })).toBeVisible();
-      await expect(page.getByText('Этот раздел появится после MVP.')).toBeVisible();
-      await page.keyboard.press('Escape');
-      await expect(opener).toBeFocused();
+      await expect(header.getByRole('button', { name, exact: true })).toHaveCount(0);
     }
     await header.getByRole('link', { name: 'Авторы', exact: true }).click();
-    await expect(page).toHaveURL(/authors$/);
+    await expect(page).toHaveURL(/\/explore\?section=authors$/);
     await expect(page.getByTestId('desktop-navigation').getByRole('link', { name: 'Авторы', exact: true })).toHaveAttribute('aria-current', 'page');
-  });
-
-  test('measures the desktop Home first section against frame 3139:2222', async ({ page }) => {
-    await mockAuthor(page, 'footer-composition', 0, 1);
-    const fixture = authorFixture('footer-composition', 0, 1);
-    await page.route('**/api/portfolio/home', route => route.fulfill({ json: {
-      curatorSelection: { curator: fixture.author, work: { ...fixture.works[0].work, author: fixture.author }, note: 'Выбор куратора' },
-      newWorks: fixture.works, newAuthors: [],
-    } }));
-    await page.setViewportSize({ width: 1800, height: 1000 });
-    await page.goto('/');
-    const opening = page.locator('#home-opening');
-    await expect(opening).toBeVisible();
-    await page.evaluate(() => document.fonts.ready);
-    const box = await opening.boundingBox();
-    expect(box?.x).toBe(272);
-    expect(box?.y).toBe(140);
-    expect(box?.width).toBe(1256);
-    const header = page.getByTestId('desktop-navigation');
-    await header.getByRole('link', { name: 'Работы', exact: true }).hover();
-    await page.screenshot({ path: `${w1EvidenceDir}/home-desktop-${test.info().project.name}-1800.png` });
-    await header.screenshot({ path: `${w1EvidenceDir}/header-buttons-${test.info().project.name}.png` });
   });
 
   test('has one responsive Home brand and keeps forms free of the page footer', async ({ page }) => {
     await mockAuthor(page, 'footer-home', 0, 0);
-    await page.route('**/api/portfolio/home', route => route.fulfill({ json: { curatorSelection: null, newWorks: [], newAuthors: [] } }));
+    await page.route('**/api/portfolio/home', route => route.fulfill({ json: { newWorks: [], newAuthors: [] } }));
     await page.goto('/');
     await expect(page.getByText('Пока здесь тихо')).toBeVisible();
     for (const width of [390, 1023, 1024, 1440]) {

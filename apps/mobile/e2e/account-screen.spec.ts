@@ -98,10 +98,10 @@ test('plain account at 320 has no horizontal overflow and no works section', asy
     await page.setViewportSize({ width: 320, height: 568 });
     await page.goto('/account');
     await expect(
-      page.getByRole('link', { name: 'Стать автором' }),
+      page.getByTestId('account-identity').getByRole('link', { name: 'Стать автором', exact: true }),
     ).toBeVisible();
     await expect(
-      page.getByTestId('form-page').getByText('Работы'),
+      page.getByTestId('form-page').getByText('Работы', { exact: true }),
     ).toHaveCount(0);
 
     const accountOverflow = await page.evaluate(

@@ -6,10 +6,14 @@ import { expect, test, type Page } from '@playwright/test';
 import {
   homeArtworkSvg,
   homeAuthor,
-  homeCuratorSelection,
+  homeAuthorPhotoId,
+  homeAuthorPhotoSlug,
   homePayload,
   homePortraitSvg,
-  homeSelectedPublicId,
+  homeWorkImageId,
+  homeWorkItem,
+  homeWorkPublicId,
+  homeWorkTitle,
 } from './support/home-fixtures';
 import { e2eEvidenceDir } from './support/evidence-dir';
 
@@ -19,125 +23,104 @@ test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
 });
 
-test('selected opening, null opening, and catalog empty states', async ({
+// RFC §5 defers the curated Opening. The active Home acceptance covers
+// current new-work/author cards, their routes, and genuine empty states.
+test('new works, new authors, catalog navigation and empty states', async ({
   page,
 }) => {
   test.setTimeout(120_000);
   await mkdir(artifactDir, { recursive: true });
   const home = await installHomeMock(page);
+  const work = page.getByRole('link', { name: new RegExp(homeWorkTitle) });
+  const author = page
+    .locator('#home-new-authors')
+    .getByRole('link', { name: /Константин Константинович/ });
 
-  home.body = homePayload();
   await page.goto('/');
-  await expect(page.getByText('Открытие недели', { exact: true })).toBeVisible();
-  await expect(page.getByRole('link', { name: /Сальвадор Дали/ })).toHaveAttribute(
-    'href',
-    `/product/${homeSelectedPublicId}`,
-  );
-  await expect(page.getByRole('button', { name: 'Смотреть профиль' })).toBeVisible();
   await expect(page.getByText('Новые работы', { exact: true })).toBeVisible();
   await expect(page.getByText('Новые авторы', { exact: true })).toBeVisible();
+  await expect(work).toHaveAttribute('href', `/product/${homeWorkPublicId}`);
+  await expect(author).toHaveAttribute(
+    'href',
+    `/seller/${homeAuthorPhotoSlug}`,
+  );
+  await expect(page.getByText('Открытие недели')).toHaveCount(0);
   await expect(page.getByText('Выбор куратора')).toHaveCount(0);
   await expect(page.getByText('Активные торги')).toHaveCount(0);
   await expectNoHorizontalOverflow(page);
 
-  const selectedMetrics = await measureHome(page);
-  expect(selectedMetrics.opening).not.toBeNull();
-  expect(selectedMetrics.openingHeading?.x ?? 99).toBeLessThan(24);
-  expect(selectedMetrics.openingWork?.width).toBeCloseTo(264, 1);
-  expect(selectedMetrics.openingWork?.height).toBeCloseTo(352, 1);
-  expect(selectedMetrics.newWorksCard?.width).toBeCloseTo(264, 1);
-  expect(selectedMetrics.newWorksCard?.height).toBeCloseTo(352, 1);
-  expect(selectedMetrics.shell?.width).toBeCloseTo(390, 1);
+  const metrics = await measureHome(page);
+  expect(metrics.newWorksCard?.width).toBeCloseTo(264, 1);
+  expect(metrics.newWorksCard?.height).toBeCloseTo(352, 1);
+  expect(metrics.column?.width).toBeCloseTo(390, 1);
   await writeFile(
     resolve(artifactDir, 'measurements.json'),
-    `${JSON.stringify(selectedMetrics, null, 2)}\n`,
+    `${JSON.stringify(metrics, null, 2)}\n`,
   );
   await screenshotHomeFold(
     page,
-    resolve(artifactDir, 'home-selected-390-first-fold.png'),
+    resolve(artifactDir, 'home-populated-390-first-fold.png'),
   );
   await screenshotHomeFull(
     page,
-    resolve(artifactDir, 'home-selected-390-full.png'),
-    { minHeight: 1400 },
+    resolve(artifactDir, 'home-populated-390-full.png'),
   );
   await assertDockDoesNotCoverContent(page);
 
-  await page.getByRole('button', { name: 'Смотреть профиль' }).click();
-  await expect(page).toHaveURL(/\/seller\/vex/);
+  await author.click();
+  await expect(page).toHaveURL(`/seller/${homeAuthorPhotoSlug}`);
   await page.goto('/');
-  await page.getByRole('link', { name: /Сальвадор Дали/ }).click();
-  await expect(page).toHaveURL(`/product/${homeSelectedPublicId}`);
+  await work.click();
+  await expect(page).toHaveURL(`/product/${homeWorkPublicId}`);
   await page.goto('/');
-  await page.locator('#home-new-works').getByRole('button', { name: 'Смотреть все' }).click();
-  await expect(page).toHaveURL(/\/works/);
+  await page
+    .locator('#home-new-works')
+    .getByRole('button', { name: 'Смотреть все' })
+    .click();
+  await expect(page).toHaveURL(/\/explore\?section=works$/);
   await page.goto('/');
-  await page.locator('#home-new-authors').getByRole('button', { name: 'Смотреть все' }).click();
-  await expect(page).toHaveURL(/\/authors/);
+  await page
+    .locator('#home-new-authors')
+    .getByRole('button', { name: 'Смотреть все' })
+    .click();
+  await expect(page).toHaveURL(/\/explore\?section=authors$/);
 
-  home.body = homePayload({ curatorSelection: null });
+  home.body = homePayload({ newWorks: [] });
   await page.goto('/');
-  await expect(page.getByText('Открытие недели', { exact: true })).toHaveCount(0);
-  await expect(page.getByText('Новые работы', { exact: true })).toBeVisible();
-  await expect(page.getByText('Сальвадор Дали')).toHaveCount(0);
-  await screenshotHomeFold(
-    page,
-    resolve(artifactDir, 'home-null-390-first-fold.png'),
-  );
-  await screenshotHomeFull(
-    page,
-    resolve(artifactDir, 'home-null-390-full.png'),
-    { minHeight: 900 },
-  );
-
-  home.body = homePayload({
-    curatorSelection: homeCuratorSelection(),
-    newWorks: [],
-  });
-  await page.goto('/');
-  await expect(page.getByText('Открытие недели', { exact: true })).toBeVisible();
   await expect(page.getByText('Новые работы', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Новые авторы', { exact: true })).toBeVisible();
+  await expect(work).toHaveCount(0);
   await screenshotHomeFull(
     page,
     resolve(artifactDir, 'home-works-empty-390.png'),
-    { minHeight: 900 },
   );
 
-  home.body = homePayload({
-    curatorSelection: null,
-    newAuthors: [],
-  });
+  home.body = homePayload({ newAuthors: [] });
   await page.goto('/');
   await expect(page.getByText('Новые работы', { exact: true })).toBeVisible();
   await expect(page.getByText('Новые авторы', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Все авторы' })).toBeVisible();
   await page.getByRole('button', { name: 'Все авторы' }).click();
-  await expect(page).toHaveURL(/\/authors/);
+  await expect(page).toHaveURL(/\/explore\?section=authors$/);
   await page.goto('/');
   await screenshotHomeFull(
     page,
     resolve(artifactDir, 'home-authors-empty-390.png'),
-    { minHeight: 800 },
   );
-});
 
-test('renders curator heading only when the selection has a note', async ({
-  page,
-}) => {
-  const home = await installHomeMock(page);
-  home.body = homePayload({
-    curatorSelection: homeCuratorSelection({
-      note: 'Главная визуальная находка этой недели.',
-    }),
-  });
+  home.body = homePayload({ newWorks: [], newAuthors: [] });
   await page.goto('/');
-  await expect(page.getByText('Открытие недели', { exact: true })).toBeVisible();
-  await expect(page.getByText('Выбор куратора')).toHaveCount(1);
   await expect(
-    page.getByText('Главная визуальная находка этой недели.'),
+    page.getByText('Пока здесь тихо', { exact: true }),
   ).toBeVisible();
-  await expect(page.getByText('Активные торги')).toHaveCount(0);
+  await expect(page.getByText('Новые работы', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Новые авторы', { exact: true })).toHaveCount(0);
+  const actions = page.getByTestId('empty-home-actions');
+  await actions.getByRole('button', { name: 'Все работы' }).click();
+  await expect(page).toHaveURL(/\/explore\?section=works$/);
+  await page.goto('/');
+  await actions.getByRole('button', { name: 'Все авторы' }).click();
+  await expect(page).toHaveURL(/\/explore\?section=authors$/);
 });
 
 test('loading, error retry, broken media, long copy, zoom and motion', async ({
@@ -145,71 +128,73 @@ test('loading, error retry, broken media, long copy, zoom and motion', async ({
 }) => {
   test.setTimeout(120_000);
   await mkdir(artifactDir, { recursive: true });
-  const home = await installHomeMock(page, { breakSelectedWork: true });
+  const home = await installHomeMock(page, { breakWorkImage: true });
 
   home.hold = new Promise<void>((resolveHold) => {
     home.release = resolveHold;
   });
   const pending = page.goto('/');
-  await expect(page.getByTestId('infrastructure-page-status-loading')).toBeVisible();
+  await expect(
+    page.getByTestId('infrastructure-page-status-loading'),
+  ).toBeVisible();
   await page.screenshot({
     path: resolve(artifactDir, 'home-loading-390.png'),
   });
   home.release?.();
   await pending;
-  await expect(page.getByText('Открытие недели', { exact: true })).toBeVisible();
+  await expect(page.getByText('Новые работы', { exact: true })).toBeVisible();
 
   home.failRemaining = 2;
   await page.goto('/');
   await expect(
     page.getByText('Проверьте соединение и попробуйте ещё раз.'),
   ).toBeVisible();
-  await expect(page.getByText('Открытие недели', { exact: true })).toHaveCount(
-    0,
-  );
+  await expect(page.getByText('Новые работы', { exact: true })).toHaveCount(0);
   await page.screenshot({
     path: resolve(artifactDir, 'home-error-390.png'),
   });
   await page.getByRole('button', { name: 'Повторить' }).click();
-  await expect(page.getByText('Открытие недели', { exact: true })).toBeVisible();
+  await expect(page.getByText('Новые работы', { exact: true })).toBeVisible();
 
   home.body = homePayload();
   await page.goto('/');
   await expect(
-    page.getByRole('img', { name: 'Изображение недоступно: Salvador Dalí Estate & Fundació Gala Сальвадор Дали' }),
+    page.getByRole('img', { name: `Изображение недоступно: ${homeWorkTitle}` }),
   ).toBeVisible({ timeout: 15_000 });
   await screenshotHomeFull(
     page,
     resolve(artifactDir, 'home-broken-media-390.png'),
-    { minHeight: 1400 },
   );
 
-  home.breakSelectedWork = false;
+  home.breakWorkImage = false;
   home.body = homePayload({
-    curatorSelection: homeCuratorSelection({
-      title:
-        'Очень длинное название выбранной работы для проверки переноса и обрезки',
-      curator: homeAuthor({
-        slug: 'vex-with-an-unusually-long-public-handle',
-        shortDescription:
-          'Длинное описание практики, которое не должно выталкивать карточку.',
+    newWorks: [
+      homeWorkItem({
+        title: 'Очень длинное название работы для проверки переноса и обрезки',
       }),
-    }),
+    ],
+    newAuthors: [
+      homeAuthor({
+        slug: 'vex-with-an-unusually-long-public-handle',
+        fullName: 'Очень длинное имя автора для проверки обрезки',
+      }),
+    ],
   });
   await page.goto('/');
-  await expect(page.getByText(/Очень длинное название/)).toBeVisible();
-  await expect(page.locator('#home-opening-author')).toContainText(
+  await expect(
+    page.getByRole('link', { name: /Очень длинное название работы/ }),
+  ).toBeVisible();
+  await expect(page.locator('#home-new-authors')).toContainText(
     '@vex-with-an-unusually-long-public-handle',
   );
   await expectNoHorizontalOverflow(page);
   await screenshotHomeFull(
     page,
     resolve(artifactDir, 'home-long-copy-390.png'),
-    { minHeight: 1400 },
   );
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/');
-  await expect(page.getByText('Открытие недели', { exact: true })).toBeVisible();
+  await expect(page.getByText('Новые работы', { exact: true })).toBeVisible();
   await page.screenshot({
     path: resolve(artifactDir, 'home-reduced-motion-390.png'),
   });
@@ -217,17 +202,16 @@ test('loading, error retry, broken media, long copy, zoom and motion', async ({
   await page.evaluate(() => {
     document.body.style.zoom = '2';
   });
-  await expect(page.getByText('Открытие недели', { exact: true })).toBeVisible();
-  await page.locator('#home-new-authors').getByRole('button', { name: 'Смотреть все' }).scrollIntoViewIfNeeded();
+  await expect(page.getByText('Новые работы', { exact: true })).toBeVisible();
+  await page
+    .locator('#home-new-authors')
+    .getByRole('button', { name: 'Смотреть все' })
+    .scrollIntoViewIfNeeded();
   await expectNoHorizontalOverflow(page);
-  await screenshotHomeFull(
-    page,
-    resolve(artifactDir, 'home-zoom-200-390.png'),
-    { minHeight: 844 },
-  );
+  await screenshotHomeFull(page, resolve(artifactDir, 'home-zoom-200-390.png'));
 });
 
-test('keyboard and centered phone column at 390, 1024 and 1440', async ({
+test('keyboard and centered responsive column at 390, 1024 and 1440', async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -235,23 +219,26 @@ test('keyboard and centered phone column at 390, 1024 and 1440', async ({
   await installHomeMock(page);
 
   for (const viewport of [
-    { width: 390, height: 860, file: 'home-selected-390-860.png' },
-    { width: 390, height: 844, file: 'home-selected-390-844-column.png' },
-    { width: 1024, height: 768, file: 'home-selected-1024.png' },
-    { width: 1440, height: 900, file: 'home-selected-1440.png' },
+    { width: 390, height: 860, file: 'home-populated-390-860.png' },
+    { width: 390, height: 844, file: 'home-populated-390-844-column.png' },
+    { width: 1024, height: 768, file: 'home-populated-1024.png' },
+    { width: 1440, height: 900, file: 'home-populated-1440.png' },
   ]) {
     await page.setViewportSize({
       width: viewport.width,
       height: viewport.height,
     });
     await page.goto('/');
-    await expect(page.getByText('Открытие недели', { exact: true })).toBeVisible();
+    await expect(page.getByText('Новые работы', { exact: true })).toBeVisible();
     const metrics = await measureHome(page);
-    expect(metrics.shell?.width).toBeCloseTo(390, 1);
-    expect((metrics.shell?.x ?? 0) + (metrics.shell?.width ?? 0) / 2).toBeCloseTo(
-      viewport.width / 2,
-      1,
+    expect(metrics.column?.width).toBe(Math.min(viewport.width, 1304));
+    expect(metrics.innerWidth).toBe(
+      Math.min(viewport.width - 24, 1280) - (viewport.width >= 1024 ? 24 : 0),
     );
+    expect(
+      (metrics.column?.x ?? 0) + (metrics.column?.width ?? 0) / 2,
+    ).toBeCloseTo(viewport.width / 2, 1);
+    await expectNoHorizontalOverflow(page);
     await page.screenshot({
       path: resolve(artifactDir, viewport.file),
       fullPage: true,
@@ -260,33 +247,34 @@ test('keyboard and centered phone column at 390, 1024 and 1440', async ({
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
-  await page.getByRole('link', { name: /Сальвадор Дали/ }).focus();
+  await page.getByRole('link', { name: new RegExp(homeWorkTitle) }).focus();
   await page.keyboard.press('Enter');
-  await expect(page).toHaveURL(`/product/${homeSelectedPublicId}`);
+  await expect(page).toHaveURL(`/product/${homeWorkPublicId}`);
 });
 
 type HomeMock = {
   body: ReturnType<typeof homePayload>;
   failRemaining: number;
-  breakSelectedWork: boolean;
+  breakWorkImage: boolean;
   hold: Promise<void> | null;
   release?: () => void;
 };
 
 async function installHomeMock(
   page: Page,
-  options?: { breakSelectedWork?: boolean },
+  options?: { breakWorkImage?: boolean },
 ): Promise<HomeMock> {
   const home: HomeMock = {
     body: homePayload(),
     failRemaining: 0,
-    breakSelectedWork: options?.breakSelectedWork ?? false,
+    breakWorkImage: options?.breakWorkImage ?? false,
     hold: null,
   };
 
-  const cors = (route: { request: () => { headers: () => Record<string, string> } }) => {
-    const origin =
-      route.request().headers().origin ?? 'http://localhost:8091';
+  const cors = (route: {
+    request: () => { headers: () => Record<string, string> };
+  }) => {
+    const origin = route.request().headers().origin ?? 'http://localhost:8091';
     return {
       'access-control-allow-origin': origin,
       'access-control-allow-credentials': 'true',
@@ -336,8 +324,8 @@ async function installHomeMock(
       return;
     }
     if (
-      home.breakSelectedWork &&
-      route.request().url().includes('000000000011')
+      home.breakWorkImage &&
+      route.request().url().includes(homeWorkImageId)
     ) {
       await route.fulfill({
         status: 404,
@@ -349,18 +337,9 @@ async function installHomeMock(
     await route.fulfill({
       status: 200,
       headers: { ...cors(route), 'content-type': 'image/svg+xml' },
-      body: homeArtworkSvg,
-    });
-  });
-  await page.route('**/api/sellers/**/photo', async (route) => {
-    if (route.request().method() === 'OPTIONS') {
-      await route.fulfill({ status: 204, headers: cors(route) });
-      return;
-    }
-    await route.fulfill({
-      status: 200,
-      headers: { ...cors(route), 'content-type': 'image/svg+xml' },
-      body: homePortraitSvg,
+      body: route.request().url().includes(homeAuthorPhotoId)
+        ? homePortraitSvg
+        : homeArtworkSvg,
     });
   });
 
@@ -376,7 +355,9 @@ async function expectNoHorizontalOverflow(page: Page) {
 }
 
 async function assertDockDoesNotCoverContent(page: Page) {
-  const last = page.locator('#home-new-authors').getByRole('button', { name: 'Смотреть все' });
+  const last = page
+    .locator('#home-new-authors')
+    .getByRole('button', { name: 'Смотреть все' });
   await last.scrollIntoViewIfNeeded();
   const lastBox = await last.boundingBox();
   const dock = page.getByTestId('figma-floating-dock');
@@ -417,11 +398,7 @@ async function screenshotHomeFold(page: Page, path: string) {
   expect(size.height).toBe(page.viewportSize()?.height ?? 844);
 }
 
-async function screenshotHomeFull(
-  page: Page,
-  path: string,
-  options: { minHeight: number },
-) {
+async function screenshotHomeFull(page: Page, path: string) {
   const viewport = page.viewportSize();
   expect(viewport).not.toBeNull();
   await resetHomeScroll(page);
@@ -443,15 +420,12 @@ async function screenshotHomeFull(
       }) ?? null;
     return scroller?.scrollHeight ?? document.documentElement.scrollHeight;
   });
-  expect(contentHeight).toBeGreaterThanOrEqual(options.minHeight);
-  await page.setViewportSize({
-    width: viewport!.width,
-    height: Math.ceil(contentHeight),
-  });
+  const fullHeight = Math.max(viewport!.height, Math.ceil(contentHeight));
+  await page.setViewportSize({ width: viewport!.width, height: fullHeight });
   await page.screenshot({ path });
   await page.setViewportSize(viewport!);
   const size = pngSize(await readFile(path));
-  expect(size.height).toBeGreaterThanOrEqual(options.minHeight);
+  expect(size).toEqual({ width: viewport!.width, height: fullHeight });
 }
 
 function pngSize(buffer: Buffer) {
@@ -473,34 +447,26 @@ async function measureHome(page: Page) {
         height: rect.height,
       };
     };
-    const shell = document.querySelector('[data-testid="app-shell-content"]');
-    const origin = shell?.getBoundingClientRect();
-    const columnBox = (node: Element | null) => {
-      if (!node || !origin) return viewportBox(node);
-      const rect = node.getBoundingClientRect();
-      return {
-        x: rect.x - origin.x,
-        y: rect.y - origin.y,
-        width: rect.width,
-        height: rect.height,
-      };
-    };
-    const heading = Array.from(
-      document.querySelectorAll('h1,h2,h3,[role="heading"],[role="header"]'),
-    ).find((node) => node.textContent?.trim() === 'Открытие недели');
+    const column = document.querySelector(
+      '[data-testid="page-content-column"]',
+    );
+    const columnStyle = column ? getComputedStyle(column) : null;
+    const columnRect = viewportBox(column);
+    const innerWidth =
+      columnRect && columnStyle
+        ? columnRect.width -
+          parseFloat(columnStyle.paddingLeft) -
+          parseFloat(columnStyle.paddingRight)
+        : null;
     const works = document.getElementById('home-new-works');
-
     return {
-      shell: viewportBox(shell),
+      column: columnRect,
+      innerWidth,
       dock: viewportBox(
         document.querySelector('[data-testid="figma-floating-dock"]'),
       ),
-      opening: columnBox(document.getElementById('home-opening')),
-      openingHeading: columnBox(heading ?? null),
-      openingAuthor: columnBox(document.getElementById('home-opening-author')),
-      openingWork: columnBox(document.getElementById('home-opening-work')),
-      newWorks: columnBox(works),
-      newWorksCard: columnBox(
+      newWorks: viewportBox(works),
+      newWorksCard: viewportBox(
         works?.querySelector('a[href^="/product/"]') ?? null,
       ),
     };

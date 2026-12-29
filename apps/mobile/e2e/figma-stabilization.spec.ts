@@ -21,22 +21,22 @@ test('Works sort, URL, and back stay server-owned', async ({
   page,
 }) => {
   await page.goto('/works');
-  const workLinks = page.locator('a[href^="/product/"]');
+  const workLinks = page.getByTestId('explore-scroll').filter({ visible: true }).locator('a[href^="/product/"]');
   await expect(workLinks.first()).toBeVisible();
   await expectNoHorizontalOverflow(page);
 
   await page.getByRole('button', { name: 'Сортировка' }).click();
   await page.getByRole('radio', { name: 'Сначала старые' }).click();
   await page.getByRole('button', { name: 'Применить' }).click();
-  await expect(page).toHaveURL(/\/works\?.*sort=oldest/);
+  await expect(page).toHaveURL(/\/explore\?section=works&sort=oldest$/);
   await page.goto('/authors');
   await page.goBack();
-  await expect(page).toHaveURL(/\/works\?.*sort=oldest/);
+  await expect(page).toHaveURL(/\/explore\?section=works&sort=oldest$/);
 
   await page.getByRole('button', { name: 'Сортировка' }).click();
   await page.getByRole('radio', { name: 'Сначала новые' }).click();
   await page.getByRole('button', { name: 'Применить' }).click();
-  await expect(page).toHaveURL(/\/works(?:\?sort=newest)?$/);
+  await expect(page).toHaveURL(/\/explore\?section=works(?:&sort=newest)?$/);
 
   await page.screenshot({
     path: resolve(artifactDir, `${engine(page)}-works-sort-390.png`),
@@ -53,12 +53,12 @@ test('Authors date-added label, URL, and back stay server-owned', async ({
   await expect(page.getByRole('radio', { name: 'По активности' })).toHaveCount(0);
   await page.getByRole('radio', { name: 'По имени' }).click();
   await page.getByRole('button', { name: 'Применить' }).click();
-  await expect(page).toHaveURL(/\/authors\?.*sort=name/);
+  await expect(page).toHaveURL(/\/explore\?section=authors&sort=name$/);
   await page.goto('/works');
   await page.goBack();
-  await expect(page).toHaveURL(/\/authors\?.*sort=name/);
+  await expect(page).toHaveURL(/\/explore\?section=authors&sort=name$/);
 
-  const authorLinks = page.locator('a[href^="/seller/"]');
+  const authorLinks = page.getByTestId('explore-scroll').filter({ visible: true }).locator('a[href^="/seller/"]');
   await expect(authorLinks.first()).toBeVisible();
   await expectNoHorizontalOverflow(page);
   await page.screenshot({
@@ -67,7 +67,7 @@ test('Authors date-added label, URL, and back stay server-owned', async ({
   });
 });
 
-test('Search overlay results, empty, and inline error', async ({
+test('Explore search results, empty, and inline error', async ({
   page,
   request,
 }) => {
@@ -79,9 +79,10 @@ test('Search overlay results, empty, and inline error', async ({
 
   await page.goto('/');
   await page.getByTestId('figma-floating-dock').getByLabel('Поиск').click();
-  const overlay = page.getByTestId('search-overlay');
-  await expect(overlay).toBeVisible();
-  await overlay.getByRole('tab', { name: 'Работы' }).click();
+  const results = page.getByTestId('explore-scroll').filter({ visible: true });
+  const query = page.getByRole('textbox', { name: 'Поиск', exact: true });
+  await expect(query).toBeFocused();
+  await page.getByRole('tab', { name: 'Работы', exact: true }).click();
   const typed = page.waitForResponse((response) => {
     const url = new URL(response.url());
     return (
@@ -90,17 +91,17 @@ test('Search overlay results, empty, and inline error', async ({
       response.ok()
     );
   });
-  await overlay.getByTestId('search-overlay-query').fill(title);
+  await query.fill(title);
   await typed;
-  await expect(overlay.getByText(title).first()).toBeVisible();
+  await expect(results.getByText(title, { exact: true }).first()).toBeVisible();
   await expect(
-    overlay.getByRole('button', { name: 'Показать ещё работы' }),
+    results.getByRole('button', { name: 'Показать ещё', exact: true }),
   ).toHaveCount(0);
 
-  await overlay.getByTestId('search-overlay-query').fill('no-results-zzzz');
-  await expect(overlay.getByText('Работы не найдены', { exact: true })).toBeVisible();
+  await query.fill('no-results-zzzz');
+  await expect(results.getByText('Ничего не найдено', { exact: true })).toBeVisible();
 
-  await overlay.getByRole('button', { name: 'Закрыть поиск' }).click();
+  await page.getByRole('button', { name: 'Закрыть поиск', exact: true }).click();
   await page.route('**/api/works?**', (route) =>
     route.fulfill({
       status: 500,
@@ -108,9 +109,9 @@ test('Search overlay results, empty, and inline error', async ({
       body: JSON.stringify({ error: 'test failure' }),
     }),
   );
-  await page.getByTestId('figma-floating-dock').getByLabel('Поиск').click();
-  const failed = page.getByTestId('search-overlay');
-  await failed.getByRole('tab', { name: 'Работы' }).click();
+  await page.getByRole('button', { name: 'Открыть поиск', exact: true }).click();
+  await query.fill('failure-zzzz');
+  await expect(results.getByTestId('infrastructure-error-state-inline')).toBeVisible();
   await expect(
     page.getByText('Проверьте соединение и попробуйте ещё раз.', { exact: true }),
   ).toBeVisible();

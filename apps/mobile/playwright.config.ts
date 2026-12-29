@@ -3,9 +3,8 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { defineConfig } from '@playwright/test';
 
-// Maintained mobile-web release gate. Visual 390 Chromium+WebKit coverage
-// is `test:e2e:stabilization`. Auction/Pen specs were deleted with commerce
-// chrome and must not be reintroduced without an explicit ignore reason.
+// Maintained mobile-web browser gate. The focused visual matrix is
+// `test:e2e:stabilization`; retired features are not current visual subjects.
 
 const apiPort = process.env.E2E_API_PORT ?? '3001';
 const webPort = process.env.E2E_WEB_PORT ?? '8081';

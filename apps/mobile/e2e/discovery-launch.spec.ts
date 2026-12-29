@@ -2,6 +2,11 @@ import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { expect, test } from '@playwright/test';
+import {
+  categoryListResponseSchema,
+  portfolioDiscoveryFacetsResponseSchema,
+  portfolioWorksResponseSchema,
+} from '@bidplace/contracts';
 
 import { e2eEvidenceDir } from './support/evidence-dir';
 
@@ -9,18 +14,6 @@ const apiPort = process.env.E2E_API_PORT ?? '3001';
 const apiBaseURL = `http://localhost:${apiPort}`;
 const w1EvidenceDir = '/tmp/w1-fix-shots';
 mkdirSync(w1EvidenceDir, { recursive: true });
-
-type WorksPage = {
-  works: Array<{
-    work: {
-      publicId: string;
-      title: string;
-      categoryId: string;
-      materials: string | null;
-    };
-  }>;
-  pagination: { page: number; limit: number; total: number };
-};
 
 test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -80,17 +73,21 @@ test('Works keeps filters in the URL and restores them after Back', async ({
   page,
   request,
 }) => {
-  const worksResponse = await request.get(`${apiBaseURL}/api/works?limit=100`);
-  const worksPayload = (await worksResponse.json()) as WorksPage;
-  const target = worksPayload.works.find((item) => item.work.materials);
+  // The compact public card intentionally omits materials and the global total.
+  // Choose an actual supported facet, then prove a real work matches it.
+  const facetsResponse = await request.get(`${apiBaseURL}/api/portfolio/facets`);
+  expect(facetsResponse.ok()).toBe(true);
+  const { materials } = portfolioDiscoveryFacetsResponseSchema.parse(await facetsResponse.json());
+  const material = materials[0]!;
+  expect(material).toBeTruthy();
+  const worksResponse = await request.get(`${apiBaseURL}/api/works`, {
+    params: { materials: material, limit: 1 },
+  });
+  const [target] = portfolioWorksResponseSchema.parse(await worksResponse.json()).works;
   expect(target).toBeDefined();
   const categoriesResponse = await request.get(`${apiBaseURL}/api/categories`);
-  const categoriesPayload = (await categoriesResponse.json()) as {
-    categories: Array<{ id: string; name: string }>;
-  };
-  const category = categoriesPayload.categories.find(
-    (item) => item.id === target?.work.categoryId,
-  );
+  const { categories } = categoryListResponseSchema.parse(await categoriesResponse.json());
+  const category = categories.find((item) => item.id === target!.work.categoryId);
   expect(category).toBeDefined();
 
   const firstPageResponse = page.waitForResponse(
@@ -98,14 +95,19 @@ test('Works keeps filters in the URL and restores them after Back', async ({
       new URL(response.url()).pathname === '/api/works' && response.ok(),
   );
   await page.goto('/works');
-  const firstPage = (await (await firstPageResponse).json()) as WorksPage;
+  const firstPage = portfolioWorksResponseSchema.parse(await (await firstPageResponse).json());
   expect(firstPage.pagination.page).toBe(1);
   expect(firstPage.pagination.limit).toBeGreaterThan(0);
-  expect(firstPage.works).toHaveLength(
-    Math.min(firstPage.pagination.limit, firstPage.pagination.total),
-  );
+  expect(firstPage.works.length).toBeGreaterThan(0);
+  expect(firstPage.works.length).toBeLessThanOrEqual(firstPage.pagination.limit);
+  const nextResponse = await request.get(`${apiBaseURL}/api/works`, {
+    params: { limit: firstPage.pagination.limit, page: 2 },
+  });
+  const next = portfolioWorksResponseSchema.parse(await nextResponse.json());
+  expect(next.works.length > 0).toBe(firstPage.pagination.hasMore);
+  if (firstPage.pagination.hasMore) expect(firstPage.works).toHaveLength(firstPage.pagination.limit);
 
-  const workLinks = page.locator('a[href^="/product/"]');
+  const workLinks = page.getByTestId('explore-scroll').filter({ visible: true }).locator('a[href^="/product/"]');
   await expect(workLinks).toHaveCount(firstPage.works.length);
   await expectNoHorizontalOverflow(page);
   const hrefs = await workLinks.evaluateAll((links) =>
@@ -127,14 +129,14 @@ test('Works keeps filters in the URL and restores them after Back', async ({
   await page.getByRole('radio', { name: category!.name }).click();
   await page.getByRole('button', { name: 'Назад' }).click();
   await page.getByRole('button', { name: /^Материал,/ }).click();
-  await page.getByRole('radio', { name: target!.work.materials! }).click();
+  await page.getByRole('radio', { name: material }).click();
   await page.getByRole('button', { name: 'Назад' }).click();
   await page.getByRole('button', { name: 'Применить' }).click();
 
   await expect(page).toHaveURL(
     new RegExp(
       `category=${target!.work.categoryId}.*material=${encodeURIComponent(
-        target!.work.materials!,
+        material,
       )}`,
     ),
   );
@@ -142,12 +144,24 @@ test('Works keeps filters in the URL and restores them after Back', async ({
 
   await page.goto('/authors');
   await page.goBack();
-  await expect(page).toHaveURL(/\/works\?.*category=.*material=/);
+  await expect(page).toHaveURL((url) =>
+    url.pathname === '/explore' && url.searchParams.get('section') === 'works' &&
+    url.searchParams.get('category') === target!.work.categoryId &&
+    url.searchParams.get('material') === material,
+  );
 
-  await page.getByRole('button', { name: /^Фильтры · 2$/ }).click();
+  const activeFilters = page.getByRole('button', { name: 'Фильтры', exact: true });
+  await activeFilters.click();
+  const sheet = page.getByRole('dialog');
+  await sheet.getByRole('button', { name: /^Категория,/ }).click();
+  await expect(sheet.getByRole('radio', { name: category!.name, exact: true })).toBeChecked();
+  await sheet.getByRole('button', { name: 'Назад' }).click();
+  await sheet.getByRole('button', { name: /^Материал,/ }).click();
+  await expect(sheet.getByRole('radio', { name: material, exact: true })).toBeChecked();
+  await sheet.getByRole('button', { name: 'Назад' }).click();
   await page.getByRole('button', { name: 'Сбросить' }).click();
   await page.getByRole('button', { name: 'Применить' }).click();
-  await expect(page).toHaveURL(/\/works(?:\?sort=newest)?$/);
+  await expect(page).toHaveURL(/\/explore\?section=works(?:&sort=newest)?$/);
 });
 
 test('Authors filters and sort are server-backed and URL-owned', async ({
@@ -177,13 +191,20 @@ test('Authors filters and sort are server-backed and URL-owned', async ({
   await page.getByRole('radio', { name: target.city, exact: true }).click();
   await page.getByRole('button', { name: 'Назад' }).click();
   await page.getByRole('button', { name: 'Применить' }).click();
-  await expect(page).toHaveURL(/\/authors\?.*tag=.*city=/);
+  await expect(page).toHaveURL((url) =>
+    url.pathname === '/explore' && url.searchParams.get('section') === 'authors' &&
+    url.searchParams.get('tag') === target.discipline && url.searchParams.get('city') === target.city,
+  );
   await expect(page.getByText(target.fullName).first()).toBeVisible();
 
   await page.getByRole('button', { name: 'Сортировка' }).click();
   await page.getByRole('radio', { name: 'По имени' }).click();
   await page.getByRole('button', { name: 'Применить' }).click();
-  await expect(page).toHaveURL(/\/authors\?.*sort=name/);
+  await expect(page).toHaveURL((url) =>
+    url.pathname === '/explore' && url.searchParams.get('section') === 'authors' &&
+    url.searchParams.get('tag') === target.discipline && url.searchParams.get('city') === target.city &&
+    url.searchParams.get('sort') === 'name',
+  );
   await expectNoHorizontalOverflow(page);
   await page.screenshot({
     path: resolve(e2eEvidenceDir, 'discovery/authors-390.png'),
@@ -191,7 +212,7 @@ test('Authors filters and sort are server-backed and URL-owned', async ({
   });
 });
 
-test('Search overlay live-updates without submit', async ({
+test('Explore search live-updates without submit', async ({
   page,
   request,
 }) => {
@@ -203,10 +224,11 @@ test('Search overlay live-updates without submit', async ({
 
   await page.goto('/');
   await page.getByTestId('figma-floating-dock').getByLabel('Поиск').click();
-  const overlay = page.getByTestId('search-overlay');
-  await expect(overlay).toBeVisible();
-  await expect(page).toHaveURL(/overlay=search/);
-  await overlay.getByRole('tab', { name: 'Работы' }).click();
+  const results = page.getByTestId('explore-scroll').filter({ visible: true });
+  const query = page.getByRole('textbox', { name: 'Поиск', exact: true });
+  await expect(query).toBeFocused();
+  await expect(page).toHaveURL((url) => url.pathname === '/explore' && url.searchParams.get('search') === '1');
+  await page.getByRole('tab', { name: 'Работы', exact: true }).click();
   const typed = page.waitForResponse((response) => {
     const url = new URL(response.url());
     return (
@@ -215,18 +237,18 @@ test('Search overlay live-updates without submit', async ({
       response.ok()
     );
   });
-  await overlay.getByTestId('search-overlay-query').fill(title);
+  await query.fill(title);
   await typed;
-  await expect(overlay.getByText(title).first()).toBeVisible();
+  await expect(results.getByText(title, { exact: true }).first()).toBeVisible();
   await expectNoHorizontalOverflow(page);
   await page.screenshot({
     path: resolve(e2eEvidenceDir, 'discovery/search-390.png'),
     fullPage: true,
   });
 
-  await overlay.getByTestId('search-overlay-query').fill('no-results-zzzz');
+  await query.fill('no-results-zzzz');
   await expect(
-    overlay.getByText('Работы не найдены', { exact: true }),
+    results.getByText('Ничего не найдено', { exact: true }),
   ).toBeVisible();
 });
 

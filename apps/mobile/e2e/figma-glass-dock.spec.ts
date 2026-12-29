@@ -1,7 +1,9 @@
+import {
+  homeBackdropPayload,
+  homeWorkImageId as imageId,
+} from './support/home-fixtures';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { installAccountPresentation } from './support/account-presentation-fixture';
-
-const imageId = '10000000-0000-4000-8000-000000000001';
 
 test('floating dock is one glass capsule with live blur and no icon halo', async ({
   page,
@@ -117,7 +119,10 @@ test('dock glass samples page content without a split search FAB', async ({
     }
   });
   for (let step = 0; step < 8; step += 1) {
-    if (await brandLogo.evaluate((element) => element === document.activeElement)) break;
+    if (
+      await brandLogo.evaluate((element) => element === document.activeElement)
+    )
+      break;
     await page.keyboard.press('Tab');
   }
   await expect(brandLogo).toBeFocused();
@@ -137,7 +142,10 @@ test('dock glass samples page content without a split search FAB', async ({
     );
   });
   for (let step = 0; step < 32; step += 1) {
-    if (await dockHome.evaluate((element) => element === document.activeElement)) break;
+    if (
+      await dockHome.evaluate((element) => element === document.activeElement)
+    )
+      break;
     await page.keyboard.press('Tab');
   }
   await expect(dockHome).toBeFocused();
@@ -196,9 +204,13 @@ async function readDockChrome(dock: Locator) {
         'none',
       backdropFilter:
         backdropStyle?.backdropFilter ||
-        (backdropStyle as CSSStyleDeclaration & {
-          webkitBackdropFilter?: string;
-        } | null)?.webkitBackdropFilter ||
+        (
+          backdropStyle as
+            | (CSSStyleDeclaration & {
+                webkitBackdropFilter?: string;
+              })
+            | null
+        )?.webkitBackdropFilter ||
         'none',
       backdropBackground: backdropStyle?.backgroundColor ?? '',
       backdropChildCount: backdrop?.childElementCount ?? -1,
@@ -264,57 +276,7 @@ async function mockPortfolioHome(page: Page) {
   await page.route('**/api/portfolio/home', async (route) => {
     await route.fulfill({
       status: 200,
-      json: {
-        curatorSelection: null,
-        newWorks: [
-          {
-            work: {
-              id: '10000000-0000-4000-8000-000000000002',
-              publicId: 'ABCDEFGHIJK',
-              title: 'Работа с живым фоном',
-              story: null,
-              categoryId: '10000000-0000-4000-8000-000000000003',
-              technique: null,
-              materials: null,
-              dimensions: null,
-              year: 2026,
-              uniqueness: null,
-              images: [
-                {
-                  id: imageId,
-                  position: 0,
-                  url: `/api/images/${imageId}`,
-                  mimeType: 'image/svg+xml',
-                  byteLength: 1,
-                  checksum: 'a'.repeat(64),
-                  width: 264,
-                  height: 352,
-                },
-              ],
-              publishedAt: '2026-09-10T00:00:00.000Z',
-              sharePath: '/works/ABCDEFGHIJK',
-            },
-            author: {
-              id: '10000000-0000-4000-8000-000000000004',
-              slug: 'test-author',
-              fullName: 'Тестовый автор',
-              country: 'Беларусь',
-              city: 'Минск',
-              discipline: 'Живопись',
-              practice: null,
-              biography: null,
-              profilePhotoUrl: '/api/sellers/test-author/photo',
-              telegramUrl: null,
-              instagramUrl: null,
-              websiteUrl: null,
-              shortDescription: 'Описание автора',
-              achievements: [],
-              sharePath: '/authors/test-author',
-            },
-          },
-        ],
-        newAuthors: [],
-      },
+      json: homeBackdropPayload({ includeAuthor: false }),
     });
   });
   await page.route(`**/api/images/${imageId}`, async (route) => {
@@ -326,8 +288,9 @@ async function mockPortfolioHome(page: Page) {
   });
 }
 
-
-test('dock fills Home and Profile and matches active Search weight to Add through navigation history', async ({ page }) => {
+test('dock fills Home and Profile and matches active Search weight to Add through navigation history', async ({
+  page,
+}) => {
   await installAccountPresentation(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
@@ -338,13 +301,27 @@ test('dock fills Home and Profile and matches active Search weight to Add throug
     for (const label of labels) {
       const item = dock.getByLabel(label, { exact: true });
       const icon = item.locator('svg');
-      await expect(icon).toHaveAttribute('fill', label === selected && label !== 'Поиск' ? '#2A2A2A' : 'none');
+      await expect(icon).toHaveAttribute(
+        'fill',
+        label === selected && label !== 'Поиск' ? '#2A2A2A' : 'none',
+      );
       await expect(icon).toHaveAttribute('width', '24');
       await expect(icon).toHaveAttribute('height', '24');
     }
-    const searchStroke = await dock.getByLabel('Поиск', { exact: true }).locator('svg path').first().getAttribute('stroke-width');
-    const plusStroke = await dock.getByLabel('Добавить', { exact: true }).locator('svg path').first().getAttribute('stroke-width');
-    expect(Number(searchStroke)).toBeCloseTo(selected === 'Поиск' ? 2.5 : 1.3, 8);
+    const searchStroke = await dock
+      .getByLabel('Поиск', { exact: true })
+      .locator('svg path')
+      .first()
+      .getAttribute('stroke-width');
+    const plusStroke = await dock
+      .getByLabel('Добавить', { exact: true })
+      .locator('svg path')
+      .first()
+      .getAttribute('stroke-width');
+    expect(Number(searchStroke)).toBeCloseTo(
+      selected === 'Поиск' ? 2.5 : 1.3,
+      8,
+    );
     expect(Number(plusStroke)).toBeCloseTo(1.6, 8);
     if (selected === 'Поиск') {
       expect(Number(searchStroke)).toBeGreaterThan(Number(plusStroke));
@@ -357,21 +334,38 @@ test('dock fills Home and Profile and matches active Search weight to Add throug
   await expectSelected('Главная');
   const pressWeight = async (label: string) => {
     const item = dock.getByLabel(label, { exact: true });
-    await item.evaluate((element) => element.addEventListener('click', (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-    }, { capture: true, once: true }));
+    await item.evaluate((element) =>
+      element.addEventListener(
+        'click',
+        (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+        },
+        { capture: true, once: true },
+      ),
+    );
     const box = (await item.boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
-    await expect.poll(async () => Number(await item.locator('svg path').first().getAttribute('stroke-width'))).toBeCloseTo(2.5, 8);
-    const stroke = Number(await item.locator('svg path').first().getAttribute('stroke-width'));
+    await expect
+      .poll(async () =>
+        Number(
+          await item.locator('svg path').first().getAttribute('stroke-width'),
+        ),
+      )
+      .toBeCloseTo(2.5, 8);
+    const stroke = Number(
+      await item.locator('svg path').first().getAttribute('stroke-width'),
+    );
     await page.mouse.up();
     return stroke;
   };
   expect(await pressWeight('Поиск')).toBe(await pressWeight('Добавить'));
   await expectSelected('Главная');
-  await expect(dock.getByLabel('Главная', { exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(dock.getByLabel('Главная', { exact: true })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
   await dock.getByLabel('Поиск', { exact: true }).click();
   await expect(page).toHaveURL(/\/explore\?/);
   await expectSelected('Поиск');
@@ -393,7 +387,10 @@ test('dock fills Home and Profile and matches active Search weight to Add throug
   await page.reload();
   await expectSelected('Профиль');
   await dock.screenshot({ path: '/private/tmp/bidplace-dock-profile.png' });
-  await expect(dock.getByLabel('Профиль', { exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(dock.getByLabel('Профиль', { exact: true })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await dock.getByLabel('Главная', { exact: true }).click();
   await expectSelected('Главная');
