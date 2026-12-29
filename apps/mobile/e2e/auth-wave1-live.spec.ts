@@ -30,11 +30,18 @@ test('verified registration, session, password recovery and email-code login', a
     return user.id as string;
   }
 
+  async function expectSettings() {
+    await expect(page).toHaveURL('/account/settings');
+    await expect(page.getByText('Настройки', { exact: true }).filter({ visible: true })).toBeVisible();
+  }
+
   async function logout() {
-    await page.goto('/account/settings');
+    // Do not hard-reload a settings view that the login flow has just mounted.
+    if (new URL(page.url()).pathname !== '/account/settings') await page.goto('/account/settings');
+    await expectSettings();
     const button = page.getByRole('button', { name: 'Выйти', exact: true });
-    await expect(button).toBeVisible();
-    await button.click();
+    const [response] = await Promise.all([postResponse(page, '/api/auth/logout'), button.click()]);
+    expect(response.status()).toBe(201);
     await expect.poll(async () => (
       await context.request.get(`${e2eApiBaseURL}/api/auth/me`)
     ).status()).toBe(401);
@@ -47,6 +54,7 @@ test('verified registration, session, password recovery and email-code login', a
     const response = postResponse(page, '/api/auth/login');
     await page.getByRole('button', { name: 'Войти', exact: true }).click();
     expect((await response).status()).toBe(expectedStatus);
+    if (expectedStatus === 201) await expectSettings();
   }
 
   await test.step('Register with the current legal documents and a delivered email proof', async () => {
