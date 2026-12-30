@@ -721,6 +721,62 @@ describe('MVP media with real PostgreSQL and local object storage', () => {
     for (const object of objects)
       expect(await store.head('PUBLIC', object.objectKey)).toBeNull();
   }, 60_000);
+  it('accepts cache-busting media retries without changing bytes, selection, or visibility', async () => {
+    const { work, actor } = await seed();
+    const id = uploaded(
+      await images.upload(
+        actor,
+        uploadInput(work.id, 0, 'media-transport'),
+        await file('red'),
+      ),
+    ).id;
+    const guest = new HttpTestClient(http.baseUrl);
+    const imagePath = `/images/${id}`;
+    expect((await guest.get(imagePath)).status).toBe(404);
+    expect((await guest.get(imagePath + '?media_retry=1')).status).toBe(404);
+    expect(
+      (await guest.get(imagePath + '?source=true&media_retry=4')).status,
+    ).toBe(404);
+
+    await publishWork(work.id);
+    await drain();
+    const asset = await prisma.mediaAsset.findUniqueOrThrow({ where: { id } });
+    const publicPath = `${imagePath}?variant=PREVIEW&generation=${asset.generation}`;
+    const original = await guest.get(publicPath);
+    expect(original.status).toBe(200);
+    expect(original.headers.get('Content-Type')).toBe('image/webp');
+    expect(original.headers.get('Cache-Control')).toBe('private, no-store');
+    const originalBytes = Buffer.from(await original.arrayBuffer());
+    expect(originalBytes.length).toBeGreaterThan(0);
+    for (const retry of ['1', '2', '3', '4', '2147483647']) {
+      const retried = await guest.get(publicPath + `&media_retry=${retry}`);
+      expect(retried.status).toBe(200);
+      expect(retried.headers.get('Content-Type')).toBe('image/webp');
+      expect(retried.headers.get('Cache-Control')).toBe('private, no-store');
+      expect(Buffer.from(await retried.arrayBuffer())).toEqual(originalBytes);
+    }
+    for (const query of [
+      'media_retry=0',
+      'media_retry=-1',
+      'media_retry=1.5',
+      'media_retry=2147483648',
+      'media_retry=1&media_retry=2',
+      'media_retry=1&arbitrary=1',
+      'arbitrary=1',
+      'media_retry=1&source=true',
+    ]) {
+      expect((await guest.get(publicPath + '&' + query)).status).toBe(400);
+    }
+    expect(
+      (await guest.get(imagePath + '?source=true&media_retry=1')).status,
+    ).toBe(404);
+    await hideWork(work.id);
+    expect((await guest.get(publicPath + '&media_retry=1')).status).toBe(404);
+    await drain();
+    expect((await guest.get(publicPath)).status).toBe(404);
+    expect((await guest.get(publicPath + '&media_retry=4')).status).toBe(404);
+  });
+
   it('uses the real upload route, rejects malformed or anonymous input, and retains only exact receipt preview access', async () => {
     const { work, actor, user, author } = await seed();
     const password = 'MediaSyntheticPassword42';
