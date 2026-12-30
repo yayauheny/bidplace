@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { legalFixtureFs } from '../../../apps/api/test/support/legal-fixture-fs.ts';
 import { writeSyntheticLegalPack } from '../../../apps/api/test/support/synthetic-legal.ts';
+import { installMediaFixtureTransport } from './media-fixture-transport.mjs';
 import {
   assertDisposableDatabase,
   createMaintenanceDatabaseUrl,
@@ -66,3 +67,73 @@ try {
 } finally {
   fs.rmSync(scratch, { recursive: true, force: true });
 }
+
+const calls = [];
+const local = Object.fromEntries(
+  ['get', 'head', 'put', 'delete'].map((method) => [
+    method,
+    async (...args) => {
+      calls.push([method, ...args]);
+      return args[1];
+    },
+  ]),
+);
+const remote = Object.fromEntries(
+  ['get', 'head', 'put', 'delete'].map((method) => [
+    method,
+    () => {
+      throw Error('A media operation escaped the fixture');
+    },
+  ]),
+);
+let created = false;
+const factory = (url) => {
+  assert.equal(url, approved);
+  created = true;
+  return local;
+};
+assert.throws(() =>
+  installMediaFixtureTransport(approved, remote, factory, 'production'),
+);
+assert.throws(() =>
+  installMediaFixtureTransport(
+    approved.replace('127.0.0.1', 'db.example.invalid'),
+    remote,
+    factory,
+    'test',
+  ),
+);
+assert.equal(created, false);
+const transport = installMediaFixtureTransport(
+  approved,
+  remote,
+  factory,
+  'test',
+);
+const signal = new AbortController().signal;
+const value = { bytes: Buffer.from('synthetic'), mimeType: 'image/webp' };
+const identity = {
+  sha256: 'synthetic',
+  byteLength: value.bytes.length,
+  mimeType: value.mimeType,
+};
+assert.equal(await remote.get('PRIVATE', 'seed', signal), 'seed');
+assert.equal(await remote.head('PRIVATE', 'seed', signal), 'seed');
+await remote.put('PRIVATE', 'seed', value, identity, signal);
+await remote.delete('PRIVATE', 'seed', signal);
+transport.failPublic(true);
+await assert.rejects(
+  () => remote.put('PUBLIC', 'public', value, identity, signal),
+  /Test provider outage/,
+);
+transport.failPublic(false);
+await remote.put('PUBLIC', 'public', value, identity, signal);
+assert.equal(await transport.readPublic('public'), 'public');
+assert.deepEqual(calls, [
+  ['get', 'PRIVATE', 'seed', signal],
+  ['head', 'PRIVATE', 'seed', signal],
+  ['put', 'PRIVATE', 'seed', value, identity, signal],
+  ['delete', 'PRIVATE', 'seed', signal],
+  ['put', 'PUBLIC', 'public', value, identity, signal],
+  ['get', 'PUBLIC', 'public'],
+]);
