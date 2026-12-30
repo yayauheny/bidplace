@@ -1506,6 +1506,12 @@ test('registration email stays centered with one inline legal confirmation', asy
 });
 
 test('registration waits for published document versions and preserves entered email', async ({ page }) => {
+  const registrationPosts: string[] = [];
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (request.method() === 'POST' && path.startsWith('/api/auth/register'))
+      registrationPosts.push(path);
+  });
   await page.route('**/api/auth/legal', (route) =>
     route.fulfill({ status: 503, json: { message: 'legal not published' } }),
   );
@@ -1518,6 +1524,10 @@ test('registration waits for published document versions and preserves entered e
   await expect(next).toBeDisabled();
   await expect(consent).toBeDisabled();
   await email.fill('layout@example.com');
+  await expect(next).toBeDisabled();
+  await next.click({ force: true });
+  await expect(email).toBeVisible();
+  expect(registrationPosts).toEqual([]);
   await page.getByRole('link', { name: 'пользовательское соглашение', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Юридический документ', exact: true });
   await expect(dialog.getByText('Не удалось открыть документ. Попробуйте позже.', { exact: true })).toBeVisible();
@@ -1526,11 +1536,17 @@ test('registration waits for published document versions and preserves entered e
   await expect(consent).not.toBeChecked();
   await page.unroute('**/api/auth/legal');
   await installLegalDocumentsFixture(page);
+  const legal = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === '/api/auth/legal' && response.ok(),
+  );
   await page.getByRole('button', { name: 'Загрузить условия ещё раз' }).click();
+  await legal;
   await expect(consent).toBeEnabled();
+  await expect(consent).not.toBeChecked();
   await consent.check();
   await next.click();
   await expect(page.getByText('Выберите имя пользователя', { exact: true })).toBeVisible();
+  expect(registrationPosts).toEqual([]);
 });
 
 test('invisible registration at 390 preserves values on proof failure and retries on submit', async ({ page }) => {

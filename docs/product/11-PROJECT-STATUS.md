@@ -5,6 +5,21 @@
 [план запуска](../launch/README.md). Прежние записи о реализации и проверках ниже
 сохранены как история до DB-first, не подтверждение новой схемы или green сборки.
 
+## 2026-12-31 — Error and registration browser coverage
+
+**Implemented:** six `figma-error-state.spec.ts` scenarios check a single
+visible and accessible retry state across mounted routes, unaltered brand
+geometry/keyboard behavior, protected account recovery and active Explore
+inline recovery. The guarded local E2E API reuses the synthetic legal pack
+in a temporary directory, redirects only the packaged legal reads and
+runs the real version/digest checks. Real registration verifies current
+versions, explicit confirmations and email proof; the unavailable-documents
+case still denies progression and preserves the entered email. All 18
+selected Chromium/WebKit cases passed without skips/retries. The registration
+version accepts both published edition kinds; six default rechecks and two
+caller-owned commerce registrations passed. No production legal files/runtime
+changed; actual publication and remaining browser gate are still unverified.
+
 ## 2026-12-31 — Explore browser contracts
 
 **Implemented:** `catalog-pagination.spec.ts` now owns both filtered catalog

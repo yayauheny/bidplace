@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
+import { legalDocumentsResponseSchema } from '@bidplace/contracts';
 
 import {
   AUTH_RECOVERY_ACCEPTED_COPY,
@@ -67,7 +68,12 @@ test('registration proves email, creates a session and unlocks the author profil
     registrations += 1;
     await route.continue();
   });
+  const legalResponse = page.waitForResponse(
+    (response) => response.url() === `${e2eApiBaseURL}/api/auth/legal` && response.ok(),
+  );
   await page.goto('/register?redirectTo=/profile');
+  const legal = legalDocumentsResponseSchema.parse(await (await legalResponse).json());
+  expect(legal.version).toMatch(/^(portfolio|commerce)-legal-\d{4}-\d{2}-\d{2}\+[a-f0-9]{32}$/);
   const emailField = page.getByRole('textbox', { name: 'Электронная почта', exact: true });
   await emailField.fill(email);
   const consent = page.getByRole('checkbox', { name: /принимаю/ });
@@ -100,7 +106,14 @@ test('registration proves email, creates a session and unlocks the author profil
     .fill('registration-password-123');
   await expectPasswordVisibility(page.getByLabel('Введите пароль', { exact: true }));
   await expectPasswordVisibility(page.getByLabel('Подтвердите пароль', { exact: true }));
-  expect((await finishRegistrationEmailProof(page, email)).status()).toBe(201);
+  const registered = await finishRegistrationEmailProof(page, email);
+  expect(registered.status()).toBe(201);
+  expect(registered.request().postDataJSON().legal).toEqual({
+    agreement: { confirmed: true, version: legal.version },
+    privacy: { confirmed: true, version: legal.version },
+    dataConsent: { confirmed: true, version: legal.version },
+    age18Confirmed: true,
+  });
   await expectProfilePath(page);
   expect(registrations).toBe(1);
   expect(counts.send).toBe(0);
