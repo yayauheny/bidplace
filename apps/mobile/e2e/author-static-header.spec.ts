@@ -438,6 +438,7 @@ test.describe('shared public desktop navigation', () => {
     expect(await avatar!.evaluate(node => node.isConnected)).toBe(true);
     await nav.getByRole('button', { name: 'Создать', exact: true }).click();
     await expect(page.getByRole('dialog')).toBeVisible();
+    expect(new URL(page.url()).searchParams.get('redirectTo')).toBe('/products/new?entry=create');
     await page.keyboard.press('Escape');
     await expect(page).toHaveURL(/\/seller\/desktop-focus$/);
     await expect(nav.getByRole('button', { name: 'Создать', exact: true })).toBeFocused();

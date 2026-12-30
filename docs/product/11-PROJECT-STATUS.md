@@ -5,6 +5,10 @@
 [план запуска](../launch/README.md). Прежние записи о реализации и проверках ниже
 сохранены как история до DB-first, не подтверждение новой схемы или green сборки.
 
+## 2026-12-30 — Guest Create cancellation
+
+**Implemented:** closing login opened by a guest from a public author page returns to that mounted page. The protected Create destination is used only after successful login. Direct Create login without a public opener still closes to Home. See `AuthViewport`, `auth-focus-restore` and `author-static-header`.
+
 ## 2026-12-30 — Photo browser gate
 
 **Implemented:** the wrong-root photo collection is replaced by the dedicated

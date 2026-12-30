@@ -221,6 +221,16 @@ export function AuthViewport(props: AuthViewportProps) {
       window.history.go(-traversal.delta);
       return;
     }
+    // The target after login can be private (for example Create). On cancel,
+    // pop the auth group to its mounted public origin, not to that target.
+    const parent = navigation.getParent();
+    if (!left && parent) {
+      const { routes, index } = parent.getState();
+      if (routes[index]?.name === '(auth)' && routes[index - 1]?.name === '(public)') {
+        parent.goBack();
+        return;
+      }
+    }
     router.dismissTo(
       (left ? authBrowserLeaveTarget(left) : destination) as Href,
     );

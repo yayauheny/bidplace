@@ -5,6 +5,10 @@
 Полный прежний журнал, включая ограничения ранних экранов:
 история.
 
+## 2026-12-30 — Auth cancellation on a public page
+
+`AuthViewport` restores the public page underneath guest Create instead of replacing it with Home (DEC-122). Desktop navigation and footer retain their original keyboard opener; no layout or visual contract changed.
+
 ## 2026-12-30 — Account settings header
 
 At mobile widths 375/390, the main settings header uses the two plain 28px icon

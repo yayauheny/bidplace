@@ -116,6 +116,14 @@ test('dirty exit-confirm cancel returns focus into the form', async ({
   ).toHaveCount(0);
 });
 
+test('closing a direct Create login has no public opener and returns Home', async ({ page }) => {
+  await page.goto('/login?redirectTo=%2Fproducts%2Fnew%3Fentry%3Dcreate');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByTestId('home-scroll')).toBeVisible();
+});
+
 test('registration close returns to its public origin and preserves the dirty guard', async ({
   page,
 }) => {
