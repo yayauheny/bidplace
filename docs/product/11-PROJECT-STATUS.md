@@ -5,6 +5,18 @@
 [план запуска](../launch/README.md). Прежние записи о реализации и проверках ниже
 сохранены как история до DB-first, не подтверждение новой схемы или green сборки.
 
+## 2026-12-31 — Explore browser contracts
+
+**Implemented:** `catalog-pagination.spec.ts` now owns both filtered catalog
+and Search pagination, with all four real entry scenarios retained. Each
+validates both API pages against ordered fixture identities, `hasMore` and
+visible results; Back restores both pages and scroll in Works. The obsolete
+`total` expectation and duplicate test file are removed. `explore.spec.ts`
+checks the shared query with section-local filters/sort, and the hover check
+uses the active tabpanel rather than an inactive Home card. Chromium and
+WebKit passed all 12 affected cases, no skips/retries. Runtime unchanged;
+the remaining wider browser matrix is still under verification.
+
 ## 2026-12-30 — Photo browser gate
 
 **Implemented:** the wrong-root photo collection is replaced by the dedicated

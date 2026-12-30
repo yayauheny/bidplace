@@ -199,7 +199,7 @@ test('auth forms fit 390 without overflow', async ({ page }) => {
 
 test('card hover and focus keep geometry', async ({ page }) => {
   await page.goto('/works');
-  const card = page.locator('a[href^="/product/"]').first();
+  const card = page.getByRole('tabpanel').locator('a[href^="/product/"]').first();
   await expect(card).toBeVisible();
   const idleBox = await card.boundingBox();
   await card.hover();

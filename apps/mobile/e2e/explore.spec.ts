@@ -64,21 +64,24 @@ test('legacy links preserve relevant filters, active query and reload state', as
   await expect(header(page)).toBeVisible();
 });
 
-test('sections retain independent drafts and categories have no filter toolbar', async ({
+test('sections share search text, keep their own filters and sort, and categories have no filter toolbar', async ({
   page,
 }) => {
   await page.goto(
     '/explore?section=works&search=1&q=glass&material=Glass&sort=oldest',
   );
   await page.getByRole('tab', { name: 'Авторы', exact: true }).click();
-  await expect(query(page)).toHaveValue('');
+  await expect(query(page)).toHaveValue('glass');
+  await expect(page).not.toHaveURL(/material=|sort=oldest/);
   await query(page).fill('maker');
   await page.getByRole('tab', { name: 'Категории', exact: true }).click();
+  await expect(query(page)).toHaveValue('maker');
   await expect(page.getByRole('button', { name: 'Сортировка' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Фильтры' })).toHaveCount(0);
   await page.getByRole('tab', { name: 'Работы', exact: true }).click();
-  await expect(query(page)).toHaveValue('glass');
+  await expect(query(page)).toHaveValue('maker');
   await expect(page).toHaveURL(/material=Glass/);
+  await expect(page).toHaveURL(/sort=oldest/);
   await page.getByRole('tab', { name: 'Авторы', exact: true }).click();
   await expect(query(page)).toHaveValue('maker');
 });
