@@ -5,6 +5,15 @@
 [план запуска](../launch/README.md). Прежние записи о реализации и проверках ниже
 сохранены как история до DB-first, не подтверждение новой схемы или green сборки.
 
+## 2026-12-31 — Login return-page browser contracts
+
+**Implemented:** the login sheet checks a real approved public author, not
+an obsolete seed slug. Backdrop, Escape, keyboard close, swipe and desktop
+close return to that author; the exact route, identity, keyboard focus,
+responsive geometry and form error/value checks are retained. The complete
+login file passed 8/8 Chromium and WebKit without skips/retries. Runtime
+unchanged; the wider browser matrix is still under verification.
+
 ## 2026-12-31 — Media retry and local draft recovery
 
 **Implemented:** image reads accept a bounded positive `media_retry` cache-busting counter without forwarding it to image selection or authorization. Unknown/malformed queries still fail; private, hidden and revoked media remain denied. Local draft restore now has causal browser coverage of rejected saving, restored content and a single successful write with unchanged identity. Verified 12/12 dual-engine browser, 78/78 focused units and 7/7 local media integration checks; live R2/CDN remains separate.
