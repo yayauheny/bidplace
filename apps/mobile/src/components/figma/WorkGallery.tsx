@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
+  Platform,
   ScrollView,
   View,
   type StyleProp,
@@ -73,6 +74,14 @@ export function WorkGallery({
     setActive(page);
     scroll.current?.scrollTo({ x: width * page, animated: !reduced });
   };
+  const syncActivePage = (offset: number, pageWidth: number) => {
+    if (pageWidth <= 0) return;
+    const page = Math.max(
+      0,
+      Math.min(images.length - 1, Math.round(offset / pageWidth)),
+    );
+    setActive((current) => (current === page ? current : page));
+  };
   const showArrows = images.length > 1 && workGalleryShowsArrows(width);
   return (
     <View
@@ -97,17 +106,19 @@ export function WorkGallery({
           horizontal
           pagingEnabled
           showsHorizontalScrollIndicator={false}
-          onMomentumScrollEnd={(event) =>
-            width > 0 &&
-            setActive(
-              Math.max(
-                0,
-                Math.min(
-                  images.length - 1,
-                  Math.round(event.nativeEvent.contentOffset.x / width),
-                ),
-              ),
-            )
+          // React Native Web reports scroll start/end through onScroll rather
+          // than the native momentum-end event. Measure its actual scrollport.
+          onScroll={
+            Platform.OS === 'web'
+              ? ({ nativeEvent }) =>
+                  syncActivePage(
+                    nativeEvent.contentOffset.x,
+                    nativeEvent.layoutMeasurement.width,
+                  )
+              : undefined
+          }
+          onMomentumScrollEnd={({ nativeEvent }) =>
+            syncActivePage(nativeEvent.contentOffset.x, width)
           }
         >
           {images.map((image, index) => (
