@@ -4,6 +4,10 @@ const { defineConfig } = require('@playwright/test');
 module.exports = defineConfig({
   testDir: __dirname,
   testMatch: 'photo-pipeline.spec.cjs',
+  projects: [
+    { name: 'chromium', use: { browserName: 'chromium' } },
+    { name: 'webkit', use: { browserName: 'webkit' } },
+  ],
   workers: 1,
   timeout: 90_000,
   expect: { timeout: 15_000 },
@@ -16,7 +20,7 @@ module.exports = defineConfig({
     command: 'pnpm exec expo start --web --port 8182',
     cwd: path.resolve(__dirname, '../..'),
     env: {
-      ...process.env,
+      EXPO_NO_DOTENV: '1',
       CI: '1',
       EXPO_NO_TYPESCRIPT_SETUP: '1',
       EXPO_ROUTER_APP_ROOT: './e2e/photo-harness/app',

@@ -21,6 +21,7 @@ export default defineConfig({
   // Current commerce uses playwright.auth-abuse.config.ts: guarded random local schemas, no reset.
   // Live sheet acceptance uses an already running seeded dev server.
   testIgnore: [
+    '**/photo-harness/**', // Separate Expo app root; owned by its Playwright config.
     '**/commerce-wave3-live.spec.ts',
     '**/commerce-wave3-admin-live.spec.ts',
     '**/work-media-lifecycle.spec.ts',

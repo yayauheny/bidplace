@@ -163,6 +163,7 @@ test('manual browser checks and release gate run the same current journeys on th
   assert.match(job, /workflow_call:/);
   assert.match(job, /ref: \$\{\{ github\.sha \}\}/);
   assert.match(job, /run: pnpm test:browser:current/);
+  assert.match(job, /playwright test --config=e2e\/photo-harness\/playwright\.config\.cjs/);
   assert.match(job, /127\.0\.0\.1:55434\/bidplace_browser_test/);
 });
 
