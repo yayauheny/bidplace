@@ -5,6 +5,19 @@
 [план запуска](../launch/README.md). Прежние записи о реализации и проверках ниже
 сохранены как история до DB-first, не подтверждение новой схемы или green сборки.
 
+## 2026-12-31 — Work photo editor return focus
+
+**Implemented:** a cancelled editor of an existing Work photo restores focus
+to the remounted edit control for the same asset ID, not to the unrelated Add
+control or a possibly different photo position. Restoration is limited to this
+cancellation and does not take focus from an already focused control. Existing
+avatar/new-photo behavior is unchanged. The real browser media test reproduced
+the missing focus in WebKit; after correction, Escape and keyboard opening
+followed by the explicit Back control restore it in both engines, without a
+content version change or an upload. Subsequent crop confirmation performs
+one replacement with the same CAS provenance. The existing independent gallery
+geometry/reachability case passed 2/2 on Chromium and WebKit.
+
 ## 2026-12-31 — Login return-page browser contracts
 
 **Implemented:** the login sheet checks a real approved public author, not

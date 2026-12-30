@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { randomUUID } from 'expo-crypto';
 import { useQueryClient } from '@tanstack/react-query';
 import { FormProvider } from 'react-hook-form';
@@ -154,6 +154,7 @@ function ProductDraftEditor({
     stepParam,
     capability,
   });
+  const cancelledPhoto = useRef<string | null>(null);
   const productId = routeProductId ?? draftId;
   if (
     categories.isLoading ||
@@ -193,8 +194,32 @@ function ProductDraftEditor({
         pending={busy}
         error={error}
         onConfirm={confirmEditor}
+        cancelFocusTarget={
+          editor.replaceAssetId
+            ? () => {
+                // The gallery is unmounted while editing; resolve the cancelled
+                // session's actual asset, not a possibly different photo position.
+                if (
+                  cancelledPhoto.current !== editor.replaceAssetId ||
+                  typeof document === 'undefined'
+                )
+                  return null;
+                cancelledPhoto.current = null;
+                const target = document.querySelector<HTMLElement>(
+                  `[data-testid="photo-grid"] [data-photo-id="${CSS.escape(editor.replaceAssetId!)}"] [aria-label^="Редактировать фото "]:not([disabled]):not([aria-disabled="true"])`,
+                );
+                return target?.getClientRects().length &&
+                  !target.closest('[inert], [aria-hidden="true"]')
+                  ? target
+                  : null;
+              }
+            : undefined
+        }
         onCancel={() => {
-          if (!busy) setEditor(null);
+          if (!busy) {
+            cancelledPhoto.current = editor.replaceAssetId ?? null;
+            setEditor(null);
+          }
         }}
       />
     );
@@ -302,7 +327,10 @@ function ProductDraftEditor({
               editable={editable}
               busy={busy || Boolean(pendingPhoto)}
               onChooseImage={() => void chooseImage('WORK_PHOTO')}
-              onEdit={editImage}
+              onEdit={(id) => {
+                cancelledPhoto.current = null;
+                editImage(id);
+              }}
               onMove={(id, index) => changeImage('move', id, index)}
               onRemove={(id) => changeImage('remove', id)}
             />
