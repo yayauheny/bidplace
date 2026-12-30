@@ -1,4 +1,8 @@
 import { expect, test } from '@playwright/test';
+import {
+  SESSION_BINDING_HEADER,
+  sellerProfileResponseSchema,
+} from '@bidplace/contracts';
 
 import {
   createAuctionFixture,
@@ -19,6 +23,11 @@ test('four-step creator application validates public links before submit', async
     await page.getByRole('button', { name: 'Загрузить фото' }).click();
     await (await chooser).setFiles('e2e/fixtures/profile-photo.png');
     await page
+      .getByRole('button', { name: 'Установить фото', exact: true })
+      .click();
+    await page.getByRole('button', { name: 'Продолжить', exact: true }).click();
+    await expect(page).toHaveURL(/step=1/);
+    await page
       .getByRole('textbox', { name: 'Имя или название', exact: true })
       .fill('Новый автор');
     // The nickname is the account slug assigned at registration: the application shows it read-only.
@@ -26,7 +35,8 @@ test('four-step creator application validates public links before submit', async
       name: 'Никнейм',
       exact: true,
     });
-    await expect(nickname).not.toHaveValue('');
+    await expect(nickname).toHaveValue(buyer.slug);
+    await expect(nickname).not.toBeEditable();
     const slug = await nickname.inputValue();
     await page.getByRole('button', { name: 'Страна' }).click();
     await page.getByRole('radio', { name: 'Беларусь' }).click();
@@ -35,42 +45,34 @@ test('four-step creator application validates public links before submit', async
       .fill('Минск');
     await page.getByRole('button', { name: 'Продолжить' }).click();
     await expect(page).toHaveURL(/\/profile\?step=2/);
-    await fillControl(
-      page.getByRole('textbox', { name: 'Сайт', exact: true }).last(),
-      'not-a-url',
-    );
+    const website = page.getByRole('textbox', { name: 'Сайт', exact: true });
+    const next = page.getByRole('button', { name: 'Продолжить', exact: true });
+    await fillControl(website, 'not-a-url');
+    await next.click();
+    await expect(page).toHaveURL(/step=2/);
+    await expect(website).toHaveValue('not-a-url');
     await expect(
-      page.getByRole('button', { name: 'Продолжить' }),
-    ).toBeDisabled();
+      page.getByText('Введите HTTPS-ссылку, начиная с https://', {
+        exact: true,
+      }),
+    ).toBeVisible();
     await fillControl(
-      page.getByRole('textbox', { name: 'Telegram', exact: true }).last(),
+      page.getByRole('textbox', { name: 'Telegram', exact: true }),
       `https://t.me/${slug.replaceAll('-', '_')}`,
     );
     await fillControl(
-      page.getByRole('textbox', { name: 'Instagram', exact: true }).last(),
+      page.getByRole('textbox', { name: 'Instagram', exact: true }),
       'https://instagram.com/portfolio_author',
     );
-    await fillControl(
-      page.getByRole('textbox', { name: 'Сайт', exact: true }).last(),
-      `https://example.com/${slug}`,
-    );
+    await fillControl(website, `https://example.com/${slug}`);
     await page.getByRole('button', { name: 'Продолжить' }).click();
     await expect(page).toHaveURL(/\/profile\?step=3/);
     await page
-      .getByRole('textbox', { name: 'Коротко о себе', exact: true })
-      .last()
+      .getByRole('textbox', { name: /Коротко о себе/ })
       .fill('Авторская практика.');
     await page
-      .getByRole('textbox', { name: 'Практика', exact: true })
-      .last()
+      .getByRole('textbox', { name: /Направление/ })
       .fill('Авторская керамика');
-    await page
-      .getByRole('button', { name: 'Выберите основные направления' })
-      .click();
-    await page.getByRole('checkbox', { name: 'Керамика' }).click();
-    await page.getByRole('button', { name: 'Применить' }).click();
-    await page.getByRole('button', { name: 'Продолжить' }).click();
-    await expect(page).toHaveURL(/\/profile\?step=4/);
     const submitted = page.waitForResponse(
       (response) =>
         response.url().endsWith('/api/author/application/submit') &&
@@ -78,16 +80,30 @@ test('four-step creator application validates public links before submit', async
     );
     await page.getByRole('button', { name: 'Сохранить и завершить' }).click();
     expect((await submitted).status()).toBe(201);
-    await expect(
-      page.getByText('На модерации', { exact: true }).last(),
-    ).toBeVisible();
-    const profile = await (
-      await context.request.get(`${e2eApiBaseURL}/api/seller/profile`)
-    ).json();
-    expect(profile.sellerProfile.slug).toBe(slug);
-    expect(profile.sellerProfile.websiteUrl).toBe(
-      `https://example.com/${slug}`,
+    await expect(page.getByText('На модерации', { exact: true })).toBeVisible();
+    const me = await context.request.get(`${e2eApiBaseURL}/api/auth/me`);
+    expect(me.ok()).toBe(true);
+    const binding = me.headers()[SESSION_BINDING_HEADER];
+    expect(binding).toBeTruthy();
+    const response = await context.request.get(
+      `${e2eApiBaseURL}/api/seller/profile`,
+      {
+        headers: { [SESSION_BINDING_HEADER]: binding! },
+      },
     );
+    expect(response.ok()).toBe(true);
+    const { sellerProfile } = sellerProfileResponseSchema.parse(
+      await response.json(),
+    );
+    expect(sellerProfile).toMatchObject({
+      slug,
+      websiteUrl: `https://example.com/${slug}`,
+      telegramUrl: `https://t.me/${slug.replaceAll('-', '_')}`,
+      instagramUrl: 'https://instagram.com/portfolio_author',
+      status: 'PENDING_REVIEW',
+      biography: 'Авторская практика.',
+      discipline: 'Авторская керамика',
+    });
   } finally {
     await context.close();
   }
@@ -103,15 +119,21 @@ test('public creator profile shows only public data and remains responsive', asy
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`/seller/${fixture.sellerProfile.slug}`);
 
-  await expect(page.getByTestId('author-header')).toBeVisible();
+  const author = page.getByTestId('creator-scroll');
+  const panel = author.getByRole('tabpanel');
+  await expect(author.getByTestId('author-header')).toBeVisible();
   await expect(
-    page.getByText(fixture.sellerProfile.fullName, { exact: true }).first(),
+    author
+      .getByTestId('creator-meta')
+      .getByText(fixture.sellerProfile.fullName, { exact: true }),
   ).toBeVisible();
-  await expect(page.getByRole('tab', { name: /Работы/ }).first()).toBeVisible();
-  await expect(page.getByText(fixture.product.title)).toBeVisible();
+  await expect(author.getByRole('tab', { name: /Работы/ })).toBeVisible();
+  await expect(
+    panel.getByText(fixture.product.title, { exact: true }),
+  ).toBeVisible();
   await expect(page.getByLabel('Сайт автора')).toHaveCount(0);
   await expect(
-    page.getByRole('button', { name: 'Поделиться профилем' }),
+    author.getByRole('button', { name: 'Поделиться', exact: true }),
   ).toBeVisible();
 
   await expect(page.locator('body')).not.toContainText(
@@ -122,7 +144,12 @@ test('public creator profile shows only public data and remains responsive', asy
 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(
-    page.getByText(fixture.sellerProfile.fullName, { exact: true }).first(),
+    author.getByRole('button', { name: 'Поделиться профилем', exact: true }),
+  ).toBeVisible();
+  await expect(
+    author
+      .getByTestId('creator-meta')
+      .getByText(fixture.sellerProfile.fullName, { exact: true }),
   ).toBeVisible();
   await expect
     .poll(() =>
@@ -153,14 +180,24 @@ test('approved author can reach editing and sees safe hide confirmation', async 
     await page
       .getByRole('button', { name: `Скрыть работу ${fixture.product.title}` })
       .click();
-    await expect(page.getByText('Скрыть работу?')).toBeVisible();
+    const dialog = page.getByRole('dialog', {
+      name: `Скрыть «${fixture.product.title}»?`,
+      exact: true,
+    });
+    await expect(dialog).toBeVisible();
     await expect(
-      page.getByText(
+      dialog.getByText(
         'Работа исчезнет из публичного профиля и останется доступна в кабинете.',
+        { exact: true },
       ),
     ).toBeVisible();
-    await page.getByRole('button', { name: 'Закрыть окно' }).click();
-    await expect(page.getByText('Скрыть работу?')).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Закрыть окно' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(
+      page
+        .getByTestId('author-content')
+        .getByText(fixture.product.title, { exact: true }),
+    ).toBeVisible();
   } finally {
     await context.close();
   }
