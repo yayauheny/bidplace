@@ -99,13 +99,15 @@ function mount(
           setBlocks((previous) => [...previous, { type, text, key }]);
           return key;
         }}
-        onEditText={(key, text) =>
+        onEditText={(key, text, virtual) =>
           setBlocks((previous) =>
-            previous.map((block) =>
-              block.key === key && block.type !== 'IMAGE'
-                ? { ...block, text }
-                : block,
-            ),
+            virtual && !previous.length
+              ? [{ key, type: 'PARAGRAPH', text }]
+              : previous.map((block) =>
+                  block.key === key && block.type !== 'IMAGE'
+                    ? { ...block, text }
+                    : block,
+                ),
           )
         }
         onEditAlt={() => undefined}
@@ -158,6 +160,18 @@ describe('story step', () => {
         (button) => button.disabled,
       ),
     ).toBe(true);
+  });
+  it('keeps composition locked after an uncertain upload while allowing text and only the upload retry action', () => {
+    const retry = vi.fn();
+    const container = mount({ retryUpload: true, onRetryUpload: retry });
+    expect(container.querySelector('textarea')?.readOnly).toBe(false);
+    const actions = [...container.querySelectorAll('button')];
+    const retryButton = actions.find(
+      (button) => button.textContent === 'Повторить загрузку фото',
+    )!;
+    expect(actions.filter((button) => !button.disabled)).toEqual([retryButton]);
+    act(() => retryButton.click());
+    expect(retry).toHaveBeenCalledOnce();
   });
   it('uses the editor limits for add controls', () => {
     const container = mount({ canAddText: false, canAddImage: false });

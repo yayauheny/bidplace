@@ -5,6 +5,36 @@
 [план запуска](../launch/README.md). Прежние записи о реализации и проверках ниже
 сохранены как история до DB-first, не подтверждение новой схемы или green сборки.
 
+## 2026-12-31 — Original story editor browser acceptance restored
+
+**Implemented:** the last historical dedicated scenario now starts from actual
+owned Work uploads. It retains the full touch, mouse and keyboard menu hit-area
+checks, textarea/caret/focus and responsive sizes, block identity/reordering,
+Tab sequence, short-screen fixed actions, and image description. The actual
+story chooser and STORY_PHOTO upload preserve typing during the held request;
+the next exact CAS contains the typed text and private image reference.
+Chromium and WebKit passed the complete long scenario (2/2). The independent
+photo-status/story-controls scenario passed its 2/2 regression recheck after
+the runtime correction. Together the original eight dedicated cases and the
+new held-failure/retry scenario have individual passing evidence in both
+engines; a single exact integrated 18-case run remains pending.
+
+## 2026-12-31 — DEC-151 local story text during a photo upload
+
+**Implemented:** the actual owned story-photo upload permits only local text
+and alt-text editing; block structure, navigation, persistence and conflicting
+writes remain locked. The virtual first paragraph can materialize once. A failed
+upload retains the entered text and original idempotency key/version; retry uses
+that same intent. A confirmed upload rebases the local snapshot only when its
+mutation version agrees with the fresh read and newest known cache; a competing
+edit keeps the original recoverable text and version, and exposes the existing
+conflict flow. Focus/session retirement cannot reopen the old upload's text
+permission. Both Chromium/WebKit reproduced the read-only regression, then
+passed the real held failure/retry, local storage, navigation guard, one exact
+post-release CAS and foreign private-asset denial (2/2). The focused editor,
+story and draft-restore unit files passed 38/38; no external media provider was
+used. Full exact integrated dedicated and default gates remain to run.
+
 ## 2026-12-31 — Work gallery indicator and motion browser contracts
 
 **Implemented:** a real horizontal gallery scroll now updates the selected

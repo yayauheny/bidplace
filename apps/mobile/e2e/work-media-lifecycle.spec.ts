@@ -9,7 +9,7 @@ import {
   type Request,
 } from '@playwright/test';
 import { authenticatedPage } from './support/auth-session';
-import { createBuyerFixture, createSellerFixture } from './support/e2e-fixtures';
+import { createBuyerFixture } from './support/e2e-fixtures';
 import { e2eApiBaseURL } from './support/e2e-env';
 import { readFileSync } from 'node:fs';
 import {
@@ -1634,564 +1634,906 @@ test('story editor polish: geometry, keyboard, and evidence screenshots', async 
   browser,
 }) => {
   test.setTimeout(180_000);
-  const { seller, categoryId } = await createSellerFixture();
-  const { context, page } = await authenticatedPage(browser, seller, undefined, {
-    hasTouch: true,
-  });
-  const evidenceDir = resolve(
-    e2eEvidenceDir,
-    '2026-10-28-story-editor-controls',
-  );
-  await mkdir(evidenceDir, { recursive: true });
-  const referenceParagraph =
-    'Когда мы написали какой то текст и поле у нас активно то есть, мы находится внутри активного инпута';
-  const referenceHeading = 'Заголовок';
-  try {
-    await page.setViewportSize({ width: 390, height: 874 });
-    const created = await context.request.post(
-      `${e2eApiBaseURL}/api/products`,
-      { data: { title: 'Story editor polish', categoryId } },
-    );
-    expect(created.status()).toBe(201);
-    const { product } = await created.json();
-    await page.goto(`/products/${product.id}?flow=creation&step=2`);
-    await page.evaluate(() => document.fonts.ready);
-    const choose = async (files: string[]) => {
-      const picker = page.waitForEvent('filechooser');
-      await page
-        .getByRole('button', { name: 'Добавить изображения', exact: true })
-        .click();
-      await (await picker).setFiles(files);
-    };
-    await choose([
-      'e2e/fixtures/portfolio-photo-1.png',
-      'e2e/fixtures/portfolio-photo-2.png',
-      'e2e/fixtures/portfolio-photo-3.png',
-      'e2e/fixtures/portfolio-photo-4.png',
-      'e2e/fixtures/portfolio-photo-5.png',
-    ]);
-    await expect(page.locator('[data-photo-id]')).toHaveCount(5);
-    await page
-      .getByRole('button', { name: 'Загрузить 5 фото', exact: true })
-      .click();
-    await expect(
-      page.getByRole('img', { name: 'Локальное превью фото', exact: true }),
-    ).toHaveCount(0, { timeout: 30_000 });
-    await expect(
-      page.getByRole('button', { name: 'Продолжить', exact: true }),
-    ).toBeEnabled();
-    const capture = async (name: string) => {
-      await page.evaluate(() => document.fonts.ready);
-      await page.screenshot({
-        path: resolve(
-          evidenceDir,
-          `${test.info().project.name}-${name}-390.png`,
-        ),
-        fullPage: true,
-      });
-    };
-    await capture('photos-five-plus-add');
+  await withCurrentWorkDraft(
+    browser,
+    async ({ page, id, read }) => {
+      let releaseStory: () => void = () => undefined;
+      const evidenceDir = resolve(
+        e2eEvidenceDir,
+        '2026-10-28-story-editor-controls',
+      );
+      await mkdir(evidenceDir, { recursive: true });
+      const referenceParagraph =
+        'Когда мы написали какой то текст и поле у нас активно то есть, мы находится внутри активного инпута';
+      const referenceHeading = 'Заголовок';
+      try {
+        await page.setViewportSize({ width: 390, height: 874 });
+        await page.goto(`/products/${id}?flow=creation&step=2`);
+        await page.evaluate(() => document.fonts.ready);
+        await uploadPortfolioPhotos(page, id, 5);
+        await expect(page.locator('[data-photo-id]')).toHaveCount(5);
+        await expect(
+          page.getByRole('button', { name: 'Продолжить', exact: true }),
+        ).toBeEnabled();
+        const capture = async (name: string) => {
+          await page.evaluate(() => document.fonts.ready);
+          await page.screenshot({
+            path: resolve(
+              evidenceDir,
+              `${test.info().project.name}-${name}-390.png`,
+            ),
+            fullPage: true,
+          });
+        };
+        await capture('photos-five-plus-add');
 
+        await page
+          .getByRole('button', { name: '3. История создания', exact: true })
+          .click();
+        await expect(page).toHaveURL(/[?&]step=3(?:&|$)/);
+        // Step dots expose the current step as "Шаг N из 4". RN Web does not map
+        // accessibilityState.selected on role=button to aria-selected.
+        await expect(page.getByLabel('Шаг 3 из 4')).toBeVisible();
+        await expect(
+          page.getByText('История создания', { exact: true }),
+        ).toBeVisible();
+        await capture('story-empty');
+        await expect(
+          page.getByRole('button', { name: 'Действия с блоком', exact: true }),
+        ).toHaveCount(0);
+        const paragraph = page.getByRole('textbox', {
+          name: 'Текст истории',
+          exact: true,
+        });
+        await expect(paragraph).toHaveCount(1);
+        await expect(
+          page.getByRole('button', { name: 'Пропустить', exact: true }),
+        ).toBeVisible();
+        const initialInput = await paragraph.elementHandle();
+        await paragraph.pressSequentially('А');
+        await expect(
+          page.getByRole('button', { name: 'Действия с блоком', exact: true }),
+        ).toBeVisible();
+        await paragraph.press('Tab');
+        await expect(
+          page.getByRole('button', { name: 'Действия с блоком', exact: true }),
+        ).toBeFocused();
+        await paragraph.focus();
+        await paragraph.press('Enter');
+        await paragraph.pressSequentially('Б');
+        expect(
+          await initialInput!.evaluate(
+            (el) => el.isConnected && el === document.activeElement,
+          ),
+        ).toBe(true);
+        await paragraph.fill('   ');
+        await expect(
+          page.getByRole('button', { name: 'Пропустить', exact: true }),
+        ).toBeVisible();
+        expect(
+          await initialInput!.evaluate(
+            (el) => el.isConnected && el === document.activeElement,
+          ),
+        ).toBe(true);
+        await paragraph.fill('Первый');
+        await expect(
+          page.getByRole('button', { name: 'Закончить', exact: true }),
+        ).toBeVisible();
+
+        await page
+          .getByRole('button', { name: 'Добавить текст', exact: true })
+          .click();
+        const paragraphs = page.getByRole('textbox', {
+          name: 'Текст истории',
+          exact: true,
+        });
+        await expect(paragraphs).toHaveCount(2);
+        await paragraphs.nth(1).fill('Второй');
+        // Identity is the field value, so reordering does not retarget the locator.
+        const blockWithValue = async (label: string, value: string) => {
+          const blocks = page.locator('[data-block-key]').filter({
+            has: page.getByRole('textbox', { name: label, exact: true }),
+          });
+          const count = await blocks.count();
+          for (let index = 0; index < count; index += 1) {
+            const block = blocks.nth(index);
+            const current = await block
+              .getByRole('textbox', { name: label, exact: true })
+              .inputValue();
+            if (current !== value) continue;
+            const key = await block.getAttribute('data-block-key');
+            if (!key) throw new Error(`No key for ${label}`);
+            return page.locator(`[data-block-key="${key}"]`);
+          }
+          throw new Error(`No ${label} block with value ${value}`);
+        };
+        const first = await blockWithValue('Текст истории', 'Первый');
+        const second = await blockWithValue('Текст истории', 'Второй');
+        const menuOf = (block: Locator) =>
+          block.getByRole('button', { name: 'Действия с блоком', exact: true });
+        // Filling the second field selects that block. Inactive blocks hide ⋮.
+        await expect(menuOf(first)).toHaveCount(0);
+        const secondMenu = menuOf(second);
+        await expect(secondMenu).toBeEnabled({ timeout: 15_000 });
+        const secondBox = (await secondMenu.boundingBox())!;
+        expect(secondBox.width).toBeCloseTo(44, 0);
+        expect(secondBox.height).toBeCloseTo(44, 0);
+        const hitOwner = (x: number, y: number) =>
+          page.evaluate(
+            ({ x, y }) => {
+              const target = document.elementFromPoint(x, y);
+              const block = target?.closest('[data-block-key]');
+              const field = block?.querySelector('textarea, input');
+              const control = target?.closest('[role="button"], button');
+              return {
+                label: control?.getAttribute('aria-label') ?? '',
+                value:
+                  field instanceof HTMLTextAreaElement ||
+                  field instanceof HTMLInputElement
+                    ? field.value
+                    : '',
+              };
+            },
+            { x, y },
+          );
+        const samples = (box: {
+          x: number;
+          y: number;
+          width: number;
+          height: number;
+        }) =>
+          [
+            ['center', box.x + box.width / 2, box.y + box.height / 2],
+            ['top', box.x + box.width / 2, box.y + 1],
+            ['bottom', box.x + box.width / 2, box.y + box.height - 1],
+            ['left', box.x + 1, box.y + box.height / 2],
+            ['right', box.x + box.width - 1, box.y + box.height / 2],
+            ['top-left', box.x + 1, box.y + 1],
+            ['top-right', box.x + box.width - 1, box.y + 1],
+            ['bottom-left', box.x + 1, box.y + box.height - 1],
+            ['bottom-right', box.x + box.width - 1, box.y + box.height - 1],
+          ] as const;
+        const assertMenuHits = async (
+          box: { x: number; y: number; width: number; height: number },
+          value: string,
+        ) => {
+          for (const [name, x, y] of samples(box)) {
+            const hit = await hitOwner(x, y);
+            expect(hit, name).toEqual({ label: 'Действия с блоком', value });
+          }
+        };
+        const focusByLeftEdge = async (field: Locator) => {
+          const box = (await field.boundingBox())!;
+          await page.mouse.click(box.x + 12, box.y + box.height / 2);
+          await expect(field).toBeFocused();
+        };
+        const assertNeighborRightEdge = async (
+          neighbor: Locator,
+          label: string,
+          value: string,
+          activeField: Locator,
+        ) => {
+          const field = neighbor.getByRole('textbox', {
+            name: label,
+            exact: true,
+          });
+          for (const place of ['right-12', 'right-4'] as const) {
+            await focusByLeftEdge(activeField);
+            await expect(
+              page.locator(
+                '[aria-label="Действия с блоком"][aria-expanded="true"]',
+              ),
+            ).toHaveCount(0);
+            const fieldBox = (await field.boundingBox())!;
+            const y = fieldBox.y + Math.min(fieldBox.height, 20) / 2;
+            const x =
+              place === 'right-12'
+                ? fieldBox.x + fieldBox.width - 12
+                : fieldBox.x + fieldBox.width - 4;
+            const hit = await hitOwner(x, y);
+            expect(hit.label, place).not.toBe('Действия с блоком');
+            expect(hit.value, place).toBe(value);
+            await page.mouse.click(x, y);
+            await expect(field).toBeFocused();
+            await expect(
+              page.locator(
+                '[aria-label="Действия с блоком"][aria-expanded="true"]',
+              ),
+            ).toHaveCount(0);
+          }
+        };
+        await assertMenuHits(secondBox, 'Второй');
+        const secondField = second.getByRole('textbox', {
+          name: 'Текст истории',
+          exact: true,
+        });
+        const secondFieldBox = (await secondField.boundingBox())!;
+        const neighborText = await hitOwner(
+          secondFieldBox.x + 12,
+          secondFieldBox.y + secondFieldBox.height / 2,
+        );
+        expect(neighborText.value).toBe('Второй');
+        expect(neighborText.label).not.toBe('Действия с блоком');
+        const secondCenter = {
+          x: secondBox.x + secondBox.width / 2,
+          y: secondBox.y + secondBox.height / 2,
+        };
+        await page.touchscreen.tap(secondCenter.x, secondCenter.y);
+        await expect(secondMenu).toHaveAttribute('aria-expanded', 'true');
+        await page.keyboard.press('Escape');
+        await expect(secondMenu).toBeFocused();
+        await page.mouse.click(secondCenter.x, secondCenter.y);
+        await expect(secondMenu).toHaveAttribute('aria-expanded', 'true');
+        await page.keyboard.press('Escape');
+        await expect(secondMenu).toBeFocused();
+        await secondMenu.press('Enter');
+        await expect(secondMenu).toHaveAttribute('aria-expanded', 'true');
+        await page.keyboard.press('Escape');
+        await expect(secondMenu).toBeFocused();
+        const firstField = first.getByRole('textbox', {
+          name: 'Текст истории',
+          exact: true,
+        });
+        const firstFieldBox = (await firstField.boundingBox())!;
+        await page.mouse.click(
+          firstFieldBox.x + 12,
+          firstFieldBox.y + firstFieldBox.height / 2,
+        );
+        await expect(firstField).toBeFocused();
+        await expect(menuOf(second)).toHaveCount(0);
+        const firstMenu = menuOf(first);
+        await expect(firstMenu).toBeVisible();
+        const firstBox = (await firstMenu.boundingBox())!;
+        expect(firstBox.width).toBeCloseTo(44, 0);
+        expect(firstBox.height).toBeCloseTo(44, 0);
+        await assertMenuHits(firstBox, 'Первый');
+        const firstText = await hitOwner(
+          firstFieldBox.x + 12,
+          firstFieldBox.y + firstFieldBox.height / 2,
+        );
+        expect(firstText.value).toBe('Первый');
+        expect(firstText.label).not.toBe('Действия с блоком');
+        await assertNeighborRightEdge(
+          second,
+          'Текст истории',
+          'Второй',
+          firstField,
+        );
+        await assertNeighborRightEdge(
+          first,
+          'Текст истории',
+          'Первый',
+          secondField,
+        );
+        await secondField.fill(
+          `${'Строка истории для прокрутки. '.repeat(40)}`,
+        );
+        const narrowHeight = (await secondField.boundingBox())!.height;
+        for (const width of [1024, 1440]) {
+          await page.setViewportSize({ width, height: 874 });
+          await expect
+            .poll(async () => (await secondField.boundingBox())!.height)
+            .toBeLessThan(narrowHeight);
+          expect(
+            await page.evaluate(
+              () => document.documentElement.scrollWidth <= innerWidth,
+            ),
+          ).toBe(true);
+          await page.screenshot({
+            path: resolve(
+              evidenceDir,
+              `${test.info().project.name}-story-long-${width}.png`,
+            ),
+          });
+        }
+        await page.setViewportSize({ width: 390, height: 874 });
+        await expect
+          .poll(async () => (await secondField.boundingBox())!.height)
+          .toBe(narrowHeight);
+        await focusByLeftEdge(firstField);
+        const inactiveGutter = second.getByTestId('story-control-gutter');
+        await expect(
+          inactiveGutter.locator('button, [role="button"]'),
+        ).toHaveCount(0);
+        expect(
+          await inactiveGutter.evaluate(
+            (node) => getComputedStyle(node).pointerEvents,
+          ),
+        ).toBe('none');
+        await page.setViewportSize({ width: 390, height: 420 });
+        const gutterBox = (await inactiveGutter.boundingBox())!;
+        const gutterPoint = {
+          x: gutterBox.x + gutterBox.width / 2,
+          y: gutterBox.y + 80,
+        };
+        const gutterHit = await hitOwner(gutterPoint.x, gutterPoint.y);
+        expect(gutterHit.label).not.toBe('Действия с блоком');
+        const scroller = page.getByTestId('form-page');
+        const scrollTop = () => scroller.evaluate((node) => node.scrollTop);
+        await expect
+          .poll(() =>
+            scroller.evaluate((node) => node.scrollHeight - node.clientHeight),
+          )
+          .toBeGreaterThan(0);
+        const scrollBefore = await scrollTop();
+        await page.mouse.move(gutterPoint.x, gutterPoint.y);
+        await page.mouse.wheel(0, 400);
+        await expect.poll(scrollTop).toBeGreaterThan(scrollBefore);
+        await expect(
+          page.locator(
+            '[aria-label="Действия с блоком"][aria-expanded="true"]',
+          ),
+        ).toHaveCount(0);
+        await scroller.evaluate((node) => node.scrollTo(0, 0));
+        await secondField.click({ position: { x: 12, y: 4 } });
+        await expect(secondField).toBeFocused();
+        await secondField.press('ControlOrMeta+A');
+        await secondField.pressSequentially('Второй');
+        await scroller.evaluate((node) => node.scrollTo(0, 0));
+        await expect(secondField).toHaveValue('Второй');
+        await expect
+          .poll(async () => (await secondField.boundingBox())?.height ?? 999)
+          .toBeLessThan(48);
+        await page.setViewportSize({ width: 390, height: 874 });
+        await capture('story-two-paragraphs');
+        await secondField.click();
+        await expect(menuOf(second)).toBeVisible();
+        await menuOf(second).click();
+        const deleteBox = (await second
+          .getByRole('button', { name: 'Удалить', exact: true })
+          .boundingBox())!;
+        expect(deleteBox.width).toBeCloseTo(44, 0);
+        expect(deleteBox.height).toBeCloseTo(44, 0);
+        await second
+          .getByRole('button', { name: 'Удалить', exact: true })
+          .click();
+        await expect(paragraphs).toHaveCount(1);
+
+        await page
+          .getByRole('button', { name: 'Добавить заголовок', exact: true })
+          .click();
+        const heading = page.getByRole('textbox', {
+          name: 'Заголовок истории',
+          exact: true,
+        });
+        await expect(heading).toBeFocused();
+        await heading.fill(referenceHeading);
+        const headingBlock = await blockWithValue(
+          'Заголовок истории',
+          referenceHeading,
+        );
+        const headingMenu = headingBlock.getByRole('button', {
+          name: 'Действия с блоком',
+          exact: true,
+        });
+        const shortParagraph = await blockWithValue('Текст истории', 'Первый');
+        await expect(headingMenu).toBeVisible();
+        await expect(
+          shortParagraph.getByRole('button', {
+            name: 'Действия с блоком',
+            exact: true,
+          }),
+        ).toHaveCount(0);
+        const headingBox = (await headingMenu.boundingBox())!;
+        expect(headingBox.width).toBeCloseTo(44, 0);
+        expect(headingBox.height).toBeCloseTo(44, 0);
+        const shortField = shortParagraph.getByRole('textbox', {
+          name: 'Текст истории',
+          exact: true,
+        });
+        await assertNeighborRightEdge(
+          shortParagraph,
+          'Текст истории',
+          'Первый',
+          heading,
+        );
+        await assertNeighborRightEdge(
+          headingBlock,
+          'Заголовок истории',
+          referenceHeading,
+          shortField,
+        );
+        await headingMenu.click();
+        await headingBlock
+          .getByRole('button', { name: 'Выше', exact: true })
+          .click();
+        await expect(headingMenu).toHaveAttribute('aria-expanded', 'true');
+        const headingFirst = await blockWithValue(
+          'Заголовок истории',
+          referenceHeading,
+        );
+        expect((await headingFirst.boundingBox())!.y).toBeLessThan(
+          (await shortParagraph.boundingBox())!.y,
+        );
+        await headingFirst
+          .getByRole('button', { name: 'Выше', exact: true })
+          .press('Escape');
+        await expect(headingMenu).toBeFocused();
+        await shortParagraph
+          .getByRole('textbox', { name: 'Текст истории', exact: true })
+          .fill(referenceParagraph);
+
+        const toolbar = page.getByTestId('story-toolbar');
+        const beforeMenu = (await toolbar.boundingBox())!;
+        await heading.focus();
+        await expect(headingMenu).toBeVisible();
+        await headingMenu.click();
+        await expect(page.getByTestId('story-menu-stroke')).toBeVisible();
+        await expect(page.getByTestId('story-menu-divider')).toBeVisible();
+        const headingDeleteBox = (await headingBlock
+          .getByRole('button', { name: 'Удалить', exact: true })
+          .boundingBox())!;
+        expect(headingDeleteBox.width).toBeCloseTo(44, 0);
+        expect(headingDeleteBox.height).toBeCloseTo(44, 0);
+        expect((await toolbar.boundingBox())!.y).toBeCloseTo(beforeMenu.y, 1);
+        await capture('story-menu-open');
+        await headingBlock
+          .getByRole('button', { name: 'Ниже', exact: true })
+          .click();
+        await expect(headingMenu).toHaveAttribute('aria-expanded', 'true');
+        const headingLower = await blockWithValue(
+          'Заголовок истории',
+          referenceHeading,
+        );
+        const paragraphLower = await blockWithValue(
+          'Текст истории',
+          referenceParagraph,
+        );
+        expect((await headingLower.boundingBox())!.y).toBeGreaterThan(
+          (await paragraphLower.boundingBox())!.y,
+        );
+        await headingLower
+          .getByRole('button', { name: 'Выше', exact: true })
+          .click();
+        const headingAfterMove = await blockWithValue(
+          'Заголовок истории',
+          referenceHeading,
+        );
+        const paragraphAfterMove = await blockWithValue(
+          'Текст истории',
+          referenceParagraph,
+        );
+        expect((await headingAfterMove.boundingBox())!.y).toBeLessThan(
+          (await paragraphAfterMove.boundingBox())!.y,
+        );
+        await headingAfterMove
+          .getByRole('button', { name: 'Выше', exact: true })
+          .press('Escape');
+        await expect(headingMenu).toBeFocused();
+
+        await heading.focus();
+        await expect(headingMenu).toBeVisible();
+        const tabStops = [
+          { label: 'Действия с блоком', value: referenceHeading },
+          { label: 'Текст истории', value: referenceParagraph },
+          { label: 'Действия с блоком', value: referenceParagraph },
+          { label: 'Добавить заголовок', value: '' },
+          { label: 'Добавить текст', value: '' },
+          { label: 'Добавить изображение', value: '' },
+          { label: 'Закончить', value: '' },
+        ];
+        for (const stop of tabStops) {
+          await page.keyboard.press('Tab');
+          await expect
+            .poll(() =>
+              page.evaluate(() => {
+                const active = document.activeElement;
+                const block = active?.closest('[data-editor-block]');
+                const field = block?.querySelector('textarea, input');
+                return {
+                  label: active?.getAttribute('aria-label') ?? '',
+                  value:
+                    field instanceof HTMLTextAreaElement ||
+                    field instanceof HTMLInputElement
+                      ? field.value
+                      : '',
+                };
+              }),
+            )
+            .toEqual(stop);
+        }
+
+        const paragraphField = paragraphAfterMove.getByRole('textbox', {
+          name: 'Текст истории',
+          exact: true,
+        });
+        const fieldMetrics = () =>
+          paragraphField.evaluate((node) => {
+            const style = getComputedStyle(node);
+            const box = node.getBoundingClientRect();
+            return {
+              fontSize: style.fontSize,
+              fontWeight: style.fontWeight,
+              lineHeight: style.lineHeight,
+              letterSpacing: style.letterSpacing,
+              height: box.height,
+              scrollHeight: node.scrollHeight,
+              value: node instanceof HTMLTextAreaElement ? node.value : '',
+            };
+          });
+        const beforeBlur = await fieldMetrics();
+        await paragraphField.focus();
+        await paragraphField.blur();
+        await expect(paragraphField).not.toBeFocused();
+        expect(await fieldMetrics()).toEqual(beforeBlur);
+
+        await capture('story-heading-paragraph');
+
+        await page.setViewportSize({ width: 390, height: 520 });
+        await toolbar.scrollIntoViewIfNeeded();
+        await expect(
+          page.getByRole('button', { name: 'Закончить', exact: true }),
+        ).toBeVisible();
+        await page.setViewportSize({ width: 390, height: 874 });
+
+        let arrived!: () => void;
+        const storyGate = new Promise<void>((resolve) => {
+          releaseStory = resolve;
+        });
+        const storyArrived = new Promise<void>((resolve) => {
+          arrived = resolve;
+        });
+        const uploads: ReturnType<typeof uploadIdentity>[] = [];
+        const saves: Array<{
+          expectedVersion: number;
+          blocks: { type: string; text?: string; mediaAssetId?: string }[];
+        }> = [];
+        await page.route(`**/api/author/works/${id}/images`, async (route) => {
+          if (workUpload(route.request(), id)) {
+            uploads.push(uploadIdentity(route.request()));
+            arrived();
+            await storyGate;
+          }
+          await route.continue();
+        });
+        await page.route(`**/api/products/${id}/creation`, async (route) => {
+          if (route.request().method() === 'PUT')
+            saves.push(route.request().postDataJSON());
+          await route.continue();
+        });
+        await page
+          .getByRole('button', { name: 'Добавить изображение', exact: true })
+          .click();
+        const chooserDialog = page.getByRole('dialog', {
+          name: 'Добавить фото в историю',
+        });
+        await expect(chooserDialog).toBeVisible();
+        const storyPicker = page.waitForEvent('filechooser');
+        await chooserDialog
+          .getByRole('button', { name: 'Загрузить новое фото', exact: true })
+          .click();
+        await (
+          await storyPicker
+        ).setFiles('e2e/fixtures/portfolio-photo-1.png');
+        await expect(
+          page.getByText('Настроить фото', { exact: true }),
+        ).toBeVisible();
+        const uploadResult = page.waitForResponse((response) =>
+          workUpload(response.request(), id),
+        );
+        await page.getByRole('button', { name: 'Готово', exact: true }).click();
+        await storyArrived;
+        const beforeUpload = await read();
+        const writesBefore = saves.length;
+        expect(uploads).toHaveLength(1);
+        expect(uploads[0].key).toBeTruthy();
+        expect(uploads[0]).toMatchObject({
+          kind: 'STORY_PHOTO',
+          expectedVersion: beforeUpload.contentVersion,
+        });
+        const typing = page
+          .getByRole('textbox', { name: 'Текст истории', exact: true })
+          .first();
+        await expect(typing).toBeEditable();
+        await typing.fill('Текст во время загрузки');
+        await expect(typing).toBeFocused();
+        await expect(
+          page.getByRole('button', { name: 'Добавить текст', exact: true }),
+        ).toBeDisabled();
+        expect(saves).toHaveLength(writesBefore);
+        expect((await read()).contentVersion).toBe(beforeUpload.contentVersion);
+        releaseStory();
+        expect((await uploadResult).ok()).toBe(true);
+        await expect(typing).toHaveValue('Текст во время загрузки');
+        await expect(typing).toBeFocused();
+        const imageBlock = page.locator('[data-editor-block="image"]');
+        await expect(imageBlock).toBeVisible({ timeout: 20_000 });
+        // DEC-151: text typed during held upload must survive the real next CAS,
+        // while no overlapping PUT may use the older content version.
+        await expect
+          .poll(async () =>
+            (await read()).storyBlocks.some(
+              (block) =>
+                block.type === 'PARAGRAPH' &&
+                block.text === 'Текст во время загрузки',
+            ),
+          )
+          .toBe(true);
+        const afterUpload = await read();
+        expect(afterUpload.storyImages).toHaveLength(
+          beforeUpload.storyImages.length + 1,
+        );
+        expect(saves).toHaveLength(writesBefore + 1);
+        expect(saves[writesBefore]).toMatchObject({
+          expectedVersion: beforeUpload.contentVersion + 1,
+        });
+        expect(afterUpload.contentVersion).toBe(
+          beforeUpload.contentVersion + 2,
+        );
+        const uploadedAsset = afterUpload.storyImages.at(-1)!;
+        expect(
+          afterUpload.storyBlocks.some(
+            (block) =>
+              block.type === 'IMAGE' && block.mediaAssetId === uploadedAsset.id,
+          ),
+        ).toBe(true);
+        expect(
+          saves[writesBefore].blocks.some(
+            (block) =>
+              block.type === 'PARAGRAPH' &&
+              block.text === 'Текст во время загрузки',
+          ),
+        ).toBe(true);
+        await imageBlock
+          .getByRole('button', {
+            name: 'Выбрать изображение истории',
+            exact: true,
+          })
+          .click();
+        const imageMenu = imageBlock.getByRole('button', {
+          name: 'Действия с изображением',
+          exact: true,
+        });
+        await expect(imageMenu).toBeVisible();
+        const imageMenuBox = (await imageMenu.boundingBox())!;
+        expect(imageMenuBox.width).toBeCloseTo(44, 0);
+        expect(imageMenuBox.height).toBeCloseTo(44, 0);
+        await imageMenu.click();
+        const description = page.getByRole('textbox', {
+          name: 'Описание фото',
+          exact: true,
+        });
+        await expect(description).toBeVisible();
+        const descriptionBox = (await description.boundingBox())!;
+        await page.mouse.click(
+          descriptionBox.x + descriptionBox.width / 2,
+          descriptionBox.y + Math.min(12, descriptionBox.height / 2),
+        );
+        await expect(description).toBeFocused();
+        await description.pressSequentially('Описание кадра');
+        await expect(description).toHaveValue('Описание кадра');
+        await expect(headingMenu).toHaveCount(0);
+        await expect(imageMenu).toHaveAttribute('aria-expanded', 'true');
+        await expect
+          .poll(async () =>
+            (await read()).storyBlocks.some(
+              (block) =>
+                block.type === 'IMAGE' &&
+                block.mediaAssetId === uploadedAsset.id &&
+                block.altText === 'Описание кадра',
+            ),
+          )
+          .toBe(true);
+      } finally {
+        releaseStory();
+      }
+    },
+    { hasTouch: true },
+  );
+});
+
+test('DEC-151 retains live story typing under a failed photo upload and its same-key retry', async ({
+  browser,
+}) => {
+  test.setTimeout(180_000);
+  await withCurrentWorkDraft(browser, async ({ page, id, userId, read }) => {
+    await page.goto('/cabinet');
+    await page.locator(`a[href="/products/${id}"]`).click();
     await page
-      .getByRole('button', { name: '3. История создания', exact: true })
+      .getByRole('button', { name: '2. Изображения', exact: true })
       .click();
-    await expect(page).toHaveURL(/[?&]step=3(?:&|$)/);
-    // Step dots expose the current step as "Шаг N из 4". RN Web does not map
-    // accessibilityState.selected on role=button to aria-selected.
-    await expect(page.getByLabel('Шаг 3 из 4')).toBeVisible();
-    await expect(
-      page.getByText('История создания', { exact: true }),
-    ).toBeVisible();
-    await capture('story-empty');
-    await expect(
-      page.getByRole('button', { name: 'Действия с блоком', exact: true }),
-    ).toHaveCount(0);
+    await uploadPortfolioPhotos(page, id, 1);
+    await page.getByRole('button', { name: 'Продолжить', exact: true }).click();
     const paragraph = page.getByRole('textbox', {
       name: 'Текст истории',
       exact: true,
     });
-    await expect(paragraph).toHaveCount(1);
-    await expect(
-      page.getByRole('button', { name: 'Пропустить', exact: true }),
-    ).toBeVisible();
-    const initialInput = await paragraph.elementHandle();
-    await paragraph.pressSequentially('А');
-    await expect(
-      page.getByRole('button', { name: 'Действия с блоком', exact: true }),
-    ).toBeVisible();
-    await paragraph.press('Tab');
-    await expect(
-      page.getByRole('button', { name: 'Действия с блоком', exact: true }),
-    ).toBeFocused();
-    await paragraph.focus();
-    await paragraph.press('Enter');
-    await paragraph.pressSequentially('Б');
-    expect(
-      await initialInput!.evaluate(
-        (el) => el.isConnected && el === document.activeElement,
-      ),
-    ).toBe(true);
-    await paragraph.fill('   ');
-    await expect(
-      page.getByRole('button', { name: 'Пропустить', exact: true }),
-    ).toBeVisible();
-    expect(
-      await initialInput!.evaluate(
-        (el) => el.isConnected && el === document.activeElement,
-      ),
-    ).toBe(true);
-    await paragraph.fill('Первый');
-    await expect(
-      page.getByRole('button', { name: 'Закончить', exact: true }),
-    ).toBeVisible();
-
-    await page
-      .getByRole('button', { name: 'Добавить текст', exact: true })
-      .click();
-    const paragraphs = page.getByRole('textbox', {
-      name: 'Текст истории',
-      exact: true,
-    });
-    await expect(paragraphs).toHaveCount(2);
-    await paragraphs.nth(1).fill('Второй');
-    // Identity is the field value, so reordering does not retarget the locator.
-    const blockWithValue = async (label: string, value: string) => {
-      const blocks = page.locator('[data-block-key]').filter({
-        has: page.getByRole('textbox', { name: label, exact: true }),
-      });
-      const count = await blocks.count();
-      for (let index = 0; index < count; index += 1) {
-        const block = blocks.nth(index);
-        const current = await block
-          .getByRole('textbox', { name: label, exact: true })
-          .inputValue();
-        if (current !== value) continue;
-        const key = await block.getAttribute('data-block-key');
-        if (!key) throw new Error(`No key for ${label}`);
-        return page.locator(`[data-block-key="${key}"]`);
-      }
-      throw new Error(`No ${label} block with value ${value}`);
-    };
-    const first = await blockWithValue('Текст истории', 'Первый');
-    const second = await blockWithValue('Текст истории', 'Второй');
-    const menuOf = (block: Locator) =>
-      block.getByRole('button', { name: 'Действия с блоком', exact: true });
-    // Filling the second field selects that block. Inactive blocks hide ⋮.
-    await expect(menuOf(first)).toHaveCount(0);
-    const secondMenu = menuOf(second);
-    await expect(secondMenu).toBeEnabled({ timeout: 15_000 });
-    const secondBox = (await secondMenu.boundingBox())!;
-    expect(secondBox.width).toBeCloseTo(44, 0);
-    expect(secondBox.height).toBeCloseTo(44, 0);
-    const hitOwner = (x: number, y: number) =>
-      page.evaluate(({ x, y }) => {
-        const target = document.elementFromPoint(x, y);
-        const block = target?.closest('[data-block-key]');
-        const field = block?.querySelector('textarea, input');
-        const control = target?.closest('[role="button"], button');
-        return {
-          label: control?.getAttribute('aria-label') ?? '',
-          value:
-            field instanceof HTMLTextAreaElement ||
-            field instanceof HTMLInputElement
-              ? field.value
-              : '',
-        };
-      }, { x, y });
-    const samples = (box: { x: number; y: number; width: number; height: number }) => [
-      ['center', box.x + box.width / 2, box.y + box.height / 2],
-      ['top', box.x + box.width / 2, box.y + 1],
-      ['bottom', box.x + box.width / 2, box.y + box.height - 1],
-      ['left', box.x + 1, box.y + box.height / 2],
-      ['right', box.x + box.width - 1, box.y + box.height / 2],
-      ['top-left', box.x + 1, box.y + 1],
-      ['top-right', box.x + box.width - 1, box.y + 1],
-      ['bottom-left', box.x + 1, box.y + box.height - 1],
-      ['bottom-right', box.x + box.width - 1, box.y + box.height - 1],
-    ] as const;
-    const assertMenuHits = async (
-      box: { x: number; y: number; width: number; height: number },
-      value: string,
-    ) => {
-      for (const [name, x, y] of samples(box)) {
-        const hit = await hitOwner(x, y);
-        expect(hit, name).toEqual({ label: 'Действия с блоком', value });
-      }
-    };
-    const focusByLeftEdge = async (field: Locator) => {
-      const box = (await field.boundingBox())!;
-      await page.mouse.click(box.x + 12, box.y + box.height / 2);
-      await expect(field).toBeFocused();
-    };
-    const assertNeighborRightEdge = async (
-      neighbor: Locator,
-      label: string,
-      value: string,
-      activeField: Locator,
-    ) => {
-      const field = neighbor.getByRole('textbox', { name: label, exact: true });
-      for (const place of ['right-12', 'right-4'] as const) {
-        await focusByLeftEdge(activeField);
-        await expect(
-          page.locator('[aria-label="Действия с блоком"][aria-expanded="true"]'),
-        ).toHaveCount(0);
-        const fieldBox = (await field.boundingBox())!;
-        const y = fieldBox.y + Math.min(fieldBox.height, 20) / 2;
-        const x =
-          place === 'right-12'
-            ? fieldBox.x + fieldBox.width - 12
-            : fieldBox.x + fieldBox.width - 4;
-        const hit = await hitOwner(x, y);
-        expect(hit.label, place).not.toBe('Действия с блоком');
-        expect(hit.value, place).toBe(value);
-        await page.mouse.click(x, y);
-        await expect(field).toBeFocused();
-        await expect(
-          page.locator('[aria-label="Действия с блоком"][aria-expanded="true"]'),
-        ).toHaveCount(0);
-      }
-    };
-    await assertMenuHits(secondBox, 'Второй');
-    const secondField = second.getByRole('textbox', {
-      name: 'Текст истории',
-      exact: true,
-    });
-    const secondFieldBox = (await secondField.boundingBox())!;
-    const neighborText = await hitOwner(
-      secondFieldBox.x + 12,
-      secondFieldBox.y + secondFieldBox.height / 2,
-    );
-    expect(neighborText.value).toBe('Второй');
-    expect(neighborText.label).not.toBe('Действия с блоком');
-    const secondCenter = {
-      x: secondBox.x + secondBox.width / 2,
-      y: secondBox.y + secondBox.height / 2,
-    };
-    await page.touchscreen.tap(secondCenter.x, secondCenter.y);
-    await expect(secondMenu).toHaveAttribute('aria-expanded', 'true');
-    await page.keyboard.press('Escape');
-    await expect(secondMenu).toBeFocused();
-    await page.mouse.click(secondCenter.x, secondCenter.y);
-    await expect(secondMenu).toHaveAttribute('aria-expanded', 'true');
-    await page.keyboard.press('Escape');
-    await expect(secondMenu).toBeFocused();
-    await secondMenu.press('Enter');
-    await expect(secondMenu).toHaveAttribute('aria-expanded', 'true');
-    await page.keyboard.press('Escape');
-    await expect(secondMenu).toBeFocused();
-    const firstField = first.getByRole('textbox', {
-      name: 'Текст истории',
-      exact: true,
-    });
-    const firstFieldBox = (await firstField.boundingBox())!;
-    await page.mouse.click(
-      firstFieldBox.x + 12,
-      firstFieldBox.y + firstFieldBox.height / 2,
-    );
-    await expect(firstField).toBeFocused();
-    await expect(menuOf(second)).toHaveCount(0);
-    const firstMenu = menuOf(first);
-    await expect(firstMenu).toBeVisible();
-    const firstBox = (await firstMenu.boundingBox())!;
-    expect(firstBox.width).toBeCloseTo(44, 0);
-    expect(firstBox.height).toBeCloseTo(44, 0);
-    await assertMenuHits(firstBox, 'Первый');
-    const firstText = await hitOwner(
-      firstFieldBox.x + 12,
-      firstFieldBox.y + firstFieldBox.height / 2,
-    );
-    expect(firstText.value).toBe('Первый');
-    expect(firstText.label).not.toBe('Действия с блоком');
-    await assertNeighborRightEdge(second, 'Текст истории', 'Второй', firstField);
-    await assertNeighborRightEdge(first, 'Текст истории', 'Первый', secondField);
-    await secondField.fill(`${'Строка истории для прокрутки. '.repeat(40)}`);
-    const narrowHeight = (await secondField.boundingBox())!.height;
-    for (const width of [1024, 1440]) {
-      await page.setViewportSize({ width, height: 874 });
-      await expect.poll(async () => (await secondField.boundingBox())!.height)
-        .toBeLessThan(narrowHeight);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      await page.screenshot({
-        path: resolve(evidenceDir, `${test.info().project.name}-story-long-${width}.png`),
-      });
-    }
-    await page.setViewportSize({ width: 390, height: 874 });
-    await expect.poll(async () => (await secondField.boundingBox())!.height)
-      .toBe(narrowHeight);
-    await focusByLeftEdge(firstField);
-    const inactiveGutter = second.getByTestId('story-control-gutter');
-    await expect(inactiveGutter.locator('button, [role="button"]')).toHaveCount(0);
-    expect(
-      await inactiveGutter.evaluate(
-        (node) => getComputedStyle(node).pointerEvents,
-      ),
-    ).toBe('none');
-    await page.setViewportSize({ width: 390, height: 420 });
-    const gutterBox = (await inactiveGutter.boundingBox())!;
-    const gutterPoint = {
-      x: gutterBox.x + gutterBox.width / 2,
-      y: gutterBox.y + 80,
-    };
-    const gutterHit = await hitOwner(gutterPoint.x, gutterPoint.y);
-    expect(gutterHit.label).not.toBe('Действия с блоком');
-    const scroller = page.getByTestId('form-page');
-    const scrollTop = () => scroller.evaluate((node) => node.scrollTop);
+    await paragraph.fill('Текст до загрузки');
     await expect
-      .poll(() => scroller.evaluate((node) => node.scrollHeight - node.clientHeight))
-      .toBeGreaterThan(0);
-    const scrollBefore = await scrollTop();
-    await page.mouse.move(gutterPoint.x, gutterPoint.y);
-    await page.mouse.wheel(0, 400);
-    await expect.poll(scrollTop).toBeGreaterThan(scrollBefore);
-    await expect(
-      page.locator('[aria-label="Действия с блоком"][aria-expanded="true"]'),
-    ).toHaveCount(0);
-    await scroller.evaluate((node) => node.scrollTo(0, 0));
-    await secondField.click({ position: { x: 12, y: 4 } });
-    await expect(secondField).toBeFocused();
-    await secondField.press('ControlOrMeta+A');
-    await secondField.pressSequentially('Второй');
-    await scroller.evaluate((node) => node.scrollTo(0, 0));
-    await expect(secondField).toHaveValue('Второй');
-    await expect
-      .poll(async () => (await secondField.boundingBox())?.height ?? 999)
-      .toBeLessThan(48);
-    await page.setViewportSize({ width: 390, height: 874 });
-    await capture('story-two-paragraphs');
-    await secondField.click();
-    await expect(menuOf(second)).toBeVisible();
-    await menuOf(second).click();
-    const deleteBox = (await second
-      .getByRole('button', { name: 'Удалить', exact: true })
-      .boundingBox())!;
-    expect(deleteBox.width).toBeCloseTo(44, 0);
-    expect(deleteBox.height).toBeCloseTo(44, 0);
-    await second.getByRole('button', { name: 'Удалить', exact: true }).click();
-    await expect(paragraphs).toHaveCount(1);
-
-    await page
-      .getByRole('button', { name: 'Добавить заголовок', exact: true })
-      .click();
-    const heading = page.getByRole('textbox', {
-      name: 'Заголовок истории',
-      exact: true,
+      .poll(async () =>
+        (await read()).storyBlocks.map((block) =>
+          block.type === 'PARAGRAPH' ? block.text : null,
+        ),
+      )
+      .toEqual(['Текст до загрузки']);
+    const baseline = await read();
+    const uploads: ReturnType<typeof uploadIdentity>[] = [];
+    const writes: Array<{
+      expectedVersion: number;
+      blocks: { type: string; text?: string; mediaAssetId?: string }[];
+    }> = [];
+    let firstArrived!: () => void;
+    let retryArrived!: () => void;
+    let releaseFirst!: () => void;
+    let releaseRetry!: () => void;
+    const firstStarted = new Promise<void>((resolve) => {
+      firstArrived = resolve;
     });
-    await expect(heading).toBeFocused();
-    await heading.fill(referenceHeading);
-    const headingBlock = await blockWithValue(
-      'Заголовок истории',
-      referenceHeading,
-    );
-    const headingMenu = headingBlock.getByRole('button', {
-      name: 'Действия с блоком',
-      exact: true,
+    const retryStarted = new Promise<void>((resolve) => {
+      retryArrived = resolve;
     });
-    const shortParagraph = await blockWithValue('Текст истории', 'Первый');
-    await expect(headingMenu).toBeVisible();
-    await expect(
-      shortParagraph.getByRole('button', {
-        name: 'Действия с блоком',
-        exact: true,
-      }),
-    ).toHaveCount(0);
-    const headingBox = (await headingMenu.boundingBox())!;
-    expect(headingBox.width).toBeCloseTo(44, 0);
-    expect(headingBox.height).toBeCloseTo(44, 0);
-    const shortField = shortParagraph.getByRole('textbox', {
-      name: 'Текст истории',
-      exact: true,
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
     });
-    await assertNeighborRightEdge(
-      shortParagraph,
-      'Текст истории',
-      'Первый',
-      heading,
-    );
-    await assertNeighborRightEdge(
-      headingBlock,
-      'Заголовок истории',
-      referenceHeading,
-      shortField,
-    );
-    await headingMenu.click();
-    await headingBlock.getByRole('button', { name: 'Выше', exact: true }).click();
-    await expect(headingMenu).toHaveAttribute('aria-expanded', 'true');
-    const headingFirst = await blockWithValue(
-      'Заголовок истории',
-      referenceHeading,
-    );
-    expect((await headingFirst.boundingBox())!.y).toBeLessThan(
-      (await shortParagraph.boundingBox())!.y,
-    );
-    await headingFirst
-      .getByRole('button', { name: 'Выше', exact: true })
-      .press('Escape');
-    await expect(headingMenu).toBeFocused();
-    await shortParagraph
-      .getByRole('textbox', { name: 'Текст истории', exact: true })
-      .fill(referenceParagraph);
-
-    const toolbar = page.getByTestId('story-toolbar');
-    const beforeMenu = (await toolbar.boundingBox())!;
-    await heading.focus();
-    await expect(headingMenu).toBeVisible();
-    await headingMenu.click();
-    await expect(page.getByTestId('story-menu-stroke')).toBeVisible();
-    await expect(page.getByTestId('story-menu-divider')).toBeVisible();
-    const headingDeleteBox = (await headingBlock
-      .getByRole('button', { name: 'Удалить', exact: true })
-      .boundingBox())!;
-    expect(headingDeleteBox.width).toBeCloseTo(44, 0);
-    expect(headingDeleteBox.height).toBeCloseTo(44, 0);
-    expect((await toolbar.boundingBox())!.y).toBeCloseTo(beforeMenu.y, 1);
-    await capture('story-menu-open');
-    await headingBlock.getByRole('button', { name: 'Ниже', exact: true }).click();
-    await expect(headingMenu).toHaveAttribute('aria-expanded', 'true');
-    const headingLower = await blockWithValue(
-      'Заголовок истории',
-      referenceHeading,
-    );
-    const paragraphLower = await blockWithValue(
-      'Текст истории',
-      referenceParagraph,
-    );
-    expect((await headingLower.boundingBox())!.y).toBeGreaterThan(
-      (await paragraphLower.boundingBox())!.y,
-    );
-    await headingLower.getByRole('button', { name: 'Выше', exact: true }).click();
-    const headingAfterMove = await blockWithValue(
-      'Заголовок истории',
-      referenceHeading,
-    );
-    const paragraphAfterMove = await blockWithValue(
-      'Текст истории',
-      referenceParagraph,
-    );
-    expect((await headingAfterMove.boundingBox())!.y).toBeLessThan(
-      (await paragraphAfterMove.boundingBox())!.y,
-    );
-    await headingAfterMove
-      .getByRole('button', { name: 'Выше', exact: true })
-      .press('Escape');
-    await expect(headingMenu).toBeFocused();
-
-    await heading.focus();
-    await expect(headingMenu).toBeVisible();
-    const tabStops = [
-      { label: 'Действия с блоком', value: referenceHeading },
-      { label: 'Текст истории', value: referenceParagraph },
-      { label: 'Действия с блоком', value: referenceParagraph },
-      { label: 'Добавить заголовок', value: '' },
-      { label: 'Добавить текст', value: '' },
-      { label: 'Добавить изображение', value: '' },
-      { label: 'Закончить', value: '' },
-    ];
-    for (const stop of tabStops) {
-      await page.keyboard.press('Tab');
-      await expect
-        .poll(() =>
-          page.evaluate(() => {
-            const active = document.activeElement;
-            const block = active?.closest('[data-editor-block]');
-            const field = block?.querySelector('textarea, input');
-            return {
-              label: active?.getAttribute('aria-label') ?? '',
-              value:
-                field instanceof HTMLTextAreaElement ||
-                field instanceof HTMLInputElement
-                  ? field.value
-                  : '',
-            };
-          }),
-        )
-        .toEqual(stop);
-    }
-
-    const paragraphField = paragraphAfterMove.getByRole('textbox', {
-      name: 'Текст истории',
-      exact: true,
+    const retryGate = new Promise<void>((resolve) => {
+      releaseRetry = resolve;
     });
-    const fieldMetrics = () =>
-      paragraphField.evaluate((node) => {
-        const style = getComputedStyle(node);
-        const box = node.getBoundingClientRect();
-        return {
-          fontSize: style.fontSize,
-          fontWeight: style.fontWeight,
-          lineHeight: style.lineHeight,
-          letterSpacing: style.letterSpacing,
-          height: box.height,
-          scrollHeight: node.scrollHeight,
-          value: node instanceof HTMLTextAreaElement ? node.value : '',
-        };
-      });
-    const beforeBlur = await fieldMetrics();
-    await paragraphField.focus();
-    await paragraphField.blur();
-    await expect(paragraphField).not.toBeFocused();
-    expect(await fieldMetrics()).toEqual(beforeBlur);
-
-    await capture('story-heading-paragraph');
-
-    await page.setViewportSize({ width: 390, height: 520 });
-    await toolbar.scrollIntoViewIfNeeded();
-    await expect(
-      page.getByRole('button', { name: 'Закончить', exact: true }),
-    ).toBeVisible();
-    await page.setViewportSize({ width: 390, height: 874 });
-
-    let releaseStory!: () => void;
-    let arrived!: () => void;
-    const storyGate = new Promise<void>((resolve) => { releaseStory = resolve; });
-    const storyArrived = new Promise<void>((resolve) => { arrived = resolve; });
-    await page.route('**/api/products/*/story-images', async (route) => {
-      if (route.request().method() === 'POST') { arrived(); await storyGate; }
+    await page.route(`**/api/author/works/${id}/images`, async (route) => {
+      if (!workUpload(route.request(), id)) return route.continue();
+      uploads.push(uploadIdentity(route.request()));
+      if (uploads.length === 1) {
+        firstArrived();
+        await firstGate;
+        return route.fulfill({
+          status: 503,
+          json: { statusCode: 503, message: 'Fixture interrupted upload' },
+        });
+      }
+      retryArrived();
+      await retryGate;
+      return route.continue();
+    });
+    await page.route(`**/api/products/${id}/creation`, async (route) => {
+      if (route.request().method() === 'PUT')
+        writes.push(route.request().postDataJSON());
       await route.continue();
     });
-    const storyPicker = page.waitForEvent('filechooser');
-    await page
-      .getByRole('button', { name: 'Добавить изображение', exact: true })
-      .click();
-    await (await storyPicker).setFiles('e2e/fixtures/portfolio-photo-1.png');
-    await storyArrived;
-    const typing = page.getByRole('textbox', { name: 'Текст истории', exact: true }).first();
-    await expect(typing).toBeEditable();
-    await typing.fill('Текст во время загрузки');
-    await expect(typing).toBeFocused();
-    await expect(page.getByRole('button', { name: 'Добавить текст', exact: true })).toBeDisabled();
-    releaseStory();
-    await expect(typing).toHaveValue('Текст во время загрузки');
-    await expect(typing).toBeFocused();
-    const imageBlock = page.locator('[data-editor-block="image"]');
-    await expect(imageBlock).toBeVisible({ timeout: 20_000 });
-    await imageBlock
-      .getByRole('button', { name: 'Выбрать изображение истории', exact: true })
-      .click();
-    const imageMenu = imageBlock.getByRole('button', {
-      name: 'Действия с изображением',
-      exact: true,
-    });
-    await expect(imageMenu).toBeVisible();
-    const imageMenuBox = (await imageMenu.boundingBox())!;
-    expect(imageMenuBox.width).toBeCloseTo(44, 0);
-    expect(imageMenuBox.height).toBeCloseTo(44, 0);
-    await imageMenu.click();
-    const description = page.getByRole('textbox', {
-      name: 'Описание фото',
-      exact: true,
-    });
-    await expect(description).toBeVisible();
-    const descriptionBox = (await description.boundingBox())!;
-    await page.mouse.click(
-      descriptionBox.x + descriptionBox.width / 2,
-      descriptionBox.y + Math.min(12, descriptionBox.height / 2),
-    );
-    await expect(description).toBeFocused();
-    await description.pressSequentially('Описание кадра');
-    await expect(description).toHaveValue('Описание кадра');
-    await expect(headingMenu).toHaveCount(0);
-    await expect(imageMenu).toHaveAttribute('aria-expanded', 'true');
-  } finally {
-    await context.close();
-  }
+    try {
+      await page
+        .getByRole('button', { name: 'Добавить изображение', exact: true })
+        .click();
+      const picker = page.waitForEvent('filechooser');
+      await page
+        .getByRole('dialog', { name: 'Добавить фото в историю' })
+        .getByRole('button', { name: 'Загрузить новое фото', exact: true })
+        .click();
+      await (await picker).setFiles('e2e/fixtures/portfolio-photo-2.png');
+      await expect(
+        page.getByText('Настроить фото', { exact: true }),
+      ).toBeVisible();
+      const failed = page.waitForResponse(
+        (response) =>
+          workUpload(response.request(), id) && response.status() === 503,
+      );
+      await page.getByRole('button', { name: 'Готово', exact: true }).click();
+      await firstStarted;
+      expect(uploads[0]).toMatchObject({
+        kind: 'STORY_PHOTO',
+        expectedVersion: baseline.contentVersion,
+      });
+      expect(uploads[0].key).toBeTruthy();
+      const beforeLocal = 'Текст во время первой загрузки';
+      // DEC-151's intentionally unchanged promise; the old busy lock makes this red.
+      await expect(paragraph).toBeEditable();
+      await paragraph.fill(beforeLocal);
+      await expect(paragraph).toBeFocused();
+      await expect(
+        page.getByRole('button', { name: 'Добавить текст', exact: true }),
+      ).toBeDisabled();
+      await expect(
+        page.getByRole('button', { name: 'Добавить изображение', exact: true }),
+      ).toBeDisabled();
+      await expect(
+        page.getByRole('button', { name: 'Назад к изображениям', exact: true }),
+      ).toBeDisabled();
+      const snapshot = () =>
+        page.evaluate(
+          ({ account, work }) => {
+            const key = Object.keys(localStorage).find((key) =>
+              key.endsWith(`${account}:product-story:${work}`),
+            );
+            return key ? JSON.parse(localStorage.getItem(key)!) : null;
+          },
+          { account: userId, work: id },
+        );
+      await expect
+        .poll(snapshot)
+        .toMatchObject({
+          base: `${id}:${baseline.contentVersion}`,
+          values: { blocks: [{ type: 'PARAGRAPH', text: beforeLocal }] },
+        });
+      const currentUrl = page.url();
+      expect(
+        await page.evaluate(() =>
+          window.dispatchEvent(new Event('beforeunload', { cancelable: true })),
+        ),
+      ).toBe(false);
+      await page.evaluate(() => history.back());
+      await expect(page).toHaveURL(currentUrl);
+      await expect(paragraph).toHaveValue(beforeLocal);
+      expect(writes).toHaveLength(0);
+      expect((await read()).contentVersion).toBe(baseline.contentVersion);
+      releaseFirst();
+      await failed;
+      const retry = page.getByRole('button', {
+        name: 'Повторить загрузку фото',
+        exact: true,
+      });
+      await expect(retry).toBeEnabled();
+      await expect(paragraph).toHaveValue(beforeLocal);
+      expect(writes).toHaveLength(0);
+      expect((await read()).contentVersion).toBe(baseline.contentVersion);
+      const succeeded = page.waitForResponse(
+        (response) => workUpload(response.request(), id) && response.ok(),
+      );
+      await retry.click();
+      await retryStarted;
+      expect(uploads).toEqual([uploads[0], uploads[0]]);
+      const afterLocal = 'Текст во время повторной загрузки';
+      await expect(paragraph).toBeEditable();
+      await paragraph.fill(afterLocal);
+      await expect(paragraph).toBeFocused();
+      await expect
+        .poll(snapshot)
+        .toMatchObject({
+          base: `${id}:${baseline.contentVersion}`,
+          values: { blocks: [{ type: 'PARAGRAPH', text: afterLocal }] },
+        });
+      expect(writes).toHaveLength(0);
+      releaseRetry();
+      expect((await succeeded).ok()).toBe(true);
+      await expect(paragraph).toHaveValue(afterLocal);
+      await expect(paragraph).toBeFocused();
+      await expect
+        .poll(async () =>
+          (await read()).storyBlocks.some(
+            (block) => block.type === 'PARAGRAPH' && block.text === afterLocal,
+          ),
+        )
+        .toBe(true);
+      const final = await read();
+      expect(final.contentVersion).toBe(baseline.contentVersion + 2);
+      expect(final.images.map(({ id }) => id)).toEqual(
+        baseline.images.map(({ id }) => id),
+      );
+      expect(final.storyImages).toHaveLength(1);
+      expect(
+        final.storyBlocks.map((block) =>
+          block.type === 'IMAGE' ? block.mediaAssetId : block.text,
+        ),
+      ).toEqual([afterLocal, final.storyImages[0].id]);
+      expect(writes).toHaveLength(1);
+      expect(writes[0]).toMatchObject({
+        expectedVersion: baseline.contentVersion + 1,
+        blocks: [
+          { type: 'PARAGRAPH', text: afterLocal },
+          { type: 'IMAGE', mediaAssetId: final.storyImages[0].id },
+        ],
+      });
+      await expect.poll(snapshot).toBeNull();
+      await expect(
+        page.getByRole('img', { name: 'Фото истории работы', exact: true }),
+      ).toBeVisible();
+      const { buyer } = await createBuyerFixture();
+      const foreign = await authenticatedPage(browser, buyer);
+      try {
+        const me = await foreign.context.request.get(
+          `${e2eApiBaseURL}/api/auth/me`,
+        );
+        expect(me.ok()).toBe(true);
+        const binding = me.headers()['x-bidplace-session'];
+        expect(binding).toBeTruthy();
+        const denied = await foreign.context.request.get(
+          `${e2eApiBaseURL}/api/images/${final.storyImages[0].id}`,
+          { headers: { 'x-bidplace-session': binding! } },
+        );
+        expect(denied.status()).toBe(404);
+      } finally {
+        await foreign.context.close();
+      }
+    } finally {
+      releaseFirst();
+      releaseRetry();
+    }
+  });
 });

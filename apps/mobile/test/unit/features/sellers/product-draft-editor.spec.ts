@@ -2,7 +2,8 @@
 import { act, createElement, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { Product } from '@bidplace/contracts';
+import type { MediaMutationDto, Product } from '@bidplace/contracts';
+import { preparePhotoEdit } from '../../../../src/lib/media/photo-edit';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   draftId as id,
@@ -24,6 +25,7 @@ const api = vi.hoisted(() => ({
   create: vi.fn(),
   update: vi.fn(),
   replaceCreation: vi.fn(),
+  uploadWorkImage: vi.fn(),
   submit: vi.fn(),
   getProduct: vi.fn(),
   categories: vi.fn(),
@@ -31,12 +33,13 @@ const api = vi.hoisted(() => ({
   replace: vi.fn(),
   setParams: vi.fn(),
   blocked: false,
+  focused: true,
   onRemove: null as
     | null
     | ((event: { data: { action: { type: string } } }) => void),
 }));
 vi.mock('expo-router', () => ({
-  useIsFocused: () => true,
+  useIsFocused: () => api.focused,
   useRouter: () => ({ replace: api.replace, setParams: api.setParams }),
   useNavigation: () => ({ dispatch: api.dispatch }),
 }));
@@ -67,6 +70,7 @@ vi.mock('../../../../src/providers/api-provider', () => ({
       submit: api.submit,
     },
     sellers: { getProduct: api.getProduct },
+    images: { uploadWorkImage: api.uploadWorkImage },
     categories: { list: api.categories },
   }),
 }));
@@ -101,6 +105,18 @@ function mount(productId?: string, stepParam = '1', draftId?: string) {
   });
   return {
     client,
+    setFocused(focused: boolean) {
+      api.focused = focused;
+      act(() =>
+        root.render(
+          createElement(
+            QueryClientProvider,
+            { client },
+            createElement(Harness),
+          ),
+        ),
+      );
+    },
     get editor() {
       return editor;
     },
@@ -121,6 +137,7 @@ async function loaded(view: ReturnType<typeof mount>) {
 beforeEach(() => {
   vi.resetAllMocks();
   api.blocked = false;
+  api.focused = true;
   api.onRemove = null;
   api.categories.mockResolvedValue({
     categories: [{ id: categoryId, name: 'Painting', slug: 'painting' }],
@@ -231,6 +248,304 @@ describe('current version Work editor', () => {
       base: `${id}:1`,
       values: { blocks: [{ type: 'PARAGRAPH', text: 'Unsaved story' }] },
     });
+  });
+  const savedParagraph = {
+    id: '85555555-5555-4555-8555-555555555555',
+    type: 'PARAGRAPH' as const,
+    position: 0,
+    text: 'Saved story',
+  };
+  const storyAsset = {
+    ...work().images[0],
+    id: '95555555-5555-4555-8555-555555555555',
+    kind: 'STORY_PHOTO' as const,
+    previewUrl: '/api/images/95555555-5555-4555-8555-555555555555',
+  };
+  const storyCopyKey = `bidplace:draft:user-a:product-story:${id}`;
+  async function beginStoryUpload() {
+    api.getProduct.mockResolvedValue({
+      product: work({ storyBlocks: [savedParagraph] }),
+    });
+    const view = mount(id, '3');
+    await loaded(view);
+    const blob = new Blob(['fixture'], { type: 'image/png' });
+    const input = {
+      uri: 'blob:fixture',
+      width: 120,
+      height: 120,
+      file: blob,
+      mimeType: 'image/png',
+    };
+    vi.mocked(preparePhotoEdit).mockResolvedValue({
+      input,
+      blob,
+      dispose: () => undefined,
+    });
+    const pending = deferred<MediaMutationDto>();
+    api.uploadWorkImage.mockReturnValueOnce(pending.promise);
+    act(() => view.editor.setEditor({ input, kind: 'STORY_PHOTO' }));
+    act(() =>
+      view.editor.confirmEditor({
+        rotate: 0,
+        flipHorizontal: false,
+        flipVertical: false,
+        crop: null,
+      }),
+    );
+    await waitFor(() => expect(api.uploadWorkImage).toHaveBeenCalledOnce());
+    expect(view.editor.pendingPhoto?.expectedVersion).toBe(0);
+    expect(view.editor.pendingPhoto?.kind).toBe('STORY_PHOTO');
+    expect(view.editor.storyUploading).toBe(true);
+    // Generic edits would allow structural changes and stay fully locked.
+    act(() => view.editor.changeBlocks([]));
+    act(() => view.editor.editStoryText('unknown-key', 'Ignored'));
+    act(() =>
+      view.editor.editStoryText(savedParagraph.id, 'Ignored', 'altText'),
+    );
+    expect(view.editor.blocks).toMatchObject([
+      { id: savedParagraph.id, type: 'PARAGRAPH', text: 'Saved story' },
+    ]);
+    act(() =>
+      view.editor.editStoryText(savedParagraph.id, 'Unsaved while uploading'),
+    );
+    expect(view.editor.blocks).toMatchObject([
+      {
+        id: savedParagraph.id,
+        type: 'PARAGRAPH',
+        text: 'Unsaved while uploading',
+      },
+    ]);
+    expect(view.editor.busy).toBe(true);
+    removal();
+    expect(api.replaceCreation).not.toHaveBeenCalled();
+    expect(api.dispatch).not.toHaveBeenCalled();
+    return { view, pending };
+  }
+  it('rebases only its own confirmed story upload and preserves the exact in-flight text for the next CAS', async () => {
+    const { view, pending } = await beginStoryUpload();
+    api.getProduct.mockResolvedValueOnce({
+      product: work({
+        contentVersion: 1,
+        storyBlocks: [savedParagraph],
+        storyImages: [storyAsset],
+      }),
+    });
+    await act(async () =>
+      pending.resolve({ contentVersion: 1, asset: storyAsset }),
+    );
+    await waitFor(() => expect(view.editor.busy).toBe(false));
+    expect(view.editor.base?.contentVersion).toBe(1);
+    expect(view.editor.blocks).toMatchObject([
+      { type: 'PARAGRAPH', text: 'Unsaved while uploading' },
+      { type: 'IMAGE', mediaAssetId: storyAsset.id },
+    ]);
+    expect(
+      JSON.parse(window.localStorage.getItem(storyCopyKey)!),
+    ).toMatchObject({
+      base: `${id}:1`,
+      values: {
+        blocks: [
+          { text: 'Unsaved while uploading' },
+          { mediaAssetId: storyAsset.id },
+        ],
+      },
+    });
+    api.replaceCreation.mockResolvedValueOnce({
+      contentVersion: 2,
+      blocks: [
+        { ...savedParagraph, text: 'Unsaved while uploading' },
+        {
+          id: 'a5555555-5555-4555-8555-555555555555',
+          position: 1,
+          type: 'IMAGE',
+          mediaAssetId: storyAsset.id,
+          altText: null,
+        },
+      ],
+    });
+    removal();
+    await waitFor(() => expect(api.dispatch).toHaveBeenCalledOnce());
+    expect(api.replaceCreation).toHaveBeenCalledExactlyOnceWith(id, {
+      expectedVersion: 1,
+      blocks: [
+        {
+          id: savedParagraph.id,
+          type: 'PARAGRAPH',
+          text: 'Unsaved while uploading',
+        },
+        { type: 'IMAGE', mediaAssetId: storyAsset.id, altText: null },
+      ],
+    });
+  });
+  it('retains the original dirty story base when another mutation wins after the photo response', async () => {
+    const { view, pending } = await beginStoryUpload();
+    api.getProduct.mockResolvedValueOnce({
+      product: work({
+        contentVersion: 2,
+        storyBlocks: [{ ...savedParagraph, text: 'Remote text' }],
+        storyImages: [storyAsset],
+      }),
+    });
+    await act(async () =>
+      pending.resolve({ contentVersion: 1, asset: storyAsset }),
+    );
+    await waitFor(() => expect(view.editor.refreshOpen).toBe(true));
+    expect(view.editor.content?.contentVersion).toBe(2);
+    expect(view.editor.base?.contentVersion).toBe(0);
+    expect(view.editor.blocks).toMatchObject([
+      { type: 'PARAGRAPH', text: 'Unsaved while uploading' },
+    ]);
+    expect(view.editor.pendingPhoto).toBeNull();
+    expect(view.editor.dirty).toBe(true);
+    await waitFor(() =>
+      expect(
+        JSON.parse(window.localStorage.getItem(storyCopyKey)!),
+      ).toMatchObject({
+        base: `${id}:0`,
+        values: { blocks: [{ text: 'Unsaved while uploading' }] },
+      }),
+    );
+    act(() => view.editor.setRefreshOpen(false));
+    act(() => view.editor.go(4));
+    await waitFor(() => expect(view.editor.refreshOpen).toBe(true));
+    expect(api.replaceCreation).not.toHaveBeenCalled();
+    expect(api.update).not.toHaveBeenCalled();
+    expect(api.dispatch).not.toHaveBeenCalled();
+  });
+  it('does not replace a newer cached Work with the possibly stale confirmation read', async () => {
+    const { view, pending } = await beginStoryUpload();
+    const remote = work({
+      contentVersion: 2,
+      storyBlocks: [{ ...savedParagraph, text: 'Newer cached text' }],
+      storyImages: [storyAsset],
+    });
+    act(() =>
+      view.client.setQueryData(ownerWorkKeys.detail(id), { product: remote }),
+    );
+    api.getProduct.mockResolvedValueOnce({
+      product: work({
+        contentVersion: 1,
+        storyBlocks: [savedParagraph],
+        storyImages: [storyAsset],
+      }),
+    });
+    await act(async () =>
+      pending.resolve({ contentVersion: 1, asset: storyAsset }),
+    );
+    await waitFor(() => expect(view.editor.refreshOpen).toBe(true));
+    expect(view.client.getQueryData(ownerWorkKeys.detail(id))).toEqual({
+      product: remote,
+    });
+    expect(view.editor.base?.contentVersion).toBe(0);
+    expect(view.editor.blocks).toMatchObject([
+      { text: 'Unsaved while uploading' },
+    ]);
+    expect(api.replaceCreation).not.toHaveBeenCalled();
+    expect(api.update).not.toHaveBeenCalled();
+  });
+  it('does not reopen the original text-only lock after the screen loses and regains focus', async () => {
+    const { view, pending } = await beginStoryUpload();
+    const getCount = api.getProduct.mock.calls.length;
+    view.setFocused(false);
+    expect(view.editor.storyUploading).toBe(false);
+    view.setFocused(true);
+    expect(view.editor.storyUploading).toBe(false);
+    act(() =>
+      view.editor.editStoryText(savedParagraph.id, 'Ignored stale owner'),
+    );
+    expect(view.editor.blocks).toMatchObject([
+      { text: 'Unsaved while uploading' },
+    ]);
+    await act(async () =>
+      pending.resolve({ contentVersion: 1, asset: storyAsset }),
+    );
+    await waitFor(() => expect(view.editor.busy).toBe(false));
+    expect(view.editor.base?.contentVersion).toBe(0);
+    expect(view.editor.blocks).toMatchObject([
+      { text: 'Unsaved while uploading' },
+    ]);
+    expect(api.getProduct.mock.calls.length).toBe(getCount);
+    expect(api.replaceCreation).not.toHaveBeenCalled();
+  });
+  it('ignores a late story upload result and local edit attempt after the auth epoch retires', async () => {
+    const { view, pending } = await beginStoryUpload();
+    await act(async () => {
+      await clearAuthenticatedSession(view.client);
+    });
+    // Query retirement itself can refetch a still-mounted observer. The late
+    // upload completion must not start a further owned Work read.
+    await flush();
+    const getCount = api.getProduct.mock.calls.length;
+    const blocksBefore = view.editor.storyForm.getValues().blocks;
+    act(() =>
+      view.editor.editStoryText(savedParagraph.id, 'Should not be installed'),
+    );
+    expect(view.editor.storyForm.getValues().blocks).toEqual(blocksBefore);
+    await act(async () =>
+      pending.resolve({ contentVersion: 1, asset: storyAsset }),
+    );
+    await flush();
+    expect(view.editor.storyUploading).toBe(false);
+    expect(view.editor.pendingPhoto).toBeNull();
+    expect(view.client.getQueryData(ownerWorkKeys.detail(id))).toBeUndefined();
+    expect(api.getProduct.mock.calls.length).toBe(getCount);
+    expect(api.replaceCreation).not.toHaveBeenCalled();
+    expect(api.dispatch).not.toHaveBeenCalled();
+  });
+  it('allows only the virtual first paragraph to materialize while an empty story upload owns the lock', async () => {
+    const view = mount(id, '3');
+    await loaded(view);
+    const blob = new Blob(['fixture'], { type: 'image/png' });
+    const input = {
+      uri: 'blob:fixture',
+      width: 120,
+      height: 120,
+      file: blob,
+      mimeType: 'image/png',
+    };
+    vi.mocked(preparePhotoEdit).mockResolvedValue({
+      input,
+      blob,
+      dispose: () => undefined,
+    });
+    const pending = deferred<MediaMutationDto>();
+    api.uploadWorkImage.mockReturnValueOnce(pending.promise);
+    act(() => view.editor.setEditor({ input, kind: 'STORY_PHOTO' }));
+    act(() =>
+      view.editor.confirmEditor({
+        rotate: 0,
+        flipHorizontal: false,
+        flipVertical: false,
+        crop: null,
+      }),
+    );
+    await waitFor(() => expect(view.editor.storyUploading).toBe(true));
+    act(() => view.editor.editStoryText('unknown-old-key', 'Ignored'));
+    act(() =>
+      view.editor.changeBlocks([
+        { key: 'other', type: 'HEADING', text: 'Ignored' },
+      ]),
+    );
+    expect(view.editor.blocks).toEqual([]);
+    act(() => view.editor.editStoryText('virtual', 'First', 'text', true));
+    act(() =>
+      view.editor.editStoryText('another-virtual', 'Ignored', 'text', true),
+    );
+    expect(view.editor.blocks).toEqual([
+      { key: 'virtual', type: 'PARAGRAPH', text: 'First' },
+    ]);
+    expect(api.replaceCreation).not.toHaveBeenCalled();
+    api.getProduct.mockResolvedValueOnce({
+      product: work({ contentVersion: 1, storyImages: [storyAsset] }),
+    });
+    await act(async () =>
+      pending.resolve({ contentVersion: 1, asset: storyAsset }),
+    );
+    await waitFor(() => expect(view.editor.storyUploading).toBe(false));
+    expect(view.editor.blocks).toMatchObject([
+      { key: 'virtual', type: 'PARAGRAPH', text: 'First' },
+      { type: 'IMAGE', mediaAssetId: storyAsset.id },
+    ]);
   });
   it('does not navigate on a route-removal action while an ordinary save is in flight', async () => {
     const view = mount(id);
