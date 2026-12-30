@@ -8,7 +8,6 @@ import { View } from 'react-native';
 
 import { designTokens } from '@bidplace/design-tokens';
 
-import { BackButton } from '../../components/figma/BackButton';
 import { FigmaIconButton } from '../../components/figma/FigmaIconButton';
 import {
   SettingsGroup,
@@ -43,9 +42,17 @@ export function AccountSettingsScreen() {
             flexDirection: 'row',
             alignItems: 'center',
             justifyContent: 'space-between',
+            marginHorizontal:
+              (designTokens.size.settingsHeaderGlyph - designTokens.size.touch) /
+              2,
           }}
         >
-          <BackButton
+          <FigmaIconButton
+            icon="arrow-left-02"
+            label="Назад"
+            size="settingsHeader"
+            iconSize={designTokens.size.settingsHeaderGlyph}
+            frame={designTokens.size.touch}
             // dismissTo: в естественном стеке возвращает к существующему
             // /account, при direct/reload входе ведёт к /account без
             // собственных проверок history (web держит index под свежей
@@ -59,6 +66,7 @@ export function AccountSettingsScreen() {
             icon="x"
             size="settingsHeader"
             iconSize={designTokens.size.settingsHeaderGlyph}
+            frame={designTokens.size.touch}
             label="Закрыть настройки"
             onPress={() => router.dismissTo('/account')}
           />

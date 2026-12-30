@@ -142,3 +142,56 @@ test('settings heading stays centered between its current controls', async ({ pa
     path: resolve(evidence, `${info.project.name}-settings.png`),
   });
 });
+
+test('settings controls keep their mobile glyph positions and full hit targets', async ({
+  page,
+}, info) => {
+  await installAccountPresentation(page);
+  await mkdir(evidence, { recursive: true });
+  await page.setViewportSize({ width: 390, height: 750 });
+  await openPresentationAccount(page);
+  const openSettings = () =>
+    page.getByRole('button', { name: 'Настройки', exact: true }).click();
+  await openSettings();
+  await expect(page).toHaveURL(/account\/settings$/);
+
+  for (const width of [390, 375]) {
+    // Resize the open screen: centering and the real interactive area must follow.
+    await page.setViewportSize({ width, height: 750 });
+    const title = await page
+      .getByText('Настройки', { exact: true })
+      .boundingBox();
+    expect(title!.x + title!.width / 2).toBeCloseTo(width / 2, 0);
+    expect(
+      await page.evaluate(
+        () =>
+          document.documentElement.scrollWidth -
+          document.documentElement.clientWidth,
+      ),
+    ).toBeLessThanOrEqual(1);
+
+    for (const [label, glyphX, clickOffset] of [
+      ['Назад', 12, 2],
+      ['Закрыть настройки', width - 40, 42],
+    ] as const) {
+      const button = page.getByRole('button', { name: label, exact: true });
+      const hit = await button.boundingBox();
+      const glyph = await button.locator('svg').boundingBox();
+      expect(hit).toMatchObject({ width: 44, height: 44 });
+      expect(glyph).toMatchObject({ width: 28, height: 28 });
+      expect(glyph!.x).toBeCloseTo(glyphX, 0);
+      expect(glyph!.x - hit!.x).toBeCloseTo(8, 0);
+      expect(glyph!.y - hit!.y).toBeCloseTo(8, 0);
+      // Click in the real target, outside the visible icon, not just its center.
+      await page.mouse.click(hit!.x + clickOffset, hit!.y + 22);
+      await expect(page).toHaveURL(/\/account$/);
+      await openSettings();
+      await expect(page).toHaveURL(/account\/settings$/);
+    }
+    await page.screenshot({
+      path: resolve(evidence, `${info.project.name}-settings-${width}.png`),
+    });
+  }
+  await page.getByRole('button', { name: 'Назад', exact: true }).press('Enter');
+  await expect(page).toHaveURL(/\/account$/);
+});
