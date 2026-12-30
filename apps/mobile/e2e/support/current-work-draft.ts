@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import {
   expect,
   type Browser,
+  type BrowserContext,
+  type BrowserContextOptions,
   type FileChooser,
   type Page,
 } from '@playwright/test';
@@ -15,13 +17,23 @@ export async function withCurrentWorkDraft(
   browser: Browser,
   check: (draft: {
     page: Page;
+    context: BrowserContext;
     id: string;
     userId: string;
     read: () => Promise<Product>;
   }) => Promise<void>,
+  options?: {
+    recordVideo?: BrowserContextOptions['recordVideo'];
+    hasTouch?: boolean;
+  },
 ) {
   const { seller, categoryId } = await createSellerFixture();
-  const { page, context } = await authenticatedPage(browser, seller);
+  const { page, context } = await authenticatedPage(
+    browser,
+    seller,
+    options?.recordVideo,
+    { hasTouch: options?.hasTouch },
+  );
   try {
     await page.setViewportSize({ width: 390, height: 844 });
     const me = await context.request.get(e2eApiBaseURL + '/api/auth/me');
@@ -54,7 +66,7 @@ export async function withCurrentWorkDraft(
       expect(current.ok()).toBe(true);
       return productResponseSchema.parse(await current.json()).product;
     };
-    await check({ page, id, userId: seller.id, read });
+    await check({ page, context, id, userId: seller.id, read });
   } finally {
     await context.close();
   }
