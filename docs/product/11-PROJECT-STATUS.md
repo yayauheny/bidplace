@@ -5,6 +5,27 @@
 [план запуска](../launch/README.md). Прежние записи о реализации и проверках ниже
 сохранены как история до DB-first, не подтверждение новой схемы или green сборки.
 
+## 2026-12-31 — Dedicated photo editor, gesture and private-read contracts
+
+**Implemented:** five more historical media browser cases now drive the real
+bound Work author API and current single-photo editor. Work preparation failure
+retains its rotation for the exact replacement CAS; avatar preparation retains
+its editor after explicit withdrawal of the synthetic approved profile. The
+picker/cancel and ten-photo maximum, order-failure/retry and primary deletion
+check exact committed asset IDs and versions. Mouse vacancy/gap/Add/outside,
+preview/cancel, keyboard/reduced motion and Chromium touch autoscroll preserve
+the original geometry and commit only on valid drop. Two held and failed private
+blob reads keep their reserved-card geometry and individually retry, without an
+asset/version change. DEC-151's historical local-preview-until-remote policy is
+not implemented by the current private loading placeholder; this check does not
+claim local-preview UX equivalence. Story field/caret, menu attachment, focus
+and responsive evidence remain covered in that scenario. These five passed
+10/10 across Chromium/WebKit, and the first two upload scenarios passed their
+4/4 recheck. One initial run was interrupted after five completed Chromium
+passes; the two affected preparation/status cases then passed 4/4 and the
+other five WebKit cases 5/5. No runtime change; the eighth historical story
+editor case and the exact full matrix remain under verification.
+
 ## 2026-12-31 — Dedicated media browser harness and first upload scenarios
 
 **Implemented:** the guarded dedicated browser server delegates all four S3
