@@ -13,10 +13,12 @@ test('product composition keeps the gallery and shows the sale on a live auction
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`/product/${fixture.product.publicId}`);
 
-  await expect(page.getByText(fixture.product.title).first()).toBeVisible();
-  await expect(page.getByText(relatedTitle)).toBeVisible();
+  const productScrollView = page.getByTestId('product-scroll-view');
   await expect(
-    page.getByRole('heading', { level: 1, name: fixture.product.title }),
+    productScrollView.getByRole('heading', { level: 1, name: fixture.product.title, exact: true }),
+  ).toBeVisible();
+  await expect(
+    productScrollView.getByRole('link', { name: `${relatedTitle} — @${fixture.seller.slug}`, exact: true }),
   ).toBeVisible();
   await expect(
     page.getByRole('heading', { level: 2, name: 'Другие работы автора' }),
@@ -33,7 +35,6 @@ test('product composition keeps the gallery and shows the sale on a live auction
     0,
   );
 
-  const productScrollView = page.getByTestId('product-scroll-view');
   await productScrollView.evaluate((element) => {
     element.scrollTop = 900;
     element.dispatchEvent(new Event('scroll', { bubbles: true }));

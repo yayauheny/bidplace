@@ -1,105 +1,20 @@
 import { expect, test, type Page } from '@playwright/test';
 
-const PUBLIC_ID = 'daliEstate1';
+import {
+  mockMotionWork,
+  MOTION_WORK_PUBLIC_ID as PUBLIC_ID,
+} from './support/motion-portfolio-fixtures';
+
 const ACTION_HEIGHT = 80;
 const CONTROL_TOP = 12;
-const CONTROL_SIZE = 48;
+// DEC-128 replaced former glass Back variants with the one 42px muted
+// round BackButton. Share, action zone, insets and all dock geometry stay fixed.
+const BACK_CONTROL_SIZE = 42;
+const SHARE_CONTROL_SIZE = 48;
 const CONTROL_INSET = 20;
 const TABS_HEIGHT = 26;
-const IMAGE_A = '30000000-0000-4000-8000-0000000000a1';
-const IMAGE_B = '30000000-0000-4000-8000-0000000000a2';
-const checksum = 'a'.repeat(64);
-const categoryId = '10000000-0000-4000-8000-000000000099';
-
-function image(id: string, position: number) {
-  return {
-    id,
-    position,
-    url: `/api/images/${id}`,
-    mimeType: 'image/svg+xml',
-    byteLength: 120,
-    checksum,
-    width: 390,
-    height: 520,
-  };
-}
-
-function workFixture() {
-  const author = {
-    id: '10000000-0000-4000-8000-000000000014',
-    slug: 'motion-author',
-    fullName: 'Анна Морозова',
-    country: 'BY',
-    city: 'Минск',
-    discipline: 'Живопись',
-    practice: null,
-    profilePhotoUrl: '/api/sellers/motion-author/photo',
-    telegramUrl: null,
-    instagramUrl: null,
-    websiteUrl: null,
-    shortDescription: 'Короткая биография.',
-    biography: null,
-    achievements: [],
-    sharePath: '/authors/motion-author',
-  };
-  const work = {
-    id: '20000000-0000-4000-8000-000000000021',
-    publicId: PUBLIC_ID,
-    title: 'The First Days of Spring in Cadaqués, 1922',
-    story:
-      'Первый абзац истории работы для проверки вкладок.\n\nВторой абзац, чтобы страница точно скроллилась ниже галереи и шапки.\n\nТретий абзац длинной истории: материалы, место и связь автора с этой работой, чтобы sticky tabs проверялись на длинном контенте.',
-    categoryId,
-    technique: 'Масло',
-    materials: 'Холст',
-    dimensions: '40x50',
-    year: 1922,
-    uniqueness: 'Единственный экземпляр',
-    images: [image(IMAGE_A, 0), image(IMAGE_B, 1)],
-    publishedAt: '2026-09-16T00:00:00.000Z',
-    sharePath: `/works/${PUBLIC_ID}`,
-  };
-  return {
-    work,
-    author,
-    relatedWorks: [
-      {
-        work: {
-          ...work,
-          id: '20000000-0000-4000-8000-000000000022',
-          publicId: 'motionWork1',
-          title: 'Другая работа',
-          sharePath: '/works/motionWork1',
-          images: [image('30000000-0000-4000-8000-0000000000a3', 0)],
-        },
-        author,
-      },
-    ],
-  };
-}
-
-async function mockWork(page: Page) {
-  const payload = workFixture();
-  await page.route('**/api/auth/me', (route) =>
-    route.fulfill({ status: 401, json: { message: 'Unauthorized' } }),
-  );
-  await page.route('**/api/categories', (route) =>
-    route.fulfill({ json: { categories: [] } }),
-  );
-  await page.route('**/api/portfolio/facets', (route) =>
-    route.fulfill({
-      json: { materials: [], cities: ['Минск'], tags: ['Живопись'] },
-    }),
-  );
-  await page.route(`**/api/works/${PUBLIC_ID}`, (route) =>
-    route.fulfill({ json: payload }),
-  );
-  await page.route('**/api/images/**', (route) =>
-    route.fulfill({
-      contentType: 'image/svg+xml',
-      body: '<svg xmlns="http://www.w3.org/2000/svg" width="366" height="488"><rect width="366" height="488" fill="#888888"/></svg>',
-    }),
-  );
-}
+const story =
+  'Первый абзац истории работы для проверки вкладок.\n\nВторой абзац, чтобы страница точно скроллилась ниже галереи и шапки.\n\nТретий абзац длинной истории: материалы, место и связь автора с этой работой, чтобы sticky tabs проверялись на длинном контенте.';
 
 async function workMetrics(page: Page) {
   return page.evaluate(() => {
@@ -225,12 +140,12 @@ function expectPinnedControls(
   metrics: Awaited<ReturnType<typeof workMetrics>>,
   viewportWidth: number,
 ) {
-  expect(metrics.back?.width).toBeCloseTo(CONTROL_SIZE, 0);
-  expect(metrics.back?.height).toBeCloseTo(CONTROL_SIZE, 0);
+  expect(metrics.back?.width).toBeCloseTo(BACK_CONTROL_SIZE, 0);
+  expect(metrics.back?.height).toBeCloseTo(BACK_CONTROL_SIZE, 0);
   expect(metrics.back?.x).toBeCloseTo(CONTROL_INSET, 0);
   expect(metrics.back?.y).toBeCloseTo(CONTROL_TOP, 0);
-  expect(metrics.share?.width).toBeCloseTo(CONTROL_SIZE, 0);
-  expect(metrics.share?.height).toBeCloseTo(CONTROL_SIZE, 0);
+  expect(metrics.share?.width).toBeCloseTo(SHARE_CONTROL_SIZE, 0);
+  expect(metrics.share?.height).toBeCloseTo(SHARE_CONTROL_SIZE, 0);
   expect(metrics.share?.y).toBeCloseTo(CONTROL_TOP, 0);
   expect((metrics.share?.x ?? 0) + (metrics.share?.width ?? 0)).toBeCloseTo(
     viewportWidth - CONTROL_INSET,
@@ -238,27 +153,41 @@ function expectPinnedControls(
   );
 }
 
-async function swipeGallery(page: Page) {
-  await page.evaluate(() => {
-    const gallery = document.querySelector('[data-testid="work-gallery"]');
-    if (!(gallery instanceof HTMLElement)) {
-      throw new Error('missing work-gallery');
-    }
-    const scroller = [gallery, ...gallery.querySelectorAll<HTMLElement>('*')].find(
-      (node) => node.scrollWidth > node.clientWidth + 1,
+function galleryScrollGeometry(page: Page) {
+  return page.getByTestId('work-gallery-media').evaluate((element) => {
+    const scroller = [...element.querySelectorAll<HTMLElement>('*')].find(
+      (node) => ['auto', 'scroll'].includes(getComputedStyle(node).overflowX) &&
+        node.scrollWidth > node.clientWidth + 1,
     );
-    if (!scroller) {
-      throw new Error('missing gallery scroller');
-    }
-    scroller.scrollLeft = scroller.clientWidth;
-    scroller.dispatchEvent(new Event('scroll', { bubbles: true }));
+    if (!scroller) throw new Error('missing horizontal gallery scrollport');
+    return { left: scroller.scrollLeft, width: scroller.clientWidth };
   });
+}
+
+async function waitForGalleryPage(page: Page, targetIndex: 0 | 1) {
+  await expect.poll(async () => {
+    const { left, width } = await galleryScrollGeometry(page);
+    return left - width * targetIndex;
+  }).toBeCloseTo(0, 0);
+}
+
+async function swipeGallery(page: Page, targetIndex: 0 | 1) {
+  const media = page.getByTestId('work-gallery-media');
+  const before = await galleryScrollGeometry(page);
+  expect(before.width).toBeGreaterThan(0);
+  const targetLeft = targetIndex * before.width;
+  expect(before.left).not.toBeCloseTo(targetLeft, 0);
+  // Real browser horizontal input, not a synthetic scroll event on a parent.
+  await media.hover({ position: { x: before.width / 2, y: 200 } });
+  await page.mouse.wheel(targetLeft - before.left, 0);
+  await waitForGalleryPage(page, targetIndex);
+  await expect(media.getByRole('button', { name: `Открыть фото ${targetIndex + 1}`, exact: true })).toBeInViewport({ ratio: 0.9 });
 }
 
 test.describe('work header motion', () => {
   test('shows one Back and Share at expanded rest geometry', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 860 });
-    await mockWork(page);
+    await mockMotionWork(page, { story, related: 1 });
     await page.goto(`/product/${PUBLIC_ID}`);
     await waitForHeader(page);
     const rest = await workMetrics(page);
@@ -281,7 +210,10 @@ test.describe('work header motion', () => {
     await expect(page.getByRole('tab', { name: 'Детали', exact: true })).toBeVisible();
     await expect(
       page.getByRole('tab', { name: 'Оплата и доставка', exact: true }),
-    ).toBeVisible();
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole('tab', { name: 'Как проходит сделка', exact: true }),
+    ).toHaveCount(0);
     await expect(page.getByRole('tab', { name: /Торги/ })).toHaveCount(0);
   });
 
@@ -289,7 +221,7 @@ test.describe('work header motion', () => {
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 860 });
-    await mockWork(page);
+    await mockMotionWork(page, { story, related: 1 });
     await page.goto(`/product/${PUBLIC_ID}`);
     await waitForHeader(page);
     await stampActions(page);
@@ -316,7 +248,7 @@ test.describe('work header motion', () => {
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 860 });
-    await mockWork(page);
+    await mockMotionWork(page, { story, related: 1 });
     await page.goto(`/product/${PUBLIC_ID}`);
     await waitForHeader(page);
     await stampActions(page);
@@ -359,7 +291,7 @@ test.describe('work header motion', () => {
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 860 });
-    await mockWork(page);
+    await mockMotionWork(page, { story, related: 1 });
     await page.goto(`/product/${PUBLIC_ID}`);
     await waitForHeader(page);
     await stampActions(page);
@@ -397,7 +329,7 @@ test.describe('work header motion', () => {
 
   test('keeps one action pair across fast reverse jumps', async ({ page }) => {
     await page.setViewportSize({ width: 384, height: 832 });
-    await mockWork(page);
+    await mockMotionWork(page, { story, related: 1 });
     await page.goto(`/product/${PUBLIC_ID}`);
     await waitForHeader(page);
     await stampActions(page);
@@ -474,21 +406,46 @@ test.describe('work header motion', () => {
 
   test('keeps gallery swipe after the header mounts', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 860 });
-    await mockWork(page);
+    await mockMotionWork(page, { story, related: 1 });
     await page.goto(`/product/${PUBLIC_ID}`);
     await waitForHeader(page);
     await expect
       .poll(async () => (await workMetrics(page)).galleryCaption)
       .toBe('Фото 1 из 2');
-    await swipeGallery(page);
+    await stampActions(page);
+    await swipeGallery(page, 1);
     await expect
       .poll(async () => (await workMetrics(page)).galleryCaption)
       .toBe('Фото 2 из 2');
-    expectOneActions(await workMetrics(page));
+    await swipeGallery(page, 0);
+    await expect
+      .poll(async () => (await workMetrics(page)).galleryCaption)
+      .toBe('Фото 1 из 2');
+    const restored = await workMetrics(page);
+    expectOneActions(restored);
+    expect(restored.persistentBack).toBe(1);
+    expect(restored.persistentShare).toBe(1);
+
+    // Programmatic scroll from the real wider-gallery controls must still
+    // settle on the chosen page without a stale indicator after resize.
+    await page.setViewportSize({ width: 1024, height: 860 });
+    const next = page.getByRole('button', { name: 'Следующее фото', exact: true });
+    const previous = page.getByRole('button', { name: 'Предыдущее фото', exact: true });
+    await expect(next).toBeEnabled();
+    await next.click();
+    await waitForGalleryPage(page, 1);
+    await expect.poll(async () => (await workMetrics(page)).galleryCaption).toBe('Фото 2 из 2');
+    await previous.click();
+    await waitForGalleryPage(page, 0);
+    await expect.poll(async () => (await workMetrics(page)).galleryCaption).toBe('Фото 1 из 2');
+    const resized = await workMetrics(page);
+    expectOneActions(resized);
+    expect(resized.persistentBack).toBe(1);
+    expect(resized.persistentShare).toBe(1);
   });
 
   test('does not overflow at 390 or compact 384', async ({ page }) => {
-    await mockWork(page);
+    await mockMotionWork(page, { story, related: 1 });
     await page.setViewportSize({ width: 390, height: 860 });
     await page.goto(`/product/${PUBLIC_ID}`);
     await waitForHeader(page);
@@ -520,7 +477,7 @@ test.describe('work header motion', () => {
   test('deactivates the dock surface on slow reverse', async ({ page }) => {
     test.setTimeout(90_000);
     await page.setViewportSize({ width: 384, height: 832 });
-    await mockWork(page);
+    await mockMotionWork(page, { story, related: 1 });
     await page.goto(`/product/${PUBLIC_ID}`);
     await waitForHeader(page);
     await stampActions(page);
