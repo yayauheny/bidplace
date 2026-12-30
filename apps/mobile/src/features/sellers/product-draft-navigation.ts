@@ -47,16 +47,15 @@ export function useProductDraftNavigationGuard({
   useEffect(() => {
     if (!hasBrowserHistory() || !focused) return;
     let active = true;
+    let browserSaveInProgress = false;
     publishBrowserHistoryGuard('work', {
       id: historyId,
       intercept() {
         const current = live.current;
-        if (
-          !current.focused ||
-          current.leaving ||
-          (!current.dirty && !current.busy)
-        )
-          return null;
+        if (!current.focused) return null;
+        if (browserSaveInProgress || pending.current?.type === 'browser')
+          return { preservePendingResume: true };
+        if (current.leaving || (!current.dirty && !current.busy)) return null;
         if (current.busy) return {};
         return {
           onRestored(resume) {
@@ -67,11 +66,18 @@ export function useProductDraftNavigationGuard({
               live.current.leaving
             )
               return;
-            void live.current.saveBeforeLeave().then((saved) => {
-              if (!saved || !active || !live.current.focused) return;
-              pending.current = { type: 'browser', resume };
-              setLeaving(true);
-            });
+            browserSaveInProgress = true;
+            void live.current.saveBeforeLeave().then(
+              (saved) => {
+                browserSaveInProgress = false;
+                if (!saved || !active || !live.current.focused) return;
+                pending.current = { type: 'browser', resume };
+                setLeaving(true);
+              },
+              () => {
+                browserSaveInProgress = false;
+              },
+            );
           },
         };
       },

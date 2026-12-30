@@ -1,4 +1,6 @@
 type Restore = {
+  // A repeated traversal blocked by a pending save must not retire that save's replay.
+  preservePendingResume?: boolean;
   onRestoring?: () => void;
   onRestored?: (resume: () => void) => void;
 };
@@ -117,7 +119,6 @@ function onPopState(event: PopStateEvent) {
       return;
     }
   }
-  const turn = ++traversalTurn;
   const from = currentIndex;
   const restoreId = currentId;
   const delta =
@@ -127,6 +128,7 @@ function onPopState(event: PopStateEvent) {
     delta !== 0 && restoreId && guard
       ? guard.intercept(locationHref(), delta)
       : null;
+  const turn = result?.preservePendingResume ? traversalTurn : ++traversalTurn;
   if (!result || !restoreId || !guard) {
     remember(landedId ?? currentId, landedIndex);
     return;
@@ -137,18 +139,33 @@ function onPopState(event: PopStateEvent) {
     restored: () => {
       if (currentGuard()?.id !== guard.id || traversalTurn !== turn) return;
       let resumed = false;
-      result.onRestored?.(() => {
+      const resume = () => {
         if (
-          !resumed &&
-          traversalTurn === turn &&
-          currentGuard()?.id === guard.id &&
+          resumed ||
+          traversalTurn !== turn ||
+          currentGuard()?.id !== guard.id
+        )
+          return;
+        if (activeRestore?.id === restoreId) {
+          // The save may finish while another blocked Back is still returning
+          // to this entry. Wait for that restoration before replaying once.
+          const restoring = activeRestore;
+          const restored = restoring.restored;
+          restoring.restored = () => {
+            restored();
+            resume();
+          };
+          return;
+        }
+        if (
           historyId() === restoreId &&
           positionFrom(window.history.state) === from
         ) {
           resumed = true;
           window.history.go(-delta);
         }
-      });
+      };
+      result.onRestored?.(resume);
     },
   };
   window.history.go(delta);

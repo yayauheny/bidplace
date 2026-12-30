@@ -56,6 +56,60 @@ it('restores before resolving a draft save, then resumes the original traversal 
   }
 });
 
+it.each(['after', 'during'] as const)(
+  'resumes the original saved Back when another busy Back is restored (%s restoration)',
+  async (finish) => {
+    const length = begin();
+    let pendingResume: (() => void) | undefined;
+    let busy = false;
+    let allow = false;
+    const firstRestored = vi.fn((resume: () => void) => {
+      pendingResume = resume;
+      busy = true;
+    });
+    const blockedRestored = vi.fn();
+    const reset = vi.fn();
+    const saved = () => {
+      allow = true;
+      busy = false;
+      pendingResume?.();
+    };
+    window.addEventListener('popstate', reset);
+    try {
+      publishBrowserHistoryGuard('work', {
+        id: 'work',
+        intercept: () =>
+          allow
+            ? null
+            : busy
+              ? {
+                  preservePendingResume: true,
+                  onRestoring: finish === 'during' ? saved : undefined,
+                  onRestored: blockedRestored,
+                }
+              : { onRestored: firstRestored },
+      });
+      window.history.back();
+      await vi.waitFor(() => expect(firstRestored).toHaveBeenCalledOnce());
+      expect(path()).toBe('/products/draft');
+      window.history.back();
+      await vi.waitFor(() => expect(blockedRestored).toHaveBeenCalledOnce());
+      if (finish === 'after') {
+        expect(path()).toBe('/products/draft');
+        expect(reset).not.toHaveBeenCalled();
+        saved();
+      }
+      await vi.waitFor(() => expect(reset).toHaveBeenCalledOnce());
+      expect(path()).toBe('/cabinet');
+      window.history.forward();
+      await vi.waitFor(() => expect(path()).toBe('/products/draft'));
+      expect(window.history.length).toBe(length);
+    } finally {
+      window.removeEventListener('popstate', reset);
+    }
+  },
+);
+
 it('retires old replay intent on newer traversal, preserving same-entry draft updates', async () => {
   window.history.replaceState({ id: 'cabinet' }, '', '/cabinet');
   window.history.pushState({ id: 'profile' }, '', '/profile');
@@ -103,6 +157,46 @@ it('gives the focused auth overlay authority rather than acting on the underlyin
   await vi.waitFor(() => expect(auth).toHaveBeenCalledOnce());
   expect(work).not.toHaveBeenCalled();
   expect(path()).toBe('/cabinet');
+});
+
+it('cannot replay a preserved work traversal after the auth overlay supersedes it', async () => {
+  begin();
+  let resumeWork: (() => void) | undefined;
+  let allowWork = false;
+  const workRestored = vi.fn((resume: () => void) => {
+    resumeWork = resume;
+  });
+  const blockedRestored = vi.fn();
+  const authRestored = vi.fn();
+  publishBrowserHistoryGuard('work', {
+    id: 'work',
+    intercept: () =>
+      allowWork
+        ? null
+        : resumeWork
+          ? { preservePendingResume: true, onRestored: blockedRestored }
+          : { onRestored: workRestored },
+  });
+  window.history.back();
+  await vi.waitFor(() => expect(workRestored).toHaveBeenCalledOnce());
+  window.history.back();
+  await vi.waitFor(() => expect(blockedRestored).toHaveBeenCalledOnce());
+  publishBrowserHistoryGuard('auth', {
+    id: 'overlay',
+    intercept: () => ({ onRestored: authRestored }),
+  });
+  window.history.back();
+  await vi.waitFor(() => expect(authRestored).toHaveBeenCalledOnce());
+  clearBrowserHistoryGuard('auth', 'overlay');
+  allowWork = true;
+  const go = vi.spyOn(window.history, 'go');
+  try {
+    resumeWork?.();
+    expect(go).not.toHaveBeenCalled();
+    expect(path()).toBe('/products/draft');
+  } finally {
+    go.mockRestore();
+  }
 });
 
 it('does not treat a native window alias as a browser with History and DOM events', () => {
