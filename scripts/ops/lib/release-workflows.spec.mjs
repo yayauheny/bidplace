@@ -77,7 +77,7 @@ test('work editor CI selects actual current API suites and the current mobile ed
     'test/unit/features/products/portfolio-catalog-hooks.spec.ts',
     'test/unit/features/account/cabinet-visibility.spec.ts',
     'test/unit/features/search/search-panes.spec.ts',
-    'test/unit/lib/category-query.spec.ts',
+    'test/unit/lib/category-query.spec.tsx',
   ]) {
     assert.ok(workflow.includes(file), `Missing current mobile test: ${file}`);
     await readFile(resolve(root, 'apps/mobile', file));
