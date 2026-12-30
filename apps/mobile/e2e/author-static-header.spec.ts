@@ -414,13 +414,19 @@ test.describe('shared public desktop navigation', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/seller/desktop-focus');
     const nav = page.getByTestId('desktop-navigation');
-    const brandImage = await nav.getByTestId('bidplace-logo').locator('img').elementHandle();
-    expect(brandImage).not.toBeNull();
     const search = nav.getByRole('button', { name: 'Поиск', exact: true });
     await search.click();
-    await expect(page.getByRole('tablist', { name: 'Разделы поиска' })).toBeVisible();
+    await expect(page.getByRole('tablist', { name: 'Разделы Explore' })).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(search).toBeFocused();
+    const explore = page.getByTestId('explore-header');
+    await expect(explore.getByRole('button', { name: 'Открыть поиск', exact: true })).toBeFocused();
+    await explore.getByRole('button', { name: 'Назад', exact: true }).click();
+    await expect(page).toHaveURL(/\/seller\/desktop-focus$/);
+    // Explore is a real route; capture continuity only after returning to the author.
+    const brandImage = await nav.getByTestId('bidplace-logo').locator('img').elementHandle();
+    const avatar = await page.getByTestId('creator-avatar').elementHandle();
+    expect(brandImage).not.toBeNull();
+    expect(avatar).not.toBeNull();
     const profile = nav.getByRole('button', { name: 'Профиль', exact: true });
     await profile.click();
     await expect(page).toHaveURL(/\/login\?redirectTo=%2Fseller%2Fdesktop-focus/);
@@ -428,11 +434,15 @@ test.describe('shared public desktop navigation', () => {
     await page.keyboard.press('Escape');
     await expect(page).toHaveURL(/\/seller\/desktop-focus$/);
     await expect(profile).toBeFocused();
+    expect(await brandImage!.evaluate(node => node.isConnected)).toBe(true);
+    expect(await avatar!.evaluate(node => node.isConnected)).toBe(true);
     await nav.getByRole('button', { name: 'Создать', exact: true }).click();
     await expect(page.getByRole('dialog')).toBeVisible();
     await page.keyboard.press('Escape');
+    await expect(page).toHaveURL(/\/seller\/desktop-focus$/);
     await expect(nav.getByRole('button', { name: 'Создать', exact: true })).toBeFocused();
     expect(await brandImage!.evaluate(node => node.isConnected)).toBe(true);
+    expect(await avatar!.evaluate(node => node.isConnected)).toBe(true);
   });
 });
 
@@ -457,11 +467,16 @@ test('measures author composition and preserves identity across responsive layou
     if (width >= 1440) expect(new Set(positions).size).toBe(1);
     await page.screenshot({ path: `${w1EvidenceDir}/author-works-${test.info().project.name}-${width}.png` });
     await page.getByRole('tab', { name: 'Об авторе', exact: true }).click();
-    await expect.poll(async () => {
-      const bio = await page.getByText('Биография', { exact: true }).boundingBox();
-      const practice = await page.getByText('Практика и подход', { exact: true }).boundingBox();
-      return width >= 1024 ? bio?.y === practice?.y : (practice?.y ?? 0) > (bio?.y ?? 0);
-    }).toBe(true);
+    const bio = page.getByRole('heading', { name: 'Биография', exact: true });
+    const body = page.getByText('Короткая биография для проверки шапки.', { exact: true });
+    await expect(bio).toBeVisible();
+    await expect(body).toBeVisible();
+    const headingBox = await bio.boundingBox();
+    const bodyBox = await body.boundingBox();
+    expect(bodyBox!.y).toBeGreaterThanOrEqual(headingBox!.y + headingBox!.height);
+    expect(bodyBox!.x).toBeGreaterThanOrEqual(0);
+    expect(bodyBox!.x + bodyBox!.width).toBeLessThanOrEqual(width);
+    await expect(page.getByText('Практика и подход', { exact: true })).toHaveCount(0);
     await page.screenshot({ path: `${w1EvidenceDir}/author-about-${test.info().project.name}-${width}.png` });
     await page.getByRole('tab', { name: /^Работы/ }).click();
   }

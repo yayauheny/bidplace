@@ -12,11 +12,10 @@ test('approved author opens an owned Work from the cabinet', async ({
 
   try {
     await page.goto('/cabinet');
-    await expect(page.getByText('Кабинет автора')).toBeVisible();
-    await expect(page.getByText(fixture.product.title)).toBeVisible();
-    await page
-      .getByRole('link', { name: 'Редактировать', exact: true })
-      .click();
+    const cabinet = page.getByTestId('form-page');
+    await expect(cabinet.getByText('Кабинет автора')).toBeVisible();
+    await expect(cabinet.getByText(fixture.product.title)).toBeVisible();
+    await cabinet.getByRole('link', { name: 'Открыть', exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/products/${fixture.product.id}`));
   } finally {
     await context.close();
