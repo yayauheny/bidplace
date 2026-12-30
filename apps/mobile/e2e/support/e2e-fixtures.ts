@@ -349,13 +349,14 @@ export function createIsolatedWorksPaginationFixture() {
         data: { slug: 'page-' + tag, name: 'Page ' + tag },
       });
     const ids: string[] = [];
+    const newest = Date.now();
     for (let i = 0; i < 13; i++)
       ids.push(
         (
           await work(db, group.profile.id, material + ' ' + i, {
             categoryId: cat.id,
             materials: material,
-            date: new Date(Date.now() - i * 1000),
+            date: new Date(newest - i * 1000),
           })
         ).publicId,
       );
@@ -373,7 +374,6 @@ export function createIsolatedWorksPaginationFixture() {
     return {
       categoryId: cat.id,
       material,
-      pageTwoPublicId: ids[12]!,
       publicIds: ids,
       cleanup,
     };
@@ -386,12 +386,13 @@ export function createIsolatedAuthorsPaginationFixture() {
       searchQuery = 'Page ' + tag;
     const ids: string[] = [],
       slugs: string[] = [];
+    const newest = Date.now();
     for (let i = 0; i < 9; i++) {
       const a = await author(db, {
         fullName: searchQuery + ' ' + i,
         city,
         discipline: tag,
-        date: new Date(Date.now() - i * 1000),
+        date: new Date(newest - i * 1000),
       });
       ids.push(a.profile.id);
       slugs.push(a.seller.slug);
@@ -403,6 +404,6 @@ export function createIsolatedAuthorsPaginationFixture() {
           data: { status: 'SUSPENDED' },
         });
       });
-    return { tag, city, searchQuery, pageTwoSlug: slugs[8]!, slugs, cleanup };
+    return { tag, city, searchQuery, slugs, cleanup };
   });
 }

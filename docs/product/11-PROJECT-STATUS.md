@@ -5,6 +5,18 @@
 [план запуска](../launch/README.md). Прежние записи о реализации и проверках ниже
 сохранены как история до DB-first, не подтверждение новой схемы или green сборки.
 
+## 2026-12-31 — Explore browser contracts
+
+**Implemented:** `catalog-pagination.spec.ts` now owns both filtered catalog
+and Search pagination, with all four real entry scenarios retained. Each
+validates both API pages against ordered fixture identities, `hasMore` and
+visible results; Back restores both pages and scroll in Works. The obsolete
+`total` expectation and duplicate test file are removed. `explore.spec.ts`
+checks the shared query with section-local filters/sort, and the hover check
+uses the active tabpanel rather than an inactive Home card. Chromium and
+WebKit passed all 12 affected cases, no skips/retries. Runtime unchanged;
+the remaining wider browser matrix is still under verification.
+
 ## 2026-12-30 — Guest Create cancellation
 
 **Implemented:** closing login opened by a guest from a public author page returns to that mounted page. The protected Create destination is used only after successful login. Direct Create login without a public opener still closes to Home. See `AuthViewport`, `auth-focus-restore` and `author-static-header`.
