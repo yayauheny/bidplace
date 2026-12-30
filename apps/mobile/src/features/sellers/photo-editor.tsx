@@ -29,6 +29,7 @@ export function PhotoEditor({
   error,
   onConfirm,
   onCancel,
+  cancelFocusTarget,
 }: {
   input: ImageUploadInput;
   confirmed: PhotoEdit;
@@ -40,6 +41,7 @@ export function PhotoEditor({
   error?: string | null;
   onConfirm: (edit: PhotoEdit) => void;
   onCancel: () => void;
+  cancelFocusTarget?: () => HTMLElement | null;
 }) {
   const palette = useAppTheme();
   const editor = useRef<PhotoCropSurfaceHandle>(null);
@@ -49,12 +51,24 @@ export function PhotoEditor({
       typeof HTMLElement !== 'undefined' && close.current instanceof HTMLElement
         ? close.current
         : null,
+    shouldRestore: cancelFocusTarget
+      ? () => {
+          // A route change or another dialog may already own the focus.
+          const active = document.activeElement;
+          return (
+            !active ||
+            active === document.body ||
+            active === document.documentElement
+          );
+        }
+      : undefined,
     fallback: () =>
       typeof document === 'undefined'
         ? null
-        : document.querySelector<HTMLElement>(
+        : (cancelFocusTarget?.() ??
+          document.querySelector<HTMLElement>(
             '[aria-label="Добавить изображения"], [aria-label="Изменить фото"], [aria-label="Загрузить фото"]',
-          ),
+          )),
   });
   useEffect(() => {
     if (Platform.OS === 'web') {

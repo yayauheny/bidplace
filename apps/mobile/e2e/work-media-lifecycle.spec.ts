@@ -1,15 +1,25 @@
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { e2eEvidenceDir } from './support/evidence-dir';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import {
+  expect,
+  test,
+  type Locator,
+  type Page,
+  type Request,
+} from '@playwright/test';
 import { authenticatedPage } from './support/auth-session';
 import {
+  createBuyerFixture,
   createSellerFixture,
 } from './support/e2e-fixtures';
-import {
-  e2eApiBaseURL,
-} from './support/e2e-env';
+import { e2eApiBaseURL } from './support/e2e-env';
 import { readFileSync } from 'node:fs';
+import {
+  selectDraftPhoto,
+  uploadDraftPhoto,
+  withCurrentWorkDraft,
+} from './support/current-work-draft';
 
 async function captureWorkStep(page: Page, name: string) {
   const directory = resolve(e2eEvidenceDir, '2026-10-21-work-editor');
@@ -38,231 +48,275 @@ async function captureWorkStep(page: Page, name: string) {
 // The retired two-revision publication flow is covered on the current schema by
 // portfolio-wave2-live (real UI) and mvp-media.integration (R2/purge faults).
 // Keep editor/gesture scenarios below: server-level tests cannot prove these.
+function workUpload(request: Request, id: string) {
+  return (
+    request.method() === 'POST' &&
+    new URL(request.url()).pathname === `/api/author/works/${id}/images`
+  );
+}
+
+function uploadIdentity(request: Request) {
+  const body = request.postDataBuffer()?.toString('latin1') ?? '';
+  const field = (name: string) =>
+    new RegExp(`name="${name}"\\r\\n\\r\\n([^\\r\\n]+)`).exec(body)?.[1];
+  return {
+    key: request.headers()['idempotency-key'],
+    expectedVersion: Number(field('expectedVersion')),
+    kind: field('kind'),
+    replaceAssetId: field('replaceAssetId'),
+  };
+}
+
+async function expectDecodedPhoto(page: Page, index: number) {
+  const photo = page.getByRole('img', { name: `Фото ${index}`, exact: true });
+  await expect(photo).toBeVisible();
+  await expect
+    .poll(() =>
+      photo.evaluate((node) => {
+        const image =
+          node instanceof HTMLImageElement ? node : node.querySelector('img');
+        return (
+          !!image &&
+          image.complete &&
+          image.naturalWidth > 0 &&
+          image.naturalHeight > 0
+        );
+      }),
+    )
+    .toBe(true);
+}
+
 test('shows a partial gallery upload and retries only the unfinished photo', async ({
   browser,
 }, testInfo) => {
-  const { seller, categoryId } = await createSellerFixture();
-  const { context, page } = await authenticatedPage(browser, seller);
-  try {
-    const created = await context.request.post(
-      `${e2eApiBaseURL}/api/products`,
-      { data: { title: 'Photo upload browser check', categoryId } },
-    );
-    expect(created.status()).toBe(201);
-    const { product } = await created.json();
-    let attempts = 0;
-    const keys: string[] = [];
-    await page.route(`**/api/products/${product.id}/images`, async (route) => {
-      if (route.request().method() !== 'POST') return route.continue();
-      attempts += 1;
-      keys.push(route.request().headers()['idempotency-key']!);
-      if (attempts === 2)
+  await withCurrentWorkDraft(browser, async ({ page, id, read }) => {
+    const baseline = await read();
+    const identities: ReturnType<typeof uploadIdentity>[] = [];
+    let release!: () => void;
+    let arrived!: () => void;
+    const retryGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const retryArrived = new Promise<void>((resolve) => {
+      arrived = resolve;
+    });
+    await page.route(`**/api/author/works/${id}/images`, async (route) => {
+      if (!workUpload(route.request(), id)) return route.continue();
+      identities.push(uploadIdentity(route.request()));
+      if (identities.length === 2)
         return route.fulfill({
           status: 503,
-          contentType: 'application/json',
-          body: JSON.stringify({
+          json: {
             statusCode: 503,
             message: 'Image processing is busy; retry later',
-          }),
+          },
         });
+      if (identities.length === 3) {
+        arrived();
+        await retryGate;
+      }
       return route.continue();
     });
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(`/products/${product.id}?flow=creation&step=2`);
-    const chooser = page.waitForEvent('filechooser');
-    await page.getByRole('button', { name: 'Добавить изображения' }).click();
-    const png = readFileSync('e2e/fixtures/profile-photo.png');
-    await (
-      await chooser
-    ).setFiles([
-      {
+    try {
+      await page.goto(`/products/${id}?flow=creation&step=2`);
+      const png = readFileSync('e2e/fixtures/profile-photo.png');
+      await uploadDraftPhoto(page, id, {
         name: 'large.png',
         mimeType: 'image/png',
         buffer: Buffer.concat([png, Buffer.alloc(7 * 1024 * 1024)]),
-      },
-      { name: 'second.png', mimeType: 'image/png', buffer: png },
-    ]);
-    await page.getByRole('button', { name: /Загрузить \d+ фото/ }).click();
-    await expect(
-      page.getByRole('button', { name: /^Повторить загрузку фото/ }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole('img', { name: 'Фото 1', exact: true }),
-    ).toBeVisible();
-    await expect(page.getByRole('img', { name: /^Фото \d+$/ })).toHaveCount(2);
-    await expect(
-      page.getByRole('button', { name: 'Добавить изображения', exact: true }),
-    ).toBeEnabled();
-    await expect(
-      page.getByRole('button', {
+      });
+      await expectDecodedPhoto(page, 1);
+      const first = await read();
+      expect(first.images).toHaveLength(1);
+      expect(first.contentVersion).toBe(baseline.contentVersion + 1);
+      const firstId = first.images[0].id;
+      expect(identities[0]).toMatchObject({
+        expectedVersion: baseline.contentVersion,
+        kind: 'WORK_PHOTO',
+      });
+      expect(identities[0].key).toBeTruthy();
+      await selectDraftPhoto(page, 'e2e/fixtures/profile-photo.png');
+      const failed = page.waitForResponse(
+        (response) =>
+          workUpload(response.request(), id) && response.status() === 503,
+      );
+      await page.getByRole('button', { name: 'Готово', exact: true }).click();
+      await failed;
+      const retry = page.getByRole('button', {
+        name: 'Повторить загрузку фото',
+        exact: true,
+      });
+      const cancel = page.getByRole('button', {
+        name: 'Отменить загрузку и обновить',
+        exact: true,
+      });
+      const add = page.getByRole('button', {
+        name: 'Добавить изображения',
+        exact: true,
+      });
+      const next = page.getByRole('button', {
         name: 'Продолжить',
         exact: true,
-      }),
-    ).toBeDisabled();
-    await expect(
-      page.getByRole('button', { name: '3. История создания', exact: true }),
-    ).toBeDisabled();
-    await expect(
-      page.getByRole('button', { name: '4. Проверка', exact: true }),
-    ).toBeDisabled();
-    for (const width of [320, 390, 414, 440, 1024, 1440]) {
-      await page.setViewportSize({ width, height: 900 });
-      await expect
-        .poll(() =>
-          page.evaluate(
-            () => document.documentElement.scrollWidth <= innerWidth,
-          ),
-        )
-        .toBe(true);
-      const preview = page.getByRole('img', {
-        name: 'Фото 2',
+      });
+      const storyStep = page.getByRole('button', {
+        name: '3. История создания',
         exact: true,
       });
-      await expect(preview).toBeVisible();
-      for (const name of ['Повторить загрузку фото 2', 'Удалить фото 2']) {
-        const action = page.getByRole('button', { name, exact: true });
-        await expect(action).toBeInViewport();
-        const bounds = await action.boundingBox();
-        const imageBounds = await preview.boundingBox();
-        expect(bounds?.y).toBeGreaterThanOrEqual(imageBounds!.y);
-        expect((bounds?.y ?? 0) + (bounds?.height ?? 0)).toBeLessThanOrEqual(
-          imageBounds!.y + imageBounds!.height,
-        );
-        expect(bounds?.x).toBeGreaterThanOrEqual(0);
-        expect((bounds?.x ?? 0) + (bounds?.width ?? 0)).toBeLessThanOrEqual(
-          width,
-        );
+      const reviewStep = page.getByRole('button', {
+        name: '4. Проверка',
+        exact: true,
+      });
+      const back = page.getByRole('button', { name: 'Назад', exact: true });
+      const edit = page.getByRole('button', {
+        name: 'Редактировать фото 1',
+        exact: true,
+      });
+      await expect(retry).toBeEnabled();
+      await expect(cancel).toBeEnabled();
+      for (const control of [storyStep, reviewStep, back, edit])
+        await expect(control).toBeDisabled();
+      await expect(add).toBeDisabled();
+      await expect(next).toBeDisabled();
+      await expectDecodedPhoto(page, 1);
+      await expect(page.getByRole('img', { name: /^Фото \d+$/ })).toHaveCount(
+        1,
+      );
+      const afterFailure = await read();
+      expect(afterFailure.contentVersion).toBe(first.contentVersion);
+      expect(afterFailure.images.map(({ id }) => id)).toEqual([firstId]);
+      expect(identities[1]).toMatchObject({
+        expectedVersion: first.contentVersion,
+        kind: 'WORK_PHOTO',
+      });
+      expect(identities[1].key).toBeTruthy();
+      expect(identities[1].key).not.toBe(identities[0].key);
+      for (const width of [320, 390, 414, 440, 1024, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        await expect
+          .poll(() =>
+            page.evaluate(
+              () => document.documentElement.scrollWidth <= innerWidth,
+            ),
+          )
+          .toBe(true);
+        for (const control of [retry, cancel]) {
+          await control.scrollIntoViewIfNeeded();
+          await expect(control).toBeInViewport();
+          const box = (await control.boundingBox())!;
+          expect(box.x).toBeGreaterThanOrEqual(0);
+          expect(box.x + box.width).toBeLessThanOrEqual(width);
+        }
+        await page.screenshot({
+          path: testInfo.outputPath(`upload-partial-${width}.png`),
+          fullPage: true,
+        });
+        await photoEvidence(page, `partial-error-${width}`);
       }
-      await page.screenshot({
-        path: testInfo.outputPath(`upload-partial-${width}.png`),
-        fullPage: true,
-      });
-      await photoEvidence(page, `partial-error-${width}`);
+      await page.setViewportSize({ width: 390, height: 874 });
+      const retried = page.waitForResponse(
+        (response) => workUpload(response.request(), id) && response.ok(),
+      );
+      await retry.click();
+      await retryArrived;
+      await expect(retry).toBeDisabled();
+      await expect(add).toBeDisabled();
+      await expect(next).toBeDisabled();
+      for (const control of [storyStep, reviewStep, back, edit])
+        await expect(control).toBeDisabled();
+      await photoEvidence(page, 'retry-reconciling-390');
+      release();
+      await retried;
+      await expectDecodedPhoto(page, 2);
+      await expect(page.getByRole('img', { name: /^Фото \d+$/ })).toHaveCount(
+        2,
+      );
+      await expect(add).toBeEnabled();
+      await expect(next).toBeEnabled();
+      for (const control of [storyStep, back, edit])
+        await expect(control).toBeEnabled();
+      // A loaded draft now allows review via its own current wizard rules.
+      await expect(reviewStep).toBeEnabled();
+      await expect(retry).toHaveCount(0);
+      await photoEvidence(page, 'retry-success-390');
+      expect(identities).toHaveLength(3);
+      expect(identities[2]).toEqual(identities[1]);
+      const saved = await read();
+      expect(saved.contentVersion).toBe(first.contentVersion + 1);
+      expect(saved.images.map(({ position }) => position)).toEqual([0, 1]);
+      expect(saved.images[0].id).toBe(firstId);
+      expect(saved.images[1].id).not.toBe(firstId);
+      // A real foreign session cannot read the private draft asset. The owner has just decoded it.
+      const { buyer } = await createBuyerFixture();
+      const foreign = await authenticatedPage(browser, buyer);
+      try {
+        const me = await foreign.context.request.get(
+          `${e2eApiBaseURL}/api/auth/me`,
+        );
+        expect(me.ok()).toBe(true);
+        const binding = me.headers()['x-bidplace-session'];
+        expect(binding).toBeTruthy();
+        const denied = await foreign.context.request.get(
+          `${e2eApiBaseURL}/api/images/${saved.images[1].id}`,
+          { headers: { 'x-bidplace-session': binding! } },
+        );
+        expect(denied.status()).toBe(404);
+      } finally {
+        await foreign.context.close();
+      }
+      await next.click();
+      await expect(page).toHaveURL(/step=3/);
+    } finally {
+      release();
     }
-    let releaseCheck!: () => void;
-    const checkGate = new Promise<void>((resolve) => {
-      releaseCheck = resolve;
-    });
-    await page.route(
-      `**/api/products/${product.id}/image-operations/**`,
-      async (route) => {
-        await checkGate;
-        await route.continue();
-      },
-    );
-    await page
-      .getByRole('button', { name: /^Повторить загрузку фото/ })
-      .click();
-    await expect(page.getByText('Подготовка', { exact: true })).toBeVisible();
-    await expect(
-      page.getByRole('button', { name: /^Повторить загрузку фото/ }),
-    ).toHaveCount(0);
-    await expect(
-      page.getByRole('button', { name: 'Добавить изображения' }),
-    ).toBeDisabled();
-    await photoEvidence(page, 'retry-reconciling-390');
-    for (const frame of [1, 2, 3]) {
-      await page.screenshot({
-        path: resolve(
-          e2eEvidenceDir,
-          `2026-10-27-photo-review/${test.info().project.name}-retry-frame-${frame}.png`,
-        ),
-      });
-      await page.waitForTimeout(80);
-    }
-    releaseCheck();
-    await expect(page.getByRole('img', { name: /^Фото \d+$/ })).toHaveCount(2);
-    await expect(
-      page.getByRole('img', { name: 'Фото 2', exact: true }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole('button', { name: 'Добавить изображения', exact: true }),
-    ).toBeEnabled();
-    await expect(
-      page.getByRole('button', { name: 'Продолжить', exact: true }),
-    ).toBeEnabled();
-    await page.setViewportSize({ width: 390, height: 874 });
-    await photoEvidence(page, 'retry-success-390');
-    expect(attempts).toBe(3);
-    expect(keys[2]).toBe(keys[1]);
-    expect(keys[1]).not.toBe(keys[0]);
-    await expect(
-      page.getByRole('button', { name: 'Продолжить', exact: true }),
-    ).toBeEnabled();
-    await page.getByRole('button', { name: 'Продолжить', exact: true }).click();
-    await expect(page).toHaveURL(/step=3/);
-  } finally {
-    await context.close();
-  }
+  });
 });
 
-test('uploads a mixed JPEG PNG WebP selection and renders every saved photo', async ({
+test('uploads JPEG PNG WebP in sequence and renders every saved photo', async ({
   browser,
 }) => {
-  const { seller, categoryId } = await createSellerFixture();
-  const { context, page } = await authenticatedPage(browser, seller);
-  try {
-    const created = await context.request.post(
-      `${e2eApiBaseURL}/api/products`,
-      {
-        data: { title: 'Mixed photo formats', categoryId },
-      },
-    );
-    expect(created.status()).toBe(201);
-    const { product } = await created.json();
-    const requests: string[] = [];
-    page.on('request', (request) => {
-      if (
-        request.method() === 'POST' &&
-        request.url().endsWith(`/products/${product.id}/images`)
-      ) {
-        requests.push(request.headers()['idempotency-key']!);
-      }
+  await withCurrentWorkDraft(browser, async ({ page, id, read }) => {
+    const initial = await read();
+    const requests: ReturnType<typeof uploadIdentity>[] = [];
+    // Chromium omits multipart body bytes from non-intercepted request events.
+    // Observe the actual outgoing body at interception without changing it.
+    await page.route(`**/api/author/works/${id}/images`, async (route) => {
+      if (workUpload(route.request(), id))
+        requests.push(uploadIdentity(route.request()));
+      return route.continue();
     });
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(`/products/${product.id}?flow=creation&step=2`);
-    const chooser = page.waitForEvent('filechooser');
-    await page.getByRole('button', { name: 'Добавить изображения' }).click();
-    await (
-      await chooser
-    ).setFiles([
-      'e2e/fixtures/work-photo.jpg',
-      'e2e/fixtures/profile-photo.png',
-      'e2e/fixtures/work-photo.webp',
-    ]);
-    await expect(
-      page.getByRole('button', { name: /Загрузить 3 фото/ }),
-    ).toBeVisible();
-    await page.getByRole('button', { name: /Загрузить 3 фото/ }).click();
+    await page.goto(`/products/${id}?flow=creation&step=2`);
+    const files = ['work-photo.jpg', 'profile-photo.png', 'work-photo.webp'];
+    for (const [index, file] of files.entries()) {
+      await uploadDraftPhoto(page, id, 'e2e/fixtures/' + file);
+      await expectDecodedPhoto(page, index + 1);
+      const current = await read();
+      expect(current.contentVersion).toBe(initial.contentVersion + index + 1);
+      expect(current.images).toHaveLength(index + 1);
+    }
     await expect(page.getByRole('img', { name: /^Фото \d+$/ })).toHaveCount(3);
-    await expect(
-      page.getByRole('img', { name: 'Фото 3', exact: true }),
-    ).toBeVisible();
     await expect(
       page.getByRole('button', { name: 'Назад', exact: true }),
     ).toBeEnabled();
-    for (const index of [1, 2, 3]) {
-      const preview = page.locator(`[aria-label="Фото ${index}"] img`);
-      await expect(preview).toBeVisible();
-      await expect
-        .poll(() =>
-          preview.evaluate((node) => {
-            const image = node as HTMLImageElement;
-            return (
-              image.complete &&
-              image.naturalWidth > 0 &&
-              image.naturalHeight > 0
-            );
-          }),
-        )
-        .toBe(true);
-    }
+    for (const index of [1, 2, 3]) await expectDecodedPhoto(page, index);
+    const before = await read();
+    expect(new Set(before.images.map(({ id }) => id)).size).toBe(3);
+    expect(requests.map(({ expectedVersion }) => expectedVersion)).toEqual([
+      initial.contentVersion,
+      initial.contentVersion + 1,
+      initial.contentVersion + 2,
+    ]);
+    expect(
+      requests.every(({ key, kind }) => Boolean(key) && kind === 'WORK_PHOTO'),
+    ).toBe(true);
+    expect(new Set(requests.map(({ key }) => key)).size).toBe(3);
     await expect(
       page.getByRole('button', { name: 'Продолжить', exact: true }),
     ).toBeEnabled();
-    await page
-      .getByRole('button', { name: 'Редактировать фото 1', exact: true })
-      .click();
+    const edit = page.getByRole('button', {
+      name: 'Редактировать фото 1',
+      exact: true,
+    });
+    await edit.click();
     await expect(
       page.getByText('Настроить фото', { exact: true }),
     ).toBeVisible();
@@ -272,32 +326,50 @@ test('uploads a mixed JPEG PNG WebP selection and renders every saved photo', as
     await page.getByRole('button', { name: 'Отразить', exact: true }).click();
     await page.getByRole('button', { name: 'Сбросить', exact: true }).click();
     await page.keyboard.press('Escape');
-    await expect(
-      page.getByRole('button', { name: 'Редактировать фото 1', exact: true }),
-    ).toBeFocused();
-    await page
-      .getByRole('button', { name: 'Редактировать фото 1', exact: true })
-      .click();
+    await expect(edit).toBeFocused();
+    expect((await read()).contentVersion).toBe(before.contentVersion);
+    // A keyboard opener and the explicit close control return to the same asset too.
+    await edit.press('Enter');
+    await expect(page.getByText('Настроить фото', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Назад', exact: true }).click();
+    await expect(edit).toBeFocused();
+    expect((await read()).contentVersion).toBe(before.contentVersion);
+    expect(requests).toHaveLength(3);
+    await edit.click();
     await page.getByRole('tab', { name: 'Кадрировать', exact: true }).click();
     const crop = page.getByRole('group', { name: /^Кадрирование:/ });
     await crop.focus();
     await page.keyboard.press('Alt+ArrowLeft');
     await page.keyboard.press('ArrowRight');
     await captureWorkStep(page, 'photo-editor');
+    const replaced = page.waitForResponse((response) =>
+      workUpload(response.request(), id),
+    );
     await page.getByRole('button', { name: 'Готово', exact: true }).click();
-    await page
-      .getByRole('button', { name: 'Загрузить 1 фото', exact: true })
-      .click();
+    expect((await replaced).ok()).toBe(true);
     await expect(
       page.getByRole('button', { name: 'Продолжить', exact: true }),
     ).toBeEnabled();
-    expect(requests).toHaveLength(3);
-    expect(new Set(requests).size).toBe(3);
+    expect(requests).toHaveLength(4);
+    expect(new Set(requests.map(({ key }) => key)).size).toBe(4);
+    expect(requests[3]).toMatchObject({
+      expectedVersion: before.contentVersion,
+      replaceAssetId: before.images[0].id,
+      kind: 'WORK_PHOTO',
+    });
+    const after = await read();
+    expect(after.contentVersion).toBe(before.contentVersion + 1);
+    expect(after.images.map(({ position }) => position)).toEqual([0, 1, 2]);
+    expect(after.images[0].id).not.toBe(before.images[0].id);
+    expect(after.images.slice(1).map(({ id }) => id)).toEqual(
+      before.images.slice(1).map(({ id }) => id),
+    );
     await page.reload();
-    await expect(page.getByRole('img', { name: /^Фото \d+$/ })).toHaveCount(3);
-  } finally {
-    await context.close();
-  }
+    for (const index of [1, 2, 3]) await expectDecodedPhoto(page, index);
+    expect((await read()).images.map(({ id }) => id)).toEqual(
+      after.images.map(({ id }) => id),
+    );
+  });
 });
 
 async function photoEvidence(page: Page, name: string) {

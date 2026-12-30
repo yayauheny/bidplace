@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { expect, type Browser, type Page } from '@playwright/test';
+import {
+  expect,
+  type Browser,
+  type FileChooser,
+  type Page,
+} from '@playwright/test';
 import { productResponseSchema, type Product } from '@bidplace/contracts';
 import { authenticatedPage } from './auth-session';
 import { e2eApiBaseURL } from './e2e-env';
@@ -55,12 +60,25 @@ export async function withCurrentWorkDraft(
   }
 }
 
-export async function uploadDraftPhoto(page: Page, workId: string) {
+export async function selectDraftPhoto(
+  page: Page,
+  file: Parameters<
+    FileChooser['setFiles']
+  >[0] = 'e2e/fixtures/profile-photo.png',
+) {
   const chooser = page.waitForEvent('filechooser');
   await page
     .getByRole('button', { name: 'Добавить изображения', exact: true })
     .click();
-  await (await chooser).setFiles('e2e/fixtures/profile-photo.png');
+  await (await chooser).setFiles(file);
+}
+
+export async function uploadDraftPhoto(
+  page: Page,
+  workId: string,
+  file?: Parameters<FileChooser['setFiles']>[0],
+) {
+  await selectDraftPhoto(page, file);
   const done = page.waitForResponse(
     (r) =>
       r.request().method() === 'POST' &&

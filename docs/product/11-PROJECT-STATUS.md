@@ -5,6 +5,38 @@
 [план запуска](../launch/README.md). Прежние записи о реализации и проверках ниже
 сохранены как история до DB-first, не подтверждение новой схемы или green сборки.
 
+## 2026-12-31 — Dedicated media browser harness and first upload scenarios
+
+**Implemented:** the guarded dedicated browser server delegates all four S3
+object operations (GET/HEAD/PUT/DELETE) to the same disposable-database local
+store used for fixture bytes, with actual checksums, conditional writes and
+key boundaries; no external provider endpoint or DNS is used. It stops the
+current central tick timer and manually drives the real bounded lifecycle
+drain. The first two historical editor tests now exercise the real session
+binding, single-photo upload and CAS contracts: a failed second upload holds
+other changes, retries only its original key/version, retains the first asset,
+and stays private to its owner; JPEG/PNG/WebP are decoded and retained in exact
+sequence, with cancellation and actual single-asset crop replacement after
+reload. These 4/4 dedicated Chromium/WebKit cases passed without skips or
+retries, including 320–1440px retry-state geometry. The two-engine recheck
+also confirms Story, Review, Back and edit stay disabled after the 503 and
+during the held retry, then re-enable when the upload succeeds. Fence, mobile TypeScript,
+ESLint and docs checks passed. The other six dedicated scenarios (12 browser
+cases) and the wider maintained browser matrix remain under verification.
+
+## 2026-12-31 — Work photo editor return focus
+
+**Implemented:** a cancelled editor of an existing Work photo restores focus
+to the remounted edit control for the same asset ID, not to the unrelated Add
+control or a possibly different photo position. Restoration is limited to this
+cancellation and does not take focus from an already focused control. Existing
+avatar/new-photo behavior is unchanged. The real browser media test reproduced
+the missing focus in WebKit; after correction, Escape and keyboard opening
+followed by the explicit Back control restore it in both engines, without a
+content version change or an upload. Subsequent crop confirmation performs
+one replacement with the same CAS provenance. The existing independent gallery
+geometry/reachability case passed 2/2 on Chromium and WebKit.
+
 ## 2026-12-31 — Login return-page browser contracts
 
 **Implemented:** the login sheet checks a real approved public author, not
