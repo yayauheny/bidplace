@@ -120,41 +120,54 @@ async function confirmWork(page, { file, shift = false, action }) {
   await expect.poll(() => image.evaluate((element) => element.naturalWidth)).toBeGreaterThan(0);
   const preview = page.getByTestId('work-preview');
   const actual = await decodePng(page, await preview.screenshot());
+  // Reference the picked file, not the already-prepared upload; otherwise a
+  // second crop of the saved pixels could falsely agree with the preview.
   const expected = await page.evaluate(async () => {
     const edit = JSON.parse(document.querySelector('[data-testid="edit"]').textContent);
-    const source = document.querySelector('[aria-label="confirmed-work"] img');
+    const uri = URL.createObjectURL(document.querySelector('[aria-label="source-photo"]').files[0]);
     const image = new Image();
-    image.src = source.currentSrc;
+    image.src = uri;
     await image.decode();
+    URL.revokeObjectURL(uri);
+    const full = document.createElement('canvas');
+    const quarterTurn = edit.rotate % 180 !== 0;
+    full.width = quarterTurn ? image.naturalHeight : image.naturalWidth;
+    full.height = quarterTurn ? image.naturalWidth : image.naturalHeight;
+    const transform = full.getContext('2d');
+    transform.translate(full.width / 2, full.height / 2);
+    transform.rotate(edit.rotate * Math.PI / 180);
+    transform.scale(edit.flipHorizontal ? -1 : 1, edit.flipVertical ? -1 : 1);
+    transform.drawImage(image, -image.naturalWidth / 2, -image.naturalHeight / 2);
+
+    const crop = edit.crop;
+    const x = Math.floor(crop.x * full.width);
+    const y = Math.floor(crop.y * full.height);
+    const cropWidth = Math.min(full.width, Math.ceil((crop.x + crop.width) * full.width)) - x;
+    const cropHeight = Math.min(full.height, Math.ceil((crop.y + crop.height) * full.height)) - y;
     const canvas = document.createElement('canvas');
     canvas.width = 302;
     canvas.height = 368;
     const context = canvas.getContext('2d');
-    const crop = edit.crop;
-    const scale = Math.max(
-      canvas.width / (image.naturalWidth * crop.width),
-      canvas.height / (image.naturalHeight * crop.height),
-    );
-    const width = image.naturalWidth * crop.width * scale;
-    const height = image.naturalHeight * crop.height * scale;
+    const scale = Math.max(canvas.width / cropWidth, canvas.height / cropHeight);
+    const width = cropWidth * scale;
+    const height = cropHeight * scale;
     context.drawImage(
-      image,
-      crop.x * image.naturalWidth,
-      crop.y * image.naturalHeight,
-      image.naturalWidth * crop.width,
-      image.naturalHeight * crop.height,
-      (canvas.width - width) / 2,
-      (canvas.height - height) / 2,
-      width,
-      height,
+      full, x, y, cropWidth, cropHeight,
+      (canvas.width - width) / 2, (canvas.height - height) / 2, width, height,
     );
     return {
       width: canvas.width,
       height: canvas.height,
+      cropWidth,
+      cropHeight,
       pixels: Array.from(context.getImageData(0, 0, canvas.width, canvas.height).data),
     };
   });
-  return { actual, expected, unchanged: await preview.getAttribute('data-unchanged') };
+  const dimensions = await image.evaluate((element) => ({
+    width: element.naturalWidth,
+    height: element.naturalHeight,
+  }));
+  return { actual, expected, dimensions, unchanged: await preview.getAttribute('data-unchanged') };
 }
 
 for (const [name, options] of [
@@ -168,7 +181,7 @@ for (const [name, options] of [
 ]) {
   test(`work preview ${name} matches its crop`, async ({ page }, testInfo) => {
     await page.goto('/?work');
-    const { actual, expected, unchanged } = await confirmWork(page, options);
+    const { actual, expected, dimensions, unchanged } = await confirmWork(page, options);
     const difference =
       actual.pixels.reduce(
         (total, value, index) => total + Math.abs(value - expected.pixels[index]),
@@ -179,7 +192,8 @@ for (const [name, options] of [
       contentType: 'application/json',
     });
     await page.screenshot({ path: testInfo.outputPath('work-preview.png'), fullPage: true });
-    if (options.file.endsWith('-1.jpg') && !options.action) expect(unchanged).toBe('true');
+    expect(unchanged).toBe('false');
+    expect(dimensions).toEqual({ width: expected.cropWidth, height: expected.cropHeight });
     expect({ width: actual.width, height: actual.height }).toEqual({ width: 302, height: 368 });
     expect(difference).toBeLessThan(3);
   });

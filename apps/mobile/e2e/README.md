@@ -98,6 +98,23 @@ pnpm test:browser:current
 
 The runner builds shared packages and one static web bundle with no dotenv, binds the web/API/proxy to loopback, and runs two isolated suites: identity/portfolio, then commerce. The second fixture enables both sale modes and provides synthetic deal terms; the first has neither. Each browser authenticates through the real API. Coverage includes first-time acceptance, listing a fixed-price work, binding a purchase to the displayed amount, closing an auction through the guarded tick, participant-only receipt/media reads, and outcome/relisting actions. Only the auction clock is advanced in SQL, never the result. `pnpm test:browser:current commerce` runs the commerce suite alone. The DB may exist but each run owns and removes a new random schema and its storage. Four loopback ports (48181–48184) must be free. No external service, real user, production legal pack or production credentials are used. Synthetic mail and fixtures are removed after the run. The manual Browser E2E CI workflow also runs this gate and keeps the separate visual suites.
 
+## Photo pixel checks (Chromium and WebKit)
+
+The photo harness starts its own Expo routing root on loopback port 8182, without
+an API or database. It is intentionally excluded from the normal application
+suite: the file picker and diagnostic preview are not production routes. After
+building the mobile workspace dependencies, run:
+
+```sh
+pnpm --filter @bidplace/mobile exec playwright test --config=e2e/photo-harness/playwright.config.cjs
+```
+
+The current work-photo contract prepares the edited pixels before upload; opening
+a saved photo uses those pixels, not old crop coordinates. The independent
+original-file canvas reference checks crop bounds, orientation, the rendered
+preview and no-change reopening. The shared current-journeys CI job runs all
+41 scenarios in each browser.
+
 Legacy immutable product/author revisions and editable taxonomies are not part of this MVP. Their meaningful user guarantees now belong to the live portfolio journey (stale edits, gallery/story retention, moderation return/resubmit) and media/commerce HTTP integration suites (private vs public variants, owner isolation, publication retries and visibility after withdrawal). Retained coverage is split by behavior rather than by the old table or DTO name:
 
 - Auction poll cadence/visibility, action guards and uncertain submissions: mobile `use-lot`, `use-lot-actions` and trade-recovery unit suites plus the real buyer/seller path.
