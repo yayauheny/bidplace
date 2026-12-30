@@ -1,7 +1,7 @@
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 import { authenticatedPage } from './support/auth-session';
 import { e2eEvidenceDir } from './support/evidence-dir';
@@ -10,7 +10,27 @@ import { createBuyerFixture } from './support/e2e-fixtures';
 const infrastructureCopy = 'Проверьте соединение и попробуйте ещё раз.';
 const brandEvidenceDir = resolve(e2eEvidenceDir, 'brand-pointer-selection');
 
-test('public API failure renders one coherent retry state', async ({ page }) => {
+const activeCopy = (page: Page) =>
+  page.getByText(infrastructureCopy, { exact: true }).filter({ visible: true });
+
+async function expectOneInfrastructureError(page: Page) {
+  // Inactive stack screens and the loading shell can remain mounted, but never
+  // count as the visible or accessible error. Count across the whole active page.
+  await expect(activeCopy(page)).toHaveCount(1);
+  const alert = page.getByRole('alert');
+  await expect(alert).toHaveCount(1);
+  await expect(
+    alert.getByText(infrastructureCopy, { exact: true }),
+  ).toBeVisible();
+  const retry = page.getByRole('button', { name: 'Повторить', exact: true });
+  await expect(retry).toHaveCount(1);
+  await expect(retry).toBeVisible();
+  return retry;
+}
+
+test('public API failure renders one coherent retry state', async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.route('**/api/auth/me', async (route) => {
     await route.abort('connectionrefused');
@@ -21,15 +41,12 @@ test('public API failure renders one coherent retry state', async ({ page }) => 
 
   await page.goto('/');
 
-  await expect(page.getByText(infrastructureCopy)).toBeVisible();
+  const retry = await expectOneInfrastructureError(page);
   await expect(page.getByText('Не удалось загрузить главную')).toHaveCount(0);
   await expect(page.getByText('Не удалось проверить сессию')).toHaveCount(0);
-  const retry = page.getByRole('button', { name: 'Повторить', exact: true });
-  await expect(retry).toHaveCount(1);
   const retryBounds = await retry.boundingBox();
   expect(retryBounds).not.toBeNull();
   expect(retryBounds!.x + retryBounds!.width / 2).toBeCloseTo(195, 0);
-  await expect(page.getByRole('alert')).toHaveCount(1);
 });
 
 test('protected session failure reuses the shared retry state', async ({
@@ -41,10 +58,8 @@ test('protected session failure reuses the shared retry state', async ({
 
   await page.goto('/profile');
 
-  await expect(page.getByText(infrastructureCopy)).toBeVisible();
+  await expectOneInfrastructureError(page);
   await expect(page.getByText('Не удалось проверить доступ')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Повторить', exact: true })).toHaveCount(1);
-  await expect(page.getByRole('alert')).toHaveCount(1);
 });
 
 test('session check failure on Home keeps public content without infrastructure UI', async ({
@@ -61,7 +76,7 @@ test('session check failure on Home keeps public content without infrastructure 
     await page.goto('/');
 
     await expect(page.getByTestId('home-scroll')).toBeVisible();
-    await expect(page.getByText(infrastructureCopy)).toHaveCount(0);
+    await expect(activeCopy(page)).toHaveCount(0);
     await expect(
       page.getByRole('button', { name: 'Повторить', exact: true }),
     ).toHaveCount(0);
@@ -71,15 +86,16 @@ test('session check failure on Home keeps public content without infrastructure 
     await page.getByTestId('figma-floating-dock').getByLabel('Профиль').click();
     await expect(page).toHaveURL(/\/login/);
     await page.goto('/profile');
-    await expect(page.getByText(infrastructureCopy)).toBeVisible();
-    await expect(
-      page.getByRole('button', { name: 'Повторить', exact: true }),
-    ).toHaveCount(1);
+    const retry = await expectOneInfrastructureError(page);
 
     await page.unroute('**/api/auth/me');
-    await page.getByRole('button', { name: 'Повторить', exact: true }).click();
-    await expect(page.getByText(infrastructureCopy)).toHaveCount(0);
+    await retry.click();
+    await expect(activeCopy(page)).toHaveCount(0);
     await expect(page).toHaveURL(/\/profile/);
+    await expect(
+      page.getByRole('button', { name: 'Выйти', exact: true }),
+    ).toBeVisible();
+    await expect(retry).toHaveCount(0);
   } finally {
     await context.close();
   }
@@ -89,7 +105,9 @@ test('page infrastructure state replaces Home chrome', async ({ page }) => {
   const brandRuntimeProblems: string[] = [];
   page.on('pageerror', (error) => brandRuntimeProblems.push(error.message));
   page.on('console', (message) => {
-    if (/does not recognize|Unknown event handler property/.test(message.text())) {
+    if (
+      /does not recognize|Unknown event handler property/.test(message.text())
+    ) {
       brandRuntimeProblems.push(message.text());
     }
   });
@@ -107,17 +125,24 @@ test('page infrastructure state replaces Home chrome', async ({ page }) => {
 
   await page.goto('/');
 
-  const pageState = page.getByTestId('infrastructure-error-state-page');
+  const pageState = page
+    .getByTestId('infrastructure-error-state-page')
+    .filter({ visible: true });
   const mark = pageState.getByTestId('bidplace-brand-mark');
-  const copy = page.getByText(infrastructureCopy, { exact: true });
-  const retry = page.getByRole('button', { name: 'Повторить', exact: true });
+  const copy = activeCopy(page);
+  const retry = await expectOneInfrastructureError(page);
 
   await expect(pageState).toBeVisible();
   await expect(mark).toHaveCount(1);
   await expect(mark).toHaveAttribute('aria-hidden', 'true');
+  const brandLink = page.getByRole('link', { name: 'bidplace — на главную' });
+  await expect(brandLink).toHaveCount(1);
   await expect(
-    page.getByRole('link', { name: 'bidplace — на главную' }),
-  ).toHaveCount(0);
+    page
+      .getByRole('contentinfo')
+      .getByRole('link', { name: 'bidplace — на главную' }),
+  ).toHaveAttribute('href', '/');
+  await expect(pageState.getByRole('link')).toHaveCount(0);
   await expect(page.getByTestId('home-scroll')).toHaveCount(0);
   await expect(page.getByText('Загружаем bidplace…')).toHaveCount(0);
   await expect(copy).toBeVisible();
@@ -131,6 +156,11 @@ test('page infrastructure state replaces Home chrome', async ({ page }) => {
   ]) {
     await page.setViewportSize(viewport);
     await expect(pageState).toBeVisible();
+    await expectOneInfrastructureError(page);
+    await expect(
+      page.getByTestId('home-scroll').filter({ visible: true }),
+    ).toHaveCount(0);
+    await expect(pageState.getByRole('link')).toHaveCount(0);
 
     const box = await mark.boundingBox();
     expect(box).not.toBeNull();
@@ -236,26 +266,32 @@ test('home pending uses the branded mark without loading copy', async ({
 
   await page.goto('/');
 
-  await expect(page.getByTestId('infrastructure-page-status-loading')).toBeVisible();
   await expect(
-    page.getByTestId('infrastructure-page-status-loading').getByTestId('bidplace-brand-mark'),
+    page.getByTestId('infrastructure-page-status-loading'),
+  ).toBeVisible();
+  await expect(
+    page
+      .getByTestId('infrastructure-page-status-loading')
+      .getByTestId('bidplace-brand-mark'),
   ).toHaveCount(1);
   await expect(page.getByText('Загружаем bidplace…')).toHaveCount(0);
-  await expect(page.getByText(infrastructureCopy)).toBeHidden();
+  await expect(activeCopy(page)).toHaveCount(0);
+  await expect(page.getByRole('alert')).toHaveCount(0);
   await expect(
     page.getByRole('button', { name: 'Повторить', exact: true }),
   ).toBeHidden();
 
   releaseHome?.();
 
-  await expect(page.getByTestId('infrastructure-error-state-page')).toBeVisible();
   await expect(
-    page.getByTestId('infrastructure-error-state-page').getByTestId('bidplace-brand-mark'),
-  ).toHaveCount(1);
-  await expect(page.getByText(infrastructureCopy)).toBeVisible();
+    page.getByTestId('infrastructure-error-state-page'),
+  ).toBeVisible();
   await expect(
-    page.getByRole('button', { name: 'Повторить', exact: true }),
+    page
+      .getByTestId('infrastructure-error-state-page')
+      .getByTestId('bidplace-brand-mark'),
   ).toHaveCount(1);
+  await expectOneInfrastructureError(page);
 });
 
 test('search active-tab failure keeps chrome and one inline state', async ({
@@ -268,21 +304,50 @@ test('search active-tab failure keeps chrome and one inline state', async ({
 
   await page.goto('/');
   await page.getByTestId('figma-floating-dock').getByLabel('Поиск').click();
-  const overlay = page.getByTestId('search-overlay');
-  await expect(overlay).toBeVisible();
-  await overlay.getByRole('tab', { name: 'Авторы' }).click();
+  await expect(page).toHaveURL(/\/explore\?/);
+  const header = page.getByTestId('explore-header').filter({ visible: true });
+  const tabs = page.getByRole('tablist', { name: 'Разделы Explore' });
+  await expect(header).toBeVisible();
+  await expect(
+    header.getByRole('textbox', { name: 'Поиск', exact: true }),
+  ).toBeVisible();
+  await tabs.getByRole('tab', { name: 'Авторы', exact: true }).click();
 
-  await expect(page.getByTestId('infrastructure-error-state-inline')).toBeVisible();
-  await expect(page.getByTestId('infrastructure-error-state-page')).toHaveCount(0);
-  await expect(overlay.getByTestId('bidplace-brand-mark')).toHaveCount(0);
-  await expect(overlay.getByTestId('search-overlay-query')).toBeVisible();
-  await expect(overlay.getByRole('tab', { name: 'Категории' })).toBeVisible();
+  const panel = page.getByRole('tabpanel', { name: 'Авторы', exact: true });
+  await expect(
+    panel.getByTestId('infrastructure-error-state-inline'),
+  ).toBeVisible();
+  await expect(
+    page
+      .getByTestId('infrastructure-error-state-page')
+      .filter({ visible: true }),
+  ).toHaveCount(0);
+  await expect(panel.getByTestId('bidplace-brand-mark')).toHaveCount(0);
+  await expect(
+    header.getByRole('textbox', { name: 'Поиск', exact: true }),
+  ).toBeVisible();
+  await expect(
+    tabs.getByRole('tab', { name: 'Категории', exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByText('Ищите опубликованные работы и проверенных авторов.'),
   ).toHaveCount(0);
-  await expect(page.getByText(infrastructureCopy)).toHaveCount(1);
-  await expect(page.getByRole('button', { name: 'Повторить', exact: true })).toHaveCount(1);
-  await expect(page.getByRole('alert')).toHaveCount(1);
+  const retry = await expectOneInfrastructureError(page);
+  await expect(panel.getByRole('alert')).toHaveCount(1);
   await expect(page.getByText('Не удалось загрузить работы')).toHaveCount(0);
   await expect(page.getByText('Не удалось загрузить авторов')).toHaveCount(0);
+
+  await page.unroute('**/api/authors?**');
+  const recovered = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === '/api/authors' && response.ok(),
+  );
+  await retry.click();
+  await recovered;
+  await expect(panel.locator('a[href^="/seller/"]').first()).toBeVisible();
+  await expect(activeCopy(page)).toHaveCount(0);
+  await expect(retry).toHaveCount(0);
+  await expect(
+    header.getByRole('textbox', { name: 'Поиск', exact: true }),
+  ).toBeVisible();
 });

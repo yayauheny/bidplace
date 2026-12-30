@@ -2,6 +2,8 @@
 
 `auth-abuse.spec.ts` is owned by `playwright.auth-abuse.config.ts`, not by `test:e2e` or `test:e2e:stabilization`. For those commands set `E2E_DATABASE_URL` explicitly to the disposable `bidplace_e2e` database on an isolated loopback port other than 5432 (CI uses 55434). The suite resets its public schema, seeds one approved author and published work with real local image bytes for every shard, and starts its own loopback API and web server; it never reuses a running stack. Never point it at a shared DB. They do not start the cookie proxy and they do not run the auth-abuse browser file.
 
+For the default and stabilization suites, `local-api.mjs` creates the existing synthetic portfolio legal pack in a temporary directory after the disposable DB guard. Only the test process's packaged legal reads are redirected; the real server verifies the edition, digest and consent, and no legal source or build artifact is changed. Release still requires an actual published pack.
+
 The dedicated config does not generate Prisma, read an env file, reset a database, or start servers. The caller creates a fresh database and starts the processes below.
 
 ## Caller-owned database

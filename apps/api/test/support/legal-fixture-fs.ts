@@ -1,15 +1,18 @@
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 /** Redirect only packaged legal Markdown; all other fs reads use the real implementation. */
 export function legalFixtureFs(
   actual: typeof import('node:fs'),
   directory: () => string,
+  packagedDirectory?: string,
 ) {
   function redirect<T>(filename: T): T | string {
     return typeof filename === 'string' &&
-      /[/\\]apps[/\\]api[/\\]src[/\\]auth[/\\]legal[/\\][^/\\]+\.md$/.test(
-        filename,
-      )
+      (packagedDirectory
+        ? dirname(filename) === packagedDirectory && filename.endsWith('.md')
+        : /[/\\]apps[/\\]api[/\\]src[/\\]auth[/\\]legal[/\\][^/\\]+\.md$/.test(
+            filename,
+          ))
       ? join(directory(), basename(filename))
       : filename;
   }
