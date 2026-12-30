@@ -7,6 +7,7 @@ import { e2eApiBaseURL } from './support/e2e-env';
 import {
   createAdminModerationFixture,
   createBuyerFixture,
+  createSellerFixture,
 } from './support/e2e-fixtures';
 
 async function selectCountry(page: Page, countryName: string) {
@@ -157,6 +158,133 @@ for (const city of ['Минск', '']) {
       await expect(
         page.getByTestId('creator-meta').getByText('Автор с городом'),
       ).toBeVisible();
+    } finally {
+      await context.close();
+    }
+  });
+}
+
+for (const status of ['PENDING_REVIEW', 'APPROVED'] as const) {
+  test(`${status} author cabinet is read-only until explicit withdrawal`, async ({
+    browser,
+  }) => {
+    const { seller } = await createSellerFixture({ status });
+    const { context, page } = await authenticatedPage(browser, seller);
+    try {
+      await page.goto('/profile');
+      await expect(
+        page.getByText(status === 'APPROVED' ? 'Одобрен' : 'На модерации', {
+          exact: true,
+        }),
+      ).toBeVisible();
+      const name = page.getByRole('textbox', {
+        name: 'Имя или название',
+        exact: true,
+      });
+      await expect(name).toHaveValue(`Тестовый автор ${seller.slug}`);
+      for (const label of [
+        'Имя или название',
+        'Никнейм',
+        'Город',
+        'Telegram',
+      ]) {
+        await expect(
+          page.getByRole('textbox', { name: label, exact: true }),
+        ).not.toBeEditable();
+      }
+      await expect(
+        page.getByRole('textbox', { name: /Коротко о себе/ }),
+      ).not.toBeEditable();
+      await expect(page.getByRole('button', { name: 'Страна' })).toBeDisabled();
+      // A loaded private avatar is shown from a local blob, not a public URL.
+      await expect(
+        page.getByRole('button', { name: 'Изменить фото', exact: true }),
+      ).toBeDisabled();
+      await expect
+        .poll(() =>
+          page
+            .locator('img[src^="blob:"]')
+            .evaluateAll((images) =>
+              images.some(
+                (image) =>
+                  image instanceof HTMLImageElement && image.naturalWidth > 0,
+              ),
+            ),
+        )
+        .toBe(true);
+      for (const label of [
+        'Сохранить',
+        'Сохранить черновик',
+        'Сохранить и завершить',
+        'Отправить на проверку',
+      ]) {
+        await expect(
+          page.getByRole('button', { name: label, exact: true }),
+        ).toHaveCount(0);
+      }
+      const create = page.getByLabel('Создать предмет', { exact: true });
+      if (status === 'APPROVED') {
+        await expect(create).toBeVisible();
+        await expect(create).toBeEnabled();
+      } else await expect(create).toHaveCount(0);
+
+      const me = await context.request.get(`${e2eApiBaseURL}/api/auth/me`);
+      const binding = me.headers()[SESSION_BINDING_HEADER];
+      expect(binding).toBeTruthy();
+      const mine = async () => {
+        const response = await context.request.get(
+          `${e2eApiBaseURL}/api/seller/profile`,
+          {
+            headers: { [SESSION_BINDING_HEADER]: binding! },
+          },
+        );
+        expect(response.ok()).toBe(true);
+        return (await response.json()).sellerProfile;
+      };
+      const before = await mine();
+      const withdraw = page.getByRole('button', {
+        name: 'Снять с публикации или проверки и редактировать',
+      });
+      const confirm = page.getByRole('dialog', {
+        name: 'Снять профиль с публикации?',
+      });
+      await withdraw.click();
+      await confirm
+        .getByRole('button', { name: 'Отмена', exact: true })
+        .click();
+      await expect(confirm).toHaveCount(0);
+      await expect(name).not.toBeEditable();
+      expect(await mine()).toMatchObject({
+        status,
+        contentVersion: before.contentVersion,
+      });
+
+      await withdraw.click();
+      const response = page.waitForResponse(
+        (result) =>
+          new URL(result.url()).pathname === '/api/seller/profile/withdraw' &&
+          result.request().method() === 'POST',
+      );
+      await confirm
+        .getByRole('button', { name: 'Снять и редактировать', exact: true })
+        .click();
+      const saved = await response;
+      expect(saved.ok()).toBe(true);
+      expect(saved.request().postDataJSON()).toEqual({
+        expectedVersion: before.contentVersion,
+      });
+      await expect(page).toHaveURL(/step=1/);
+      await expect(name).toHaveValue(before.fullName);
+      await expect(name).toBeEditable();
+      await expect(
+        page.getByRole('textbox', { name: 'Никнейм', exact: true }),
+      ).not.toBeEditable();
+      await expect(create).toHaveCount(0);
+      expect(await mine()).toMatchObject({
+        status: 'DRAFT',
+        contentVersion: before.contentVersion + 1,
+        avatar: { id: before.avatar.id },
+      });
     } finally {
       await context.close();
     }

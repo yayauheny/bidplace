@@ -11,18 +11,14 @@ import { ApiClientError } from '@bidplace/api-client';
 
 import '../../../support/author-application-mocks';
 
-import {
-  flush,
-  inputValue,
-  setInput,
-  waitFor,
-} from '../../../support/dom';
+import { flush, inputValue, setInput, waitFor } from '../../../support/dom';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const harness = vi.hoisted(() => ({
   params: {} as { intro?: string; step?: string },
   focused: true,
+  privateImageFailed: false,
   authSlug: null as string | null,
   logout: vi.fn<() => Promise<void>>(),
   replace: vi.fn(),
@@ -152,8 +148,8 @@ vi.mock('../../../../src/components/shared/InfrastructurePageStatus', () => ({
 
 vi.mock('../../../../src/lib/media/use-private-image', () => ({
   usePrivateImage: (id: string | undefined) => ({
-    uri: id ? 'blob:synthetic-avatar' : null,
-    failed: false,
+    uri: id && !harness.privateImageFailed ? 'blob:synthetic-avatar' : null,
+    failed: harness.privateImageFailed,
     retry: vi.fn(),
     fail: vi.fn(),
   }),
@@ -315,7 +311,8 @@ vi.mock('../../../../src/components/ui', () => {
       children?: ReactNode;
       title?: string;
     }) => createElement('section', null, title, children),
-    ImagePlaceholder: () => null,
+    ImagePlaceholder: ({ label }: { label: string }) =>
+      createElement('div', { role: 'img', 'aria-label': label }),
     PageHeader: ({ title }: { title: string }) =>
       createElement('h1', null, title),
     PrimaryButton: PressButton,
@@ -488,6 +485,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   harness.params = { step: '3' };
   harness.focused = true;
+  harness.privateImageFailed = false;
   harness.authSlug = 'stale-context-slug';
   harness.logout.mockResolvedValue(undefined);
   harness.getMyProfile.mockResolvedValue(response());
@@ -520,13 +518,48 @@ describe('Author current draft and moderation', () => {
     await waitFor(() =>
       expect(view.container.textContent).toContain('На модерации'),
     );
-    expect(findButton(view.container, 'Сохранить и завершить')).toBeUndefined();
+    for (const label of [
+      'Имя или название',
+      'Никнейм',
+      'Город',
+      'Telegram',
+      'Коротко о себе',
+    ]) {
+      expect(field(view.container, label)?.disabled).toBe(true);
+    }
+    expect(findButton(view.container, 'Страна')?.disabled).toBe(true);
+    expect(findButton(view.container, 'Изменить фото')?.disabled).toBe(true);
+    for (const label of [
+      'Сохранить',
+      'Сохранить черновик',
+      'Сохранить и завершить',
+      'Отправить на проверку',
+      'Создать предмет',
+    ]) {
+      expect(findButton(view.container, label)).toBeUndefined();
+    }
     expect(
       findButton(
         view.container,
         'Снять с публикации или проверки и редактировать',
       ),
     ).toBeTruthy();
+  });
+  it('keeps the photo unavailable and non-interactive when a reviewed private avatar fails', async () => {
+    harness.privateImageFailed = true;
+    harness.getMyProfile.mockResolvedValue(response({ status: 'APPROVED' }));
+    const view = mount();
+    await waitFor(() =>
+      expect(view.container.textContent).toContain('Одобрен'),
+    );
+    expect(
+      view.container.querySelector(
+        '[role="img"][aria-label="Фото профиля недоступно или не выбрано"]',
+      ),
+    ).toBeTruthy();
+    expect(findButton(view.container, 'Добавить фото')?.disabled).toBe(true);
+    click(view.container, 'Добавить фото');
+    expect(harness.launchImageLibraryAsync).not.toHaveBeenCalled();
   });
   it('passes through a missing draft but not a network error', async () => {
     harness.getMyProfile.mockRejectedValue(new Error('offline'));
@@ -612,6 +645,12 @@ describe('Author current draft and moderation', () => {
       ).toBeTruthy(),
     );
     expect(field(view.container, 'Имя или название')?.disabled).toBe(true);
+    expect(findButton(view.container, 'Создать предмет')?.disabled).toBe(false);
+    click(view.container, 'Снять с публикации или проверки и редактировать');
+    click(dialog(view.container, 'Снять профиль с публикации?'), 'Отмена');
+    expect(harness.withdrawProfile).not.toHaveBeenCalled();
+    expect(field(view.container, 'Имя или название')?.disabled).toBe(true);
+    expect(findButton(view.container, 'Создать предмет')?.disabled).toBe(false);
     click(view.container, 'Снять с публикации или проверки и редактировать');
     expect(harness.withdrawProfile).not.toHaveBeenCalled();
     click(
@@ -627,6 +666,16 @@ describe('Author current draft and moderation', () => {
         sellerProfile: { status: 'DRAFT', contentVersion: 6 },
       }),
     );
+    await waitFor(() =>
+      expect(harness.setParams).toHaveBeenCalledWith({ step: '1' }),
+    );
+    harness.params = { step: '1' };
+    view.render();
+    await waitFor(() =>
+      expect(field(view.container, 'Имя или название')?.disabled).toBe(false),
+    );
+    expect(field(view.container, 'Никнейм')?.disabled).toBe(true);
+    expect(findButton(view.container, 'Создать предмет')).toBeUndefined();
   });
   it('prompts before leaving a dirty profile and does not logout when the save fails', async () => {
     const view = mount();

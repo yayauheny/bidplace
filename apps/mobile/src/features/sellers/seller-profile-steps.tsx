@@ -15,7 +15,7 @@ import { designTokens } from '@bidplace/design-tokens';
 
 import { type FigmaIconName } from '../../components/figma/figma-icon-names';
 import { type FigmaFieldVariant } from '../../components/figma/figma-text-field-style';
-import { FormSection, TextField } from '../../components/ui';
+import { TextField } from '../../components/ui';
 import { FigmaSelectField } from '../../components/figma/FigmaSelectField';
 import { useAppTheme } from '../../providers/theme-provider';
 import { CountryPickerSheet } from './country-picker-sheet';
@@ -382,36 +382,5 @@ export function SellerProfileCreationStepSelector({
         />
       ))}
     </View>
-  );
-}
-
-export function SellerProfileFormSteps({
-  editable,
-  slugEditable,
-}: {
-  editable: boolean;
-  slugEditable: boolean;
-}) {
-  return (
-    <>
-      <FormSection
-        title="Основная информация"
-        description="Эти данные увидят посетители после одобрения заявки."
-      >
-        <ProfileBasicsFields editable={editable} slugEditable={slugEditable} />
-      </FormSection>
-      <FormSection
-        title="Контакты"
-        description="Все контакты необязательны и станут публичными только после одобрения."
-      >
-        <ProfileContactsFields editable={editable} />
-      </FormSection>
-      <FormSection
-        title="Раскройте себя как автора"
-        description="Расскажите посетителям о вашем направлении и подходе."
-      >
-        <ProfileAboutFields editable={editable} />
-      </FormSection>
-    </>
   );
 }

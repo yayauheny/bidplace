@@ -543,16 +543,6 @@ function SellerProfileEditor() {
                     </AppText>
                     <SellerProfileCabinetForm
                       photo={stepPhoto}
-                      fieldsEditable={false}
-                      slugEditable={false}
-                      editable={false}
-                      savePending={busy}
-                      saveDisabled
-                      onSave={() => undefined}
-                      canSubmit={false}
-                      submitPending={busy}
-                      submitDisabled
-                      onSubmit={() => undefined}
                       showCreate={profile?.status === 'APPROVED'}
                     />
                     {profile?.status === 'APPROVED' ||

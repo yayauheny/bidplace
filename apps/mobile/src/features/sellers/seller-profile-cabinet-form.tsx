@@ -8,44 +8,26 @@ import {
   FormSection,
   ImagePlaceholder,
   PrimaryButton,
-  ResilientRemoteImage,
   SecondaryButton,
 } from '../../components/ui';
-import { SellerProfileFormSteps } from './seller-profile-steps';
+import {
+  ProfileAboutFields,
+  ProfileBasicsFields,
+  ProfileContactsFields,
+} from './seller-profile-steps';
 
+/** Published or submitted profiles can be edited only after withdrawal. */
 export function SellerProfileCabinetForm({
   photo,
-  fieldsEditable,
-  slugEditable,
-  editable,
-  savePending,
-  saveDisabled,
-  onSave,
-  canSubmit,
-  submitPending,
-  submitDisabled,
-  onSubmit,
   showCreate,
 }: {
   photo: {
+    // The editor provides a local preview of the authenticated private asset.
     uri: string | null;
-    local: boolean;
     failed: boolean;
-    disabled: boolean;
     preparing?: boolean;
-    onChoose: () => void;
     onFailed: () => void;
   };
-  fieldsEditable: boolean;
-  slugEditable: boolean;
-  editable: boolean;
-  savePending: boolean;
-  saveDisabled: boolean;
-  onSave: () => void;
-  canSubmit: boolean;
-  submitPending: boolean;
-  submitDisabled: boolean;
-  onSubmit: () => void;
   showCreate: boolean;
 }) {
   return (
@@ -58,31 +40,16 @@ export function SellerProfileCabinetForm({
             description="Квадратный портрет или логотип автора."
           >
             {photo.uri && !photo.failed ? (
-              photo.local ? (
-                <LocalPreviewImage
-                  source={{ uri: photo.uri }}
-                  resizeMode="cover"
-                  style={{
-                    width: '100%',
-                    aspectRatio: 1,
-                    borderRadius: designTokens.radius.image,
-                  }}
-                  onError={photo.onFailed}
-                />
-              ) : (
-                <ResilientRemoteImage
-                  uri={photo.uri}
-                  component="AuthorPhoto"
-                  accessibilityLabel="Фото профиля"
-                  fallbackLabel="Фото профиля недоступно"
-                  style={{
-                    width: '100%',
-                    aspectRatio: 1,
-                    borderRadius: designTokens.radius.image,
-                  }}
-                  contentFit="cover"
-                />
-              )
+              <LocalPreviewImage
+                source={{ uri: photo.uri }}
+                resizeMode="cover"
+                style={{
+                  width: '100%',
+                  aspectRatio: 1,
+                  borderRadius: designTokens.radius.image,
+                }}
+                onError={photo.onFailed}
+              />
             ) : (
               <ImagePlaceholder
                 ratio={1}
@@ -92,37 +59,33 @@ export function SellerProfileCabinetForm({
             )}
             <SecondaryButton
               label={photo.uri ? 'Изменить фото' : 'Добавить фото'}
-              disabled={!fieldsEditable}
+              disabled
               width="block"
               loading={photo.preparing}
-              onPress={photo.onChoose}
+              onPress={() => undefined}
             />
           </FormSection>
         }
       >
-        <SellerProfileFormSteps
-          editable={fieldsEditable}
-          slugEditable={slugEditable}
-        />
+        <FormSection
+          title="Основная информация"
+          description="Эти данные увидят посетители после одобрения заявки."
+        >
+          <ProfileBasicsFields editable={false} slugEditable={false} />
+        </FormSection>
+        <FormSection
+          title="Контакты"
+          description="Все контакты необязательны и станут публичными только после одобрения."
+        >
+          <ProfileContactsFields editable={false} />
+        </FormSection>
+        <FormSection
+          title="Раскройте себя как автора"
+          description="Расскажите посетителям о вашем направлении и подходе."
+        >
+          <ProfileAboutFields editable={false} />
+        </FormSection>
       </FormPageColumns>
-      {editable ? (
-        <PrimaryButton
-          loading={savePending}
-          disabled={saveDisabled}
-          onPress={onSave}
-          label="Сохранить"
-          width="block"
-        />
-      ) : null}
-      {canSubmit ? (
-        <PrimaryButton
-          loading={submitPending}
-          disabled={submitDisabled}
-          onPress={onSubmit}
-          label="Отправить на проверку"
-          width="block"
-        />
-      ) : null}
       {showCreate ? (
         <Link href="/products/new" asChild>
           <PrimaryButton
