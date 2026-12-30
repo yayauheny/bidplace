@@ -2,6 +2,7 @@ import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { e2eEvidenceDir } from './support/evidence-dir';
+import { createApprovedAuthorFixture } from './support/e2e-fixtures';
 
 const evidence = resolve(e2eEvidenceDir, '2026-10-21-login-sheet');
 
@@ -16,9 +17,16 @@ test.beforeEach(async ({ page }) => {
   );
 });
 
-async function openLogin(page: Page, width = 390, height = 874) {
+async function openLogin(
+  page: Page,
+  width = 390,
+  height = 874,
+  returnPath?: string,
+) {
+  const destination =
+    returnPath ?? `/seller/${(await createApprovedAuthorFixture()).slug}`;
   await page.setViewportSize({ width, height });
-  await page.goto('/login?redirectTo=%2Fseller%2Fvex');
+  await page.goto(`/login?redirectTo=${encodeURIComponent(destination)}`);
   const email = page.getByRole('textbox', {
     name: 'Электронная почта',
     exact: true,
@@ -102,27 +110,27 @@ test('login reference geometry uses shared field and button metrics', async ({
     await page.screenshot({
       path: resolve(evidence, `${test.info().project.name}-${width}.png`),
     });
-    await page
-      .locator('#auth-sheet')
-      .screenshot({
-        path: resolve(
-          evidence,
-          `${test.info().project.name}-${width}-surface.png`,
-        ),
-      });
+    await page.locator('#auth-sheet').screenshot({
+      path: resolve(
+        evidence,
+        `${test.info().project.name}-${width}-surface.png`,
+      ),
+    });
   }
 });
 
 test('login closes by backdrop keyboard and handle without losing the return page', async ({
   page,
 }) => {
+  const author = await createApprovedAuthorFixture();
+  const returnPath = `/seller/${author.slug}`;
   for (const method of [
     'backdrop',
     'Escape',
     'keyboard-close',
     'swipe',
   ] as const) {
-    await openLogin(page);
+    await openLogin(page, 390, 874, returnPath);
     if (method === 'backdrop') await page.mouse.click(5, 5);
     if (method === 'Escape') await page.keyboard.press('Escape');
     if (method === 'keyboard-close') {
@@ -140,8 +148,13 @@ test('login closes by backdrop keyboard and handle without losing the return pag
       await page.mouse.move(box.x + box.width / 2, box.y + 140, { steps: 12 });
       await page.mouse.up();
     }
-    await expect(page).toHaveURL(/\/seller\/vex$/);
+    await expect(page).toHaveURL(new RegExp(`${returnPath}$`));
     await expect(page.getByTestId('creator-avatar')).toBeVisible();
+    await expect(
+      page
+        .getByTestId('creator-meta')
+        .getByText(author.fullName, { exact: true }),
+    ).toBeVisible();
     await expect
       .poll(() =>
         page.evaluate(
@@ -153,19 +166,21 @@ test('login closes by backdrop keyboard and handle without losing the return pag
       )
       .toBe(true);
   }
-  await openLogin(page, 1440);
+  await openLogin(page, 1440, 874, returnPath);
   await page.getByRole('button', { name: 'Закрыть', exact: true }).click();
-  await expect(page).toHaveURL(/\/seller\/vex$/);
+  await expect(page).toHaveURL(new RegExp(`${returnPath}$`));
+  await expect(page.getByTestId('creator-avatar')).toBeVisible();
 });
 
-
-test('late focus-trap fallback returns to the active form control', async ({ page }) => {
+test('late focus-trap fallback returns to the active form control', async ({
+  page,
+}) => {
   const email = await openLogin(page);
   await expect(email).toBeFocused();
   const password = page.getByRole('textbox', { name: 'Пароль', exact: true });
   await password.focus();
   await expect(password).toBeFocused();
-  await page.locator('#auth-sheet').evaluate(sheet => {
+  await page.locator('#auth-sheet').evaluate((sheet) => {
     const dialog = sheet.closest<HTMLElement>('[role="dialog"]');
     if (!dialog) throw new Error('Missing dialog focus owner');
     dialog.focus();
