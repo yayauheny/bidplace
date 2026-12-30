@@ -5,6 +5,10 @@
 [план запуска](../launch/README.md). Прежние записи о реализации и проверках ниже
 сохранены как история до DB-first, не подтверждение новой схемы или green сборки.
 
+## 2026-12-31 — Media retry and local draft recovery
+
+**Implemented:** image reads accept a bounded positive `media_retry` cache-busting counter without forwarding it to image selection or authorization. Unknown/malformed queries still fail; private, hidden and revoked media remain denied. Local draft restore now has causal browser coverage of rejected saving, restored content and a single successful write with unchanged identity. Verified 12/12 dual-engine browser, 78/78 focused units and 7/7 local media integration checks; live R2/CDN remains separate.
+
 ## 2026-12-31 — Profile field and calendar browser contracts
 
 **Implemented:** `figma-text-field-focus.spec.ts` uses current strict author

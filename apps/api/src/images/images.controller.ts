@@ -79,6 +79,13 @@ const imageReadInput = z
     source: z.literal('true').optional(),
     variant: z.enum(['PREVIEW', 'FULL']).optional(),
     generation: versionFromString.optional(),
+    // Transport-only cache bust, never a media generation or authorization selector.
+    media_retry: z
+      .string()
+      .regex(/^[1-9][0-9]{0,9}$/)
+      .transform(Number)
+      .pipe(z.number().int().max(2_147_483_647))
+      .optional(),
   })
   .strict()
   .refine((input) =>
@@ -181,10 +188,11 @@ export class ImagesController {
       send(value: Buffer): void;
     },
   ) {
-    const options = parseBody(imageReadInput, query);
+    const { source, variant, generation } = parseBody(imageReadInput, query);
     const file = await this.images.get(id, actor, {
-      ...options,
-      source: options.source === 'true',
+      source: source === 'true',
+      variant,
+      generation,
     });
     response.setHeader('Cache-Control', 'private, no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
