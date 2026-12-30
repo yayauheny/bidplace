@@ -48,7 +48,7 @@ export type ProductDraftStoryStepProps = {
     text?: string,
     key?: string,
   ) => string | void;
-  onEditText: (key: string, text: string) => void;
+  onEditText: (key: string, text: string, virtual?: boolean) => void;
   onEditAlt: (key: string, text: string) => void;
   onRemove: (key: string) => void;
   onMove: (key: string, direction: -1 | 1) => void;
@@ -98,6 +98,7 @@ export function ProductDraftStoryStep({
   );
   const palette = useAppTheme();
   const styles = createStyles(palette);
+  const compositionLocked = uploading || retryUpload;
 
   return (
     <View>
@@ -129,7 +130,7 @@ export function ProductDraftStoryStep({
                 active={selected}
                 blockKey={block.key}
                 editable={editable && !virtual}
-                disabled={disabled || uploading}
+                disabled={disabled || compositionLocked}
                 first={index === 0}
                 last={index === blocks.length - 1}
                 onMove={(direction) => onMove(block.key, direction)}
@@ -177,10 +178,7 @@ export function ProductDraftStoryStep({
                     focus={focusKey === block.key}
                     onFocused={() => setFocusKey(null)}
                     onActivate={() => selectBlock(block.key)}
-                    onChange={(value) => {
-                      if (virtual) onAddText('PARAGRAPH', value, emptyKey);
-                      else onEditText(block.key, value);
-                    }}
+                    onChange={(value) => onEditText(block.key, value, virtual)}
                   />
                 )}
               </ProductBlockActions>
@@ -195,7 +193,9 @@ export function ProductDraftStoryStep({
               label="Добавить заголовок"
               icon="heading"
               strokeWidthPx={designTokens.stroke.icon}
-              disabled={!canAddText || !editable || savePending || uploading}
+              disabled={
+                !canAddText || !editable || savePending || compositionLocked
+              }
               onPress={() => addText('HEADING')}
             />
             <FigmaIconButton
@@ -203,7 +203,9 @@ export function ProductDraftStoryStep({
               label="Добавить текст"
               icon="text"
               strokeWidthPx={designTokens.stroke.icon}
-              disabled={!canAddText || !editable || savePending || uploading}
+              disabled={
+                !canAddText || !editable || savePending || compositionLocked
+              }
               onPress={() => addText('PARAGRAPH')}
             />
             <FigmaIconButton
@@ -212,11 +214,7 @@ export function ProductDraftStoryStep({
               icon="image-02"
               strokeWidthPx={designTokens.stroke.icon}
               disabled={
-                !canAddImage ||
-                !editable ||
-                savePending ||
-                uploading ||
-                retryUpload
+                !canAddImage || !editable || savePending || compositionLocked
               }
               onPress={onChooseImage}
             />
@@ -234,7 +232,7 @@ export function ProductDraftStoryStep({
               icon="arrow-right-01"
               iconPosition="right"
               size="compactIcon"
-              disabled={savePending || uploading}
+              disabled={savePending || compositionLocked}
               onPress={onSaveAndContinue}
             />
           </View>

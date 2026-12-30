@@ -135,6 +135,7 @@ function ProductDraftEditor({
     editor,
     setEditor,
     pendingPhoto,
+    storyUploading: storyUploadInFlight,
     discardPhoto,
     setDiscardPhoto,
     leaveWithoutPhoto,
@@ -142,6 +143,7 @@ function ProductDraftEditor({
     close,
     submit,
     changeBlocks,
+    editStoryText,
     appendImage,
     chooseImage,
     editImage,
@@ -230,6 +232,9 @@ function ProductDraftEditor({
   const photoError = pendingPhoto
     ? (error ?? 'Загрузка фотографии ещё не подтверждена.')
     : null;
+  // DEC-151: text is local during an owned story-photo upload. The operation
+  // guard still owns the version and blocks every persistence/navigation path.
+  const storyUploading = busy && storyUploadInFlight && !capability.isError;
   return (
     <FormProvider {...form}>
       <ProductDraftWriteGuard guard={guard.transitionLock}>
@@ -340,7 +345,7 @@ function ProductDraftEditor({
               authEpoch={guard.authEpoch}
               isCreationFlow
               blocks={blocks}
-              editable={!busy}
+              editable={!busy || storyUploading}
               canAddText={
                 blocks.filter((block) => block.type !== 'IMAGE').length <
                 STORY_LIMITS.maxTextBlocks
@@ -349,8 +354,8 @@ function ProductDraftEditor({
                 blocks.filter((block) => block.type === 'IMAGE').length <
                 STORY_LIMITS.maxImages
               }
-              savePending={busy}
-              uploading={busy}
+              savePending={busy && !storyUploading}
+              uploading={storyUploading}
               saveError={error}
               retryUpload={Boolean(pendingPhoto)}
               onAddText={(type, text = '', key = randomUUID()) => {
@@ -361,23 +366,11 @@ function ProductDraftEditor({
                 changeBlocks(next);
                 return key;
               }}
-              onEditText={(key, text) =>
-                changeBlocks(
-                  blocks.map((block) =>
-                    block.key === key && block.type !== 'IMAGE'
-                      ? { ...block, text }
-                      : block,
-                  ),
-                )
+              onEditText={(key, text, virtual) =>
+                editStoryText(key, text, 'text', virtual)
               }
               onEditAlt={(key, altText) =>
-                changeBlocks(
-                  blocks.map((block) =>
-                    block.key === key && block.type === 'IMAGE'
-                      ? { ...block, altText }
-                      : block,
-                  ),
-                )
+                editStoryText(key, altText, 'altText')
               }
               onRemove={(key) =>
                 changeBlocks(blocks.filter((block) => block.key !== key))

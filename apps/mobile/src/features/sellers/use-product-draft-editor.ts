@@ -145,6 +145,11 @@ export function useProductDraftEditor({
   const [chooseStory, setChooseStory] = useState(false);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [pendingPhoto, setPendingPhoto] = useState<PhotoIntent | null>(null);
+  const storyUploadOwner = useRef<{
+    intent: PhotoIntent;
+    owns: () => boolean;
+  } | null>(null);
+  const [storyUploading, setStoryUploading] = useState(false);
   const [discardPhoto, setDiscardPhoto] = useState(false);
   const accountId = canWritePrivateCache(queryClient, guard.authEpoch)
     ? (queryClient.getQueryData<{ id: string }>(authKeys.session)?.id ?? null)
@@ -181,6 +186,8 @@ export function useProductDraftEditor({
   useEffect(() => {
     setEditor(null);
     setPendingPhoto(null);
+    storyUploadOwner.current = null;
+    setStoryUploading(false);
     setChooseStory(false);
   }, [guard.authEpoch]);
   useEffect(() => {
@@ -228,18 +235,18 @@ export function useProductDraftEditor({
       queryKey: ownerWorkQueryKeys.cabinet,
     });
   }
+  // Check the live query, not the render that queued an autosave or upload.
+  const mayWrite = () => {
+    const current = queryClient.getQueryState<SellerProfileResponse | null>(
+      sellerProfileQueryKey,
+    );
+    return (
+      canWritePrivateCache(queryClient, guard.authEpoch) &&
+      current?.status === 'success' &&
+      current.data?.sellerProfile.status === 'APPROVED'
+    );
+  };
   async function run(action: (owns: () => boolean) => Promise<void>) {
-    // Check the live query, not the render that queued an autosave or upload.
-    const mayWrite = () => {
-      const current = queryClient.getQueryState<SellerProfileResponse | null>(
-        sellerProfileQueryKey,
-      );
-      return (
-        canWritePrivateCache(queryClient, guard.authEpoch) &&
-        current?.status === 'success' &&
-        current.data?.sellerProfile.status === 'APPROVED'
-      );
-    };
     if (!mayWrite() || !guard.beginLockedTransition()) return false;
     const attempt = guard.captureAttempt();
     const owns = () => attempt.stillOwnsScreen() && mayWrite();
@@ -501,10 +508,47 @@ export function useProductDraftEditor({
   }
 
   function changeBlocks(next: EditableStoryBlock[]) {
-    if (guard.transitionLock.current) return;
+    if (guard.transitionLock.current || pendingPhoto) return;
+    storyForm.setValue('blocks', next, { shouldDirty: true });
+  }
+  function editStoryText(
+    key: string,
+    value: string,
+    field: 'text' | 'altText' = 'text',
+    virtual = false,
+  ) {
+    // A held story upload owns the server write; only direct text changes are
+    // allowed through that lock, not stale block snapshots or composition.
+    if (
+      !editable ||
+      capability.isError ||
+      !guard.isScreenFocused() ||
+      !mayWrite() ||
+      (guard.transitionLock.current && !storyUploadOwner.current?.owns())
+    )
+      return;
+    const current = storyForm.getValues().blocks;
+    if (!current.length && field === 'text' && virtual) {
+      // The empty editor renders one virtual paragraph with a stable key.
+      storyForm.setValue('blocks', [{ key, type: 'PARAGRAPH', text: value }], {
+        shouldDirty: true,
+      });
+      return;
+    }
+    const index = current.findIndex((block) => block.key === key);
+    const block = current[index];
+    if (!block) return;
+    if (field === 'altText' ? block.type !== 'IMAGE' : block.type === 'IMAGE')
+      return;
+    const next = [...current];
+    next[index] =
+      block.type === 'IMAGE'
+        ? { ...block, altText: value }
+        : { ...block, text: value };
     storyForm.setValue('blocks', next, { shouldDirty: true });
   }
   function appendImage(mediaAssetId: string) {
+    if (guard.transitionLock.current || pendingPhoto) return;
     const current = storyForm.getValues().blocks;
     if (
       current.filter((block) => block.type === 'IMAGE').length >=
@@ -574,38 +618,87 @@ export function useProductDraftEditor({
     saved: Product,
     owns: () => boolean,
   ) {
-    const result = await api.images.uploadWorkImage(saved.id, intent.blob, {
-      kind: intent.kind,
-      expectedVersion: intent.expectedVersion,
-      idempotencyKey: intent.key,
-      replaceAssetId: intent.replaceAssetId,
-    });
-    if (!owns()) return;
-    const latest = await api.sellers.getProduct(saved.id);
-    if (!owns()) return;
-    install(latest.product);
-    setPendingPhoto(null);
-    setEditor(null);
-    const asset = result.asset;
-    if (
-      intent.kind === 'STORY_PHOTO' &&
-      asset &&
-      latest.product.storyImages.some((image) => image.id === asset.id)
-    ) {
-      // The reference is local until the next CAS story save. Uploaded bytes are already durable.
-      storyForm.setValue(
-        'blocks',
-        [
-          ...editableStoryBlocks(latest.product.storyBlocks),
-          {
-            key: randomUUID(),
-            type: 'IMAGE',
-            mediaAssetId: asset.id,
-            altText: null,
-          },
-        ],
-        { shouldDirty: true },
+    if (intent.kind === 'STORY_PHOTO') {
+      storyUploadOwner.current = { intent, owns };
+      setStoryUploading(true);
+    }
+    try {
+      const result = await api.images.uploadWorkImage(saved.id, intent.blob, {
+        kind: intent.kind,
+        expectedVersion: intent.expectedVersion,
+        idempotencyKey: intent.key,
+        replaceAssetId: intent.replaceAssetId,
+      });
+      if (!owns()) return;
+      const latest = await api.sellers.getProduct(saved.id);
+      if (!owns()) return;
+      setPendingPhoto(null);
+      setEditor(null);
+      if (intent.kind !== 'STORY_PHOTO') {
+        install(latest.product);
+        return;
+      }
+      const localBlocks = storyForm.getValues().blocks;
+      const changedLocally =
+        storyForm.formState.isDirty ||
+        JSON.stringify(localBlocks) !==
+          JSON.stringify(editableStoryBlocks(saved.storyBlocks));
+      const cache = queryClient.getQueryData<{ product: Product }>(
+        ownerWorkQueryKeys.detail(saved.id),
       );
+      const current = keepCurrentContent(cache?.product, latest.product);
+      // The returned mutation version, not a possibly newer read, authorizes
+      // rebasing local text. Keep the original base and recoverable text if a
+      // different writer changed the work after our confirmed upload.
+      if (
+        latest.product.contentVersion !== result.contentVersion ||
+        current.contentVersion !== result.contentVersion
+      ) {
+        if (changedLocally) {
+          queryClient.setQueryData(ownerWorkQueryKeys.detail(saved.id), {
+            product: current,
+          });
+        } else {
+          install(current);
+        }
+        setError(
+          'Работа изменилась в другой сессии. Ваш текст остаётся на этой странице. Обновите данные перед сохранением.',
+        );
+        setRefreshOpen(true);
+        return;
+      }
+      install(current, true);
+      const asset = result.asset;
+      const append =
+        asset &&
+        current.storyImages.some((image) => image.id === asset.id) &&
+        !localBlocks.some(
+          (block) => block.type === 'IMAGE' && block.mediaAssetId === asset.id,
+        );
+      if (append) {
+        // The image reference and any text typed during the upload are local
+        // until the next CAS story save. Uploaded bytes are already durable.
+        storyForm.setValue(
+          'blocks',
+          [
+            ...localBlocks,
+            {
+              key: randomUUID(),
+              type: 'IMAGE',
+              mediaAssetId: asset.id,
+              altText: null,
+            },
+          ],
+          { shouldDirty: true },
+        );
+      }
+      if (changedLocally || append)
+        storyRestore.noteEntityCreated(saved.id, draftBase(current));
+    } finally {
+      if (storyUploadOwner.current?.intent === intent) {
+        storyUploadOwner.current = null;
+        setStoryUploading(false);
+      }
     }
   }
   function confirmEditor(edit: PhotoEdit) {
@@ -721,6 +814,7 @@ export function useProductDraftEditor({
     editor,
     setEditor,
     pendingPhoto,
+    storyUploading: storyUploading && Boolean(storyUploadOwner.current?.owns()),
     discardPhoto,
     setDiscardPhoto,
     leaveWithoutPhoto,
@@ -728,6 +822,7 @@ export function useProductDraftEditor({
     close,
     submit,
     changeBlocks,
+    editStoryText,
     appendImage,
     chooseImage,
     editImage,

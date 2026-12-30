@@ -2195,3 +2195,219 @@ test('story editor polish: geometry, keyboard, and evidence screenshots', async 
     await context.close();
   }
 });
+
+test('DEC-151 retains live story typing under a failed photo upload and its same-key retry', async ({
+  browser,
+}) => {
+  test.setTimeout(180_000);
+  await withCurrentWorkDraft(browser, async ({ page, id, userId, read }) => {
+    await page.goto('/cabinet');
+    await page.locator(`a[href="/products/${id}"]`).click();
+    await page
+      .getByRole('button', { name: '2. Изображения', exact: true })
+      .click();
+    await uploadPortfolioPhotos(page, id, 1);
+    await page.getByRole('button', { name: 'Продолжить', exact: true }).click();
+    const paragraph = page.getByRole('textbox', {
+      name: 'Текст истории',
+      exact: true,
+    });
+    await paragraph.fill('Текст до загрузки');
+    await expect
+      .poll(async () =>
+        (await read()).storyBlocks.map((block) =>
+          block.type === 'PARAGRAPH' ? block.text : null,
+        ),
+      )
+      .toEqual(['Текст до загрузки']);
+    const baseline = await read();
+    const uploads: ReturnType<typeof uploadIdentity>[] = [];
+    const writes: Array<{
+      expectedVersion: number;
+      blocks: { type: string; text?: string; mediaAssetId?: string }[];
+    }> = [];
+    let firstArrived!: () => void;
+    let retryArrived!: () => void;
+    let releaseFirst!: () => void;
+    let releaseRetry!: () => void;
+    const firstStarted = new Promise<void>((resolve) => {
+      firstArrived = resolve;
+    });
+    const retryStarted = new Promise<void>((resolve) => {
+      retryArrived = resolve;
+    });
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const retryGate = new Promise<void>((resolve) => {
+      releaseRetry = resolve;
+    });
+    await page.route(`**/api/author/works/${id}/images`, async (route) => {
+      if (!workUpload(route.request(), id)) return route.continue();
+      uploads.push(uploadIdentity(route.request()));
+      if (uploads.length === 1) {
+        firstArrived();
+        await firstGate;
+        return route.fulfill({
+          status: 503,
+          json: { statusCode: 503, message: 'Fixture interrupted upload' },
+        });
+      }
+      retryArrived();
+      await retryGate;
+      return route.continue();
+    });
+    await page.route(`**/api/products/${id}/creation`, async (route) => {
+      if (route.request().method() === 'PUT')
+        writes.push(route.request().postDataJSON());
+      await route.continue();
+    });
+    try {
+      await page
+        .getByRole('button', { name: 'Добавить изображение', exact: true })
+        .click();
+      const picker = page.waitForEvent('filechooser');
+      await page
+        .getByRole('dialog', { name: 'Добавить фото в историю' })
+        .getByRole('button', { name: 'Загрузить новое фото', exact: true })
+        .click();
+      await (await picker).setFiles('e2e/fixtures/portfolio-photo-2.png');
+      await expect(
+        page.getByText('Настроить фото', { exact: true }),
+      ).toBeVisible();
+      const failed = page.waitForResponse(
+        (response) =>
+          workUpload(response.request(), id) && response.status() === 503,
+      );
+      await page.getByRole('button', { name: 'Готово', exact: true }).click();
+      await firstStarted;
+      expect(uploads[0]).toMatchObject({
+        kind: 'STORY_PHOTO',
+        expectedVersion: baseline.contentVersion,
+      });
+      expect(uploads[0].key).toBeTruthy();
+      const beforeLocal = 'Текст во время первой загрузки';
+      // DEC-151's intentionally unchanged promise; the old busy lock makes this red.
+      await expect(paragraph).toBeEditable();
+      await paragraph.fill(beforeLocal);
+      await expect(paragraph).toBeFocused();
+      await expect(
+        page.getByRole('button', { name: 'Добавить текст', exact: true }),
+      ).toBeDisabled();
+      await expect(
+        page.getByRole('button', { name: 'Добавить изображение', exact: true }),
+      ).toBeDisabled();
+      await expect(
+        page.getByRole('button', { name: 'Назад к изображениям', exact: true }),
+      ).toBeDisabled();
+      const snapshot = () =>
+        page.evaluate(
+          ({ account, work }) => {
+            const key = Object.keys(localStorage).find((key) =>
+              key.endsWith(`${account}:product-story:${work}`),
+            );
+            return key ? JSON.parse(localStorage.getItem(key)!) : null;
+          },
+          { account: userId, work: id },
+        );
+      await expect
+        .poll(snapshot)
+        .toMatchObject({
+          base: `${id}:${baseline.contentVersion}`,
+          values: { blocks: [{ type: 'PARAGRAPH', text: beforeLocal }] },
+        });
+      const currentUrl = page.url();
+      expect(
+        await page.evaluate(() =>
+          window.dispatchEvent(new Event('beforeunload', { cancelable: true })),
+        ),
+      ).toBe(false);
+      await page.evaluate(() => history.back());
+      await expect(page).toHaveURL(currentUrl);
+      await expect(paragraph).toHaveValue(beforeLocal);
+      expect(writes).toHaveLength(0);
+      expect((await read()).contentVersion).toBe(baseline.contentVersion);
+      releaseFirst();
+      await failed;
+      const retry = page.getByRole('button', {
+        name: 'Повторить загрузку фото',
+        exact: true,
+      });
+      await expect(retry).toBeEnabled();
+      await expect(paragraph).toHaveValue(beforeLocal);
+      expect(writes).toHaveLength(0);
+      expect((await read()).contentVersion).toBe(baseline.contentVersion);
+      const succeeded = page.waitForResponse(
+        (response) => workUpload(response.request(), id) && response.ok(),
+      );
+      await retry.click();
+      await retryStarted;
+      expect(uploads).toEqual([uploads[0], uploads[0]]);
+      const afterLocal = 'Текст во время повторной загрузки';
+      await expect(paragraph).toBeEditable();
+      await paragraph.fill(afterLocal);
+      await expect(paragraph).toBeFocused();
+      await expect
+        .poll(snapshot)
+        .toMatchObject({
+          base: `${id}:${baseline.contentVersion}`,
+          values: { blocks: [{ type: 'PARAGRAPH', text: afterLocal }] },
+        });
+      expect(writes).toHaveLength(0);
+      releaseRetry();
+      expect((await succeeded).ok()).toBe(true);
+      await expect(paragraph).toHaveValue(afterLocal);
+      await expect(paragraph).toBeFocused();
+      await expect
+        .poll(async () =>
+          (await read()).storyBlocks.some(
+            (block) => block.type === 'PARAGRAPH' && block.text === afterLocal,
+          ),
+        )
+        .toBe(true);
+      const final = await read();
+      expect(final.contentVersion).toBe(baseline.contentVersion + 2);
+      expect(final.images.map(({ id }) => id)).toEqual(
+        baseline.images.map(({ id }) => id),
+      );
+      expect(final.storyImages).toHaveLength(1);
+      expect(
+        final.storyBlocks.map((block) =>
+          block.type === 'IMAGE' ? block.mediaAssetId : block.text,
+        ),
+      ).toEqual([afterLocal, final.storyImages[0].id]);
+      expect(writes).toHaveLength(1);
+      expect(writes[0]).toMatchObject({
+        expectedVersion: baseline.contentVersion + 1,
+        blocks: [
+          { type: 'PARAGRAPH', text: afterLocal },
+          { type: 'IMAGE', mediaAssetId: final.storyImages[0].id },
+        ],
+      });
+      await expect.poll(snapshot).toBeNull();
+      await expect(
+        page.getByRole('img', { name: 'Фото истории работы', exact: true }),
+      ).toBeVisible();
+      const { buyer } = await createBuyerFixture();
+      const foreign = await authenticatedPage(browser, buyer);
+      try {
+        const me = await foreign.context.request.get(
+          `${e2eApiBaseURL}/api/auth/me`,
+        );
+        expect(me.ok()).toBe(true);
+        const binding = me.headers()['x-bidplace-session'];
+        expect(binding).toBeTruthy();
+        const denied = await foreign.context.request.get(
+          `${e2eApiBaseURL}/api/images/${final.storyImages[0].id}`,
+          { headers: { 'x-bidplace-session': binding! } },
+        );
+        expect(denied.status()).toBe(404);
+      } finally {
+        await foreign.context.close();
+      }
+    } finally {
+      releaseFirst();
+      releaseRetry();
+    }
+  });
+});
