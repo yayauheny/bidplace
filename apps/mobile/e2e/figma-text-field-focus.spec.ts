@@ -1,4 +1,12 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { resolve } from 'node:path';
+import {
+  commerceAvailabilitySchema,
+  portfolioWorkDetailResponseSchema,
+  sellerProfileResponseSchema,
+  serviceRulesResponseSchema,
+  type SellerProfile,
+} from '@bidplace/contracts';
 import { mockSessionHeaders } from './support/mock-session';
 import { e2eApiBaseURL } from './support/e2e-env';
 
@@ -8,6 +16,9 @@ const disabledBorder = 'rgb(138, 138, 138)';
 const now = '2026-10-06T12:00:00.000Z';
 const userId = '11111111-1111-4111-8111-111111111111';
 const profileId = '22222222-2222-4222-8222-222222222222';
+const avatarId = '33333333-3333-4333-8333-333333333333';
+const workImageId = '44444444-4444-4444-8444-444444444444';
+const profileSlug = 'field-focus';
 
 const anonymous = { status: 401, body: { message: 'Unauthorized' } };
 
@@ -28,48 +39,44 @@ function user(emailVerifiedAt: string | null) {
   };
 }
 
-const pendingProfile = {
-  sellerProfile: {
-    id: profileId,
-    userId,
-    slug: 'field-focus',
-    sellerType: 'creator',
-    discipline: 'живопись',
-    fullName: 'Field Focus',
-    country: 'BY',
-    city: 'Minsk',
-    practice: null,
-    biography: null,
-    profilePhotoUrl: '/api/sellers/field-focus/photo',
-    socialLink: null,
-    telegramUrl: null,
-    instagramUrl: null,
-    websiteUrl: null,
-    publicEmail: null,
-    shortDescription: 'Короткое описание для проверки поля.',
-    status: 'PENDING_REVIEW',
-    applicationStage: 'ACHIEVEMENTS',
-    createdAt: now,
-    updatedAt: now,
-  },
-  editingRevision: null,
-};
+function profile(status: SellerProfile['status']) {
+  return sellerProfileResponseSchema.parse({
+    sellerProfile: {
+      id: profileId,
+      userId,
+      slug: profileSlug,
+      discipline: 'живопись',
+      fullName: 'Field Focus',
+      country: 'BY',
+      city: 'Minsk',
+      biography: 'Короткое описание для проверки поля.',
+      telegramUrl: null,
+      instagramUrl: null,
+      websiteUrl: null,
+      publicEmail: null,
+      showContactsToBuyer: false,
+      status,
+      contentVersion: 1,
+      avatar: {
+        id: avatarId,
+        kind: 'AVATAR',
+        state: 'READY',
+        position: null,
+        previewUrl: `/api/images/${avatarId}`,
+        fullUrl: null,
+        width: 616,
+        height: 616,
+      },
+      profilePhotoUrl: `/api/images/${avatarId}`,
+      publicationReady: true,
+      lastModerationReason: null,
+      createdAt: now,
+      updatedAt: now,
+    },
+  });
+}
 
-const pendingApplication = {
-  application: {
-    slug: 'field-focus',
-    fullName: 'Field Focus',
-    country: 'BY',
-    city: 'Minsk',
-    discipline: 'живопись',
-    practice: null,
-    shortDescription: 'Короткое описание для проверки поля.',
-    status: 'PENDING_REVIEW',
-    applicationStage: 'ACHIEVEMENTS',
-  },
-  editingRevision: null,
-  achievements: [],
-};
+const profileUser = { ...user(now), slug: profileSlug };
 
 async function mockApi(
   page: Page,
@@ -82,6 +89,26 @@ async function mockApi(
       return;
     }
     const match = routes[`${route.request().method()} ${url.pathname}`];
+    if (
+      route.request().method() === 'GET' &&
+      [`/api/images/${avatarId}`, `/api/images/${workImageId}`].includes(
+        url.pathname,
+      )
+    ) {
+      await route.fulfill({
+        path: resolve(
+          __dirname,
+          url.pathname === `/api/images/${avatarId}`
+            ? 'fixtures/author-portrait.png'
+            : 'fixtures/work-photo.webp',
+        ),
+        contentType:
+          url.pathname === `/api/images/${avatarId}`
+            ? 'image/png'
+            : 'image/webp',
+      });
+      return;
+    }
     if (!match) {
       await route.fulfill({
         status: 404,
@@ -92,7 +119,9 @@ async function mockApi(
     }
     await route.fulfill({
       status: match.status,
-      ...(url.pathname === '/api/auth/me' && match.status === 200 ? { headers: mockSessionHeaders } : {}),
+      ...(url.pathname === '/api/auth/me' && match.status === 200
+        ? { headers: mockSessionHeaders }
+        : {}),
       contentType: 'application/json',
       body: JSON.stringify(match.body),
     });
@@ -293,9 +322,8 @@ test('login validation error keeps a single shell border', async ({ page }) => {
 
 test('disabled fields do not take a native ring', async ({ page }) => {
   await mockApi(page, {
-    'GET /api/auth/me': { status: 200, body: { user: user(now) } },
-    'GET /api/seller/profile': { status: 200, body: pendingProfile },
-    'GET /api/author/application': { status: 200, body: pendingApplication },
+    'GET /api/auth/me': { status: 200, body: { user: profileUser } },
+    'GET /api/seller/profile': { status: 200, body: profile('PENDING_REVIEW') },
   });
   await page.goto('/profile');
   // The profile form is single-line since the onboarding rework (3d9b4a87);
@@ -304,7 +332,7 @@ test('disabled fields do not take a native ring', async ({ page }) => {
     .getByRole('textbox', { name: 'Никнейм', exact: true })
     .filter({ visible: true });
   const about = page
-    .getByRole('textbox', { name: 'Коротко о себе', exact: true })
+    .getByRole('textbox', { name: 'Коротко о себе *', exact: true })
     .filter({ visible: true });
   await expect(nickname).toBeVisible();
   await expect(about).toBeVisible();
@@ -330,43 +358,103 @@ test('calendar keyboard focus uses the shared monochrome role', async ({
   page,
 }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await mockApi(page, {
-    'GET /api/auth/me': { status: 200, body: { user: user(now) } },
-    'GET /api/seller/profile': {
-      status: 200,
-      body: {
-        ...pendingProfile,
-        editingRevision: {
-          id: profileId,
-          version: 1,
-          status: 'DRAFT',
-          updatedAt: now,
+  const publicId = 'fieldwork01';
+  const rulesVersion = 'field-focus-rules';
+  const detail = portfolioWorkDetailResponseSchema.parse({
+    work: {
+      id: '55555555-5555-4555-8555-555555555555',
+      publicId,
+      title: 'Работа для проверки календаря',
+      categoryId: '66666666-6666-4666-8666-666666666666',
+      story: null,
+      technique: null,
+      materials: 'Бумага',
+      dimensions: null,
+      year: null,
+      uniqueness: null,
+      condition: 'Новая',
+      provenance: 'Работа автора',
+      deliveryInfo: 'Лично',
+      images: [
+        {
+          id: workImageId,
+          kind: 'WORK_PHOTO',
+          state: 'READY',
+          position: 0,
+          previewUrl: `/api/images/${workImageId}`,
+          fullUrl: null,
+          width: 200,
+          height: 120,
         },
-        sellerProfile: { ...pendingProfile.sellerProfile, status: 'DRAFT' },
-      },
+      ],
+      creationStory: { blocks: [] },
+      storyImages: [],
+      publishedAt: now,
+      sharePath: `/works/${publicId}`,
     },
-    'GET /api/author/application': {
+    author: {
+      id: profileId,
+      slug: profileSlug,
+      fullName: profileUser.displayName,
+      country: 'Беларусь',
+      city: 'Minsk',
+      discipline: 'живопись',
+      biography: 'Короткое описание для проверки поля.',
+      telegramUrl: null,
+      instagramUrl: null,
+      websiteUrl: null,
+      publicEmail: null,
+      profilePhotoUrl: `/api/images/${avatarId}`,
+      sharePath: `/authors/${profileSlug}`,
+    },
+    relatedWorks: [],
+  });
+  await mockApi(page, {
+    'GET /api/auth/me': {
       status: 200,
-      body: {
-        ...pendingApplication,
-        editingRevision: {
-          id: profileId,
-          version: 1,
-          status: 'DRAFT',
-          updatedAt: now,
+      body: { user: { ...profileUser, acceptedRulesVersion: rulesVersion } },
+    },
+    'GET /api/seller/profile': { status: 200, body: profile('APPROVED') },
+    [`GET /api/works/${publicId}`]: { status: 200, body: detail },
+    [`GET /api/works/${publicId}/lot`]: { status: 200, body: null },
+    'GET /api/commerce/availability': {
+      status: 200,
+      body: commerceAvailabilitySchema.parse({ auction: true, fixed: false }),
+    },
+    'GET /api/auth/rules': {
+      status: 200,
+      body: serviceRulesResponseSchema.parse({
+        rules: {
+          version: rulesVersion,
+          owner: 'Тестовый оператор',
+          contact: 'field-focus@bidplace.test',
+          text: 'Тестовые правила для визуальной проверки.',
         },
-        application: { ...pendingApplication.application, status: 'DRAFT' },
-      },
+      }),
     },
   });
-  await page.goto('/profile');
+  const mutations: string[] = [];
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (
+      request.method() !== 'GET' &&
+      /\/api\/(works|listings|auth\/rules)/.test(path) &&
+      request.method() !== 'OPTIONS'
+    )
+      mutations.push(path);
+  });
+  await page.goto(`/product/${publicId}`);
   await page
-    .getByRole('button', { name: 'Дата достижения', exact: true })
+    .getByRole('button', { name: 'Выставить на продажу', exact: true })
     .click();
-  const dialog = page.getByRole('dialog', {
-    name: 'Дата достижения',
+  const sale = page.getByRole('dialog', {
+    name: 'Выставить на продажу',
     exact: true,
   });
+  await expect(sale).toBeVisible();
+  await sale.getByRole('button', { name: 'Дата и время', exact: true }).click();
+  await sale.getByRole('button', { name: 'Дата начала', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Дата начала', exact: true });
   await expect(dialog).toBeVisible();
   const month = dialog.getByLabel('Месяц календаря', { exact: true });
   await month.focus();
@@ -375,18 +463,44 @@ test('calendar keyboard focus uses the shared monochrome role', async ({
   await expect(month).toBeFocused();
   await expect(month).toHaveCSS('outline-color', focusBorder);
   await expect(month).toHaveCSS('outline-style', 'solid');
-  const day = dialog.getByRole('gridcell').getByRole('button').first();
+  const initialMonth = await month.inputValue();
+  await dialog
+    .getByRole('button', { name: 'Следующий месяц', exact: true })
+    .click();
+  await expect(month).not.toHaveValue(initialMonth);
+  const days = dialog
+    .getByRole('gridcell', { disabled: false })
+    .getByRole('button', { disabled: false });
+  const day = days.first();
   await day.focus();
+  await expect(day).toBeFocused();
   await page.keyboard.press('ArrowRight');
+  await expect(day).not.toBeFocused();
   await expect
     .poll(() =>
-      dialog.evaluate((e) => {
-        const focused = e.ownerDocument.activeElement;
-        if (!focused || !e.contains(focused)) return '';
-        return getComputedStyle(focused).outlineColor;
+      days.evaluateAll((buttons) => {
+        const focused = buttons.find(
+          (button) => button.ownerDocument.activeElement === button,
+        );
+        if (!focused) return null;
+        const { outlineColor, outlineStyle } = getComputedStyle(focused);
+        return { outlineColor, outlineStyle };
       }),
     )
-    .toBe(focusBorder);
+    .toEqual({ outlineColor: focusBorder, outlineStyle: 'solid' });
+  await page.keyboard.press('Enter');
+  const selected = dialog.getByText(/^Выбрано: \d{2}\.\d{2}\.\d{4}$/);
+  await expect(selected).toBeVisible();
+  const selectedDate = (await selected.innerText()).replace('Выбрано: ', '');
+  await dialog.getByRole('button', { name: 'Выбрать', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(sale).toBeVisible();
+  await expect(
+    sale
+      .getByRole('button', { name: 'Дата начала', exact: true })
+      .getByText(selectedDate, { exact: true }),
+  ).toBeVisible();
+  expect(mutations).toEqual([]);
 });
 
 for (const touch of [true, false]) {
@@ -432,36 +546,23 @@ for (const touch of [true, false]) {
         expect(viewport).not.toMatch(/maximum-scale|user-scalable/);
 
         await mockApi(page, {
-          'GET /api/auth/me': { status: 200, body: { user: user(now) } },
-          'GET /api/seller/profile': {
-            status: 200,
-            body: {
-              ...pendingProfile,
-              sellerProfile: {
-                ...pendingProfile.sellerProfile,
-                status: 'APPROVED',
-              },
-              editingRevision: {
-                id: profileId,
-                version: 1,
-                status: 'DRAFT',
-                updatedAt: now,
-              },
-            },
-          },
-          'GET /api/author/application': {
-            status: 200,
-            body: pendingApplication,
-          },
+          'GET /api/auth/me': { status: 200, body: { user: profileUser } },
+          'GET /api/seller/profile': { status: 200, body: profile('DRAFT') },
         });
-        await page.goto('/profile');
+        await page.goto('/profile?step=1');
         const nickname = page
           .getByRole('textbox', { name: 'Никнейм', exact: true })
           .filter({ visible: true });
-        const about = page
-          .getByRole('textbox', { name: 'Коротко о себе', exact: true })
-          .filter({ visible: true });
         await expect(nickname).toHaveCSS('font-size', fontSize);
+        await expect(nickname).toHaveValue(profileSlug);
+        await expect
+          .poll(async () => nickname.evaluate(lockedField))
+          .toBe(true);
+        await page.goto('/profile?step=3');
+        const about = page
+          .getByRole('textbox', { name: 'Коротко о себе *', exact: true })
+          .filter({ visible: true });
+        await expect(about).toBeEditable();
         await about.scrollIntoViewIfNeeded();
         await about.fill('Описание после прокрутки');
         await expect(about).toHaveValue('Описание после прокрутки');

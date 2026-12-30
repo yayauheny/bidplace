@@ -5,6 +5,18 @@
 [план запуска](../launch/README.md). Прежние записи о реализации и проверках ниже
 сохранены как история до DB-first, не подтверждение новой схемы или green сборки.
 
+## 2026-12-31 — Profile field and calendar browser contracts
+
+**Implemented:** `figma-text-field-focus.spec.ts` uses current strict author
+fixtures, the locked pending profile and the actual draft wizard fields.
+The scheduled-auction `DateField` replaces the retired achievement-calendar
+entry; keyboard focus moves through the enabled days with the same monochrome
+outline and the selected date returns to the form without a listing mutation.
+Mobile/desktop typography, viewport and editability, disabled/error borders,
+and the global and OTP focus checks are retained. The complete file passed
+20/20 in Chromium and WebKit without skips/retries. Runtime unchanged;
+the remaining wider browser gate is still under verification.
+
 ## 2026-12-31 — Error and registration browser coverage
 
 **Implemented:** six `figma-error-state.spec.ts` scenarios check a single
