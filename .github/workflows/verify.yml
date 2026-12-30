@@ -93,7 +93,7 @@ jobs:
             test/unit/features/products/portfolio-catalog-hooks.spec.ts \
             test/unit/features/account/cabinet-visibility.spec.ts \
             test/unit/features/search/search-panes.spec.ts \
-            test/unit/lib/category-query.spec.ts \
+            test/unit/lib/category-query.spec.tsx \
             PrivateStoryImage.spec.ts
           pnpm --filter @bidplace/api exec vitest run --config vitest.integration.config.ts \
             test/integration/runtime-wave2.integration.spec.ts \

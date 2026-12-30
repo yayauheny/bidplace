@@ -16,7 +16,6 @@ type Confirmed = {
   blob: Blob;
   width: number;
   height: number;
-  edit: PhotoEdit;
   unchanged: boolean;
   dispose: () => void;
 };
@@ -25,7 +24,7 @@ export default function PhotoHarness() {
   const cropper = useRef<PhotoCropSurfaceHandle>(null);
   const [source, setSource] = useState<Source>();
   const [edit, setEdit] = useState<PhotoEdit>(originalPhotoEdit);
-  const [openingCrop, setOpeningCrop] = useState<PhotoEdit['crop']>(null);
+  const [cropEnabled, setCropEnabled] = useState(true);
   const [reset, setReset] = useState(0);
   const [confirmed, setConfirmed] = useState<Confirmed>();
   const [status, setStatus] = useState('idle');
@@ -42,7 +41,6 @@ export default function PhotoHarness() {
 
   const selectFile = async (file: File) => {
     setStatus('loading');
-    confirmed?.dispose();
     setConfirmed(undefined);
     if (source) URL.revokeObjectURL(source.uri);
     const uri = URL.createObjectURL(file);
@@ -58,7 +56,7 @@ export default function PhotoHarness() {
         width: image.naturalWidth,
         height: image.naturalHeight,
       });
-      setOpeningCrop(null);
+      setCropEnabled(true);
       setEdit(originalPhotoEdit);
       setReset((value) => value + 1);
       setStatus('ready');
@@ -74,14 +72,13 @@ export default function PhotoHarness() {
     const nextEdit = cropper.current.getEdit();
     try {
       const prepared = await preparePhotoEdit(source, nextEdit);
-      confirmed?.dispose();
       setConfirmed({
         uri: prepared.input.uri,
         blob: prepared.blob,
         width: prepared.input.width ?? source.width,
         height: prepared.input.height ?? source.height,
-        edit: nextEdit,
-        unchanged: prepared.input.uri === source.uri,
+        unchanged:
+          prepared.input.uri === source.uri && prepared.blob === source.file,
         dispose: prepared.dispose,
       });
       setEdit(nextEdit);
@@ -93,9 +90,11 @@ export default function PhotoHarness() {
 
   const reopen = () => {
     if (!source || !confirmed) return;
-    if (source.uri !== confirmed.uri) URL.revokeObjectURL(source.uri);
+    // The current editor reopens the saved prepared pixels, not old crop metadata.
+    const uri = URL.createObjectURL(confirmed.blob);
+    URL.revokeObjectURL(source.uri);
     setSource({
-      uri: confirmed.uri,
+      uri,
       file: new File([confirmed.blob], 'saved-photo', {
         type: confirmed.blob.type,
       }),
@@ -104,8 +103,9 @@ export default function PhotoHarness() {
       width: confirmed.width,
       height: confirmed.height,
     });
-    setOpeningCrop(confirmed.edit.crop);
-    setEdit({ ...originalPhotoEdit, crop: confirmed.edit.crop });
+    setConfirmed(undefined);
+    setCropEnabled(false);
+    setEdit(originalPhotoEdit);
     setReset((value) => value + 1);
     setStatus('ready');
   };
@@ -155,8 +155,8 @@ export default function PhotoHarness() {
             uri={source.uri}
             width={source.width}
             height={source.height}
-            openingCrop={openingCrop}
-            cropEnabled
+            openingCrop={null}
+            cropEnabled={cropEnabled}
             avatar={purpose === 'avatar'}
             viewportWidth={purpose === 'avatar' ? 366 : 302}
             viewportHeight={purpose === 'avatar' ? 418 : 368}
@@ -176,14 +176,20 @@ export default function PhotoHarness() {
         <div
           data-testid="work-preview"
           data-unchanged={confirmed.unchanged}
-          style={{ width: 302, height: 368, marginTop: 16 }}
+          style={{
+            // Integral sample position, independent of inline diagnostic line heights.
+            position: 'fixed',
+            top: 500,
+            left: 24,
+            width: 302,
+            height: 368,
+          }}
         >
           <CroppedPhoto
             uri={confirmed.uri}
             component="ProductGallery"
             accessibilityLabel="confirmed-work"
             fallbackLabel="preview unavailable"
-            crop={confirmed.edit.crop}
             sourceWidth={confirmed.width}
             sourceHeight={confirmed.height}
             style={{ width: '100%', height: '100%' }}

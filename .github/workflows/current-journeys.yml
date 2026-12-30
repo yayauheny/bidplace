@@ -40,3 +40,5 @@ jobs:
         run: pnpm test:browser:current
         env:
           INTEGRATION_DATABASE_URL: postgresql://auction:auction@127.0.0.1:55434/bidplace_browser_test
+      - name: Photo orientation and crop on the dedicated Expo route
+        run: pnpm --filter @bidplace/mobile exec playwright test --config=e2e/photo-harness/playwright.config.cjs
