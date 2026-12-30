@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { e2eApiBaseURL } from './support/e2e-env';
 
 // Computed-focus chain: ThemeProvider mirrors the active `focus` role onto
 // :root as --bidplace-focus (global.css), and the global focus ring rule
@@ -11,14 +12,16 @@ const blackFocus = 'rgb(255, 255, 255)';
 async function mockAnonymous(page: Page) {
   await page.route('**/*', async (route) => {
     const url = new URL(route.request().url());
-    if (url.port !== '3001') {
+    if (url.port !== new URL(e2eApiBaseURL).port) {
       await route.continue();
       return;
     }
     await route.fulfill({
-      status: 401,
+      status: url.pathname === '/api/auth/me' ? 401 : 404,
       contentType: 'application/json',
-      body: JSON.stringify({ message: 'Unauthorized' }),
+      body: JSON.stringify({
+        message: url.pathname === '/api/auth/me' ? 'Unauthorized' : 'Not stubbed',
+      }),
     });
   });
 }
@@ -40,10 +43,10 @@ test('computed focus ring follows the mirrored theme variable', async ({
     document.querySelector('[role="dialog"]')?.prepend(probe);
   });
   const probe = page.getByRole('textbox', { name: 'Контур темы' });
-  for (let step = 0; step < 6; step += 1) {
-    if (await probe.evaluate((node) => node === document.activeElement)) break;
-    await page.keyboard.press('Tab');
-  }
+  const close = page.getByRole('button', { name: 'Закрыть', exact: true });
+  await close.click({ trial: true });
+  await close.focus();
+  await close.press('Shift+Tab');
   await expect(probe).toBeFocused();
 
   const outlineColor = () =>

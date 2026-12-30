@@ -5,6 +5,19 @@
 [план запуска](../launch/README.md). Прежние записи о реализации и проверках ниже
 сохранены как история до DB-first, не подтверждение новой схемы или green сборки.
 
+## 2026-12-31 — Work gallery indicator and motion browser contracts
+
+**Implemented:** a real horizontal gallery scroll now updates the selected
+photo on web via the existing ScrollView owner; native momentum handling and
+PREVIEW/FULL loading boundaries are unchanged. Strict public Work/author test
+fixtures preserve the gallery, sticky dock, persistent actions and tab reveal.
+The current DEC-128 muted Back frame is 42px; Share remains 48px, and the
+20/12 insets and 80/26 action/tab geometry remain exact. The compact Creator
+share sheet closes with Escape and returns focus. Real horizontal forward and
+reverse, resized-gallery arrow clicks, and all 36 selected Chromium/WebKit
+scenarios passed; 10 focused unit cases passed. The wider matrix remains under
+verification; no physical native-device acceptance claimed.
+
 ## 2026-12-31 — Dedicated photo editor, gesture and private-read contracts
 
 **Implemented:** five more historical media browser cases now drive the real
