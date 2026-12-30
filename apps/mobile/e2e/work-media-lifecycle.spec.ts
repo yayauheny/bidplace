@@ -158,8 +158,23 @@ test('shows a partial gallery upload and retries only the unfinished photo', asy
         name: 'Продолжить',
         exact: true,
       });
+      const storyStep = page.getByRole('button', {
+        name: '3. История создания',
+        exact: true,
+      });
+      const reviewStep = page.getByRole('button', {
+        name: '4. Проверка',
+        exact: true,
+      });
+      const back = page.getByRole('button', { name: 'Назад', exact: true });
+      const edit = page.getByRole('button', {
+        name: 'Редактировать фото 1',
+        exact: true,
+      });
       await expect(retry).toBeEnabled();
       await expect(cancel).toBeEnabled();
+      for (const control of [storyStep, reviewStep, back, edit])
+        await expect(control).toBeDisabled();
       await expect(add).toBeDisabled();
       await expect(next).toBeDisabled();
       await expectDecodedPhoto(page, 1);
@@ -206,6 +221,8 @@ test('shows a partial gallery upload and retries only the unfinished photo', asy
       await expect(retry).toBeDisabled();
       await expect(add).toBeDisabled();
       await expect(next).toBeDisabled();
+      for (const control of [storyStep, reviewStep, back, edit])
+        await expect(control).toBeDisabled();
       await photoEvidence(page, 'retry-reconciling-390');
       release();
       await retried;
@@ -215,6 +232,10 @@ test('shows a partial gallery upload and retries only the unfinished photo', asy
       );
       await expect(add).toBeEnabled();
       await expect(next).toBeEnabled();
+      for (const control of [storyStep, back, edit])
+        await expect(control).toBeEnabled();
+      // A loaded draft now allows review via its own current wizard rules.
+      await expect(reviewStep).toBeEnabled();
       await expect(retry).toHaveCount(0);
       await photoEvidence(page, 'retry-success-390');
       expect(identities).toHaveLength(3);

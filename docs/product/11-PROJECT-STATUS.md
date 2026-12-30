@@ -18,7 +18,9 @@ other changes, retries only its original key/version, retains the first asset,
 and stays private to its owner; JPEG/PNG/WebP are decoded and retained in exact
 sequence, with cancellation and actual single-asset crop replacement after
 reload. These 4/4 dedicated Chromium/WebKit cases passed without skips or
-retries, including 320–1440px retry-state geometry. Fence, mobile TypeScript,
+retries, including 320–1440px retry-state geometry. The two-engine recheck
+also confirms Story, Review, Back and edit stay disabled after the 503 and
+during the held retry, then re-enable when the upload succeeds. Fence, mobile TypeScript,
 ESLint and docs checks passed. The other six dedicated scenarios (12 browser
 cases) and the wider maintained browser matrix remain under verification.
 
